@@ -1,0 +1,87 @@
+#!/usr/bin/env python3
+"""Add the OpenCode-Infinite style bottom navigation (WARP control) to the app.
+
+1. Java: expose window.Android.ocWarp(action) -> runs the bundled usr/bin/oc-warp
+2. Web: append oc-bar.js to the WebView boot script
+"""
+import os
+import shutil
+import sys
+
+here = os.path.dirname(os.path.abspath(__file__))
+
+JAVA_METHOD = '''
+    // OC_WARP_BAR: bottom-bar controls for the bundled WARP egress pool (oc-warp).
+    @JavascriptInterface
+    public String ocWarp(final String action) {
+        if (!coreOriginActive) {
+            return "{\\"ok\\":false,\\"error\\":\\"origin\\"}";
+        }
+        String cmd = (action == null || action.isEmpty()) ? "status" : action;
+        if (!(cmd.equals("status") || cmd.equals("hop") || cmd.equals("ensure")
+                || cmd.equals("start") || cmd.equals("stop"))) {
+            return "refused: " + cmd;
+        }
+        StringBuilder sb = new StringBuilder();
+        try {
+            java.io.File prefix = new java.io.File(appContext.getFilesDir(), "usr");
+            java.io.File bin = new java.io.File(prefix, "bin/oc-warp");
+            if (!bin.isFile()) {
+                return "oc-warp missing in prefix";
+            }
+            java.util.List<String> argv = new java.util.ArrayList<String>();
+            argv.add(bin.getAbsolutePath());
+            argv.add(cmd);
+            ProcessBuilder pb = new ProcessBuilder(argv);
+            pb.redirectErrorStream(true);
+            java.util.Map<String, String> env = pb.environment();
+            env.put("HOME", appContext.getFilesDir().getAbsolutePath());
+            env.put("PREFIX", prefix.getAbsolutePath());
+            env.put("TMPDIR", new java.io.File(prefix, "tmp").getAbsolutePath());
+            env.put("PATH", prefix.getAbsolutePath() + "/bin:/system/bin");
+            env.put("LD_LIBRARY_PATH", new java.io.File(prefix, "lib").getAbsolutePath());
+            Process p = pb.start();
+            java.io.BufferedReader r = new java.io.BufferedReader(
+                    new java.io.InputStreamReader(p.getInputStream()));
+            String line;
+            while ((line = r.readLine()) != null && sb.length() < 4000) {
+                sb.append(line).append('\\n');
+            }
+            p.waitFor();
+        } catch (Throwable t) {
+            return "error: " + t;
+        }
+        return sb.toString();
+    }
+'''
+
+
+def main():
+    src = sys.argv[1] if len(sys.argv) > 1 else "src"
+    n = 0
+
+    j = os.path.join(src, "app/src/main/java/com/oc/ide/bridge/AndroidBridge.java")
+    t = open(j, encoding="utf-8").read()
+    if "OC_WARP_BAR" not in t:
+        anchor = t.rindex("}")
+        t = t[:anchor] + JAVA_METHOD + t[anchor:]
+        open(j, "w", encoding="utf-8").write(t)
+        n += 1
+
+    js_bar = os.path.join(here, "files/oc-bar.js")
+    bar_code = open(js_bar, encoding="utf-8").read()
+    boot = os.path.join(src, "web/__ce_android_boot.js")
+    if not os.path.isfile(boot):
+        cands = [os.path.join(dp, f) for dp, _, fs in os.walk(os.path.join(src, "web"))
+                 for f in fs if f.endswith(".js")]
+        boot = cands[0] if cands else boot
+    b = open(boot, encoding="utf-8").read()
+    if "OC_BOTTOM_BAR" not in b:
+        open(boot, "a", encoding="utf-8").write("\n" + bar_code + "\n")
+        n += 1
+
+    print("bar patch: %d change(s) -> %s" % (n, boot))
+
+
+if __name__ == "__main__":
+    main()
