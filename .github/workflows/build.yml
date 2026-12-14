@@ -36,10 +36,21 @@ jobs:
       - name: Clone upstream
         run: git clone --depth 1 --branch "${{ inputs.upstream_ref }}" https://github.com/Yhoanes/opencode-android.git src
 
+      - name: apply_patches
+        run: python3 patches/apply_warp.py src
+
       - name: Build APK
         run: |
           set -o pipefail
           cd src && bash build.sh 2>&1 | tee ../build.log
+
+      - name: Verify WARP baked in
+        run: |
+          set -e
+          for f in src/env/overlay/bin/warp-minimal src/env/overlay/bin/oc-warp; do
+            test -s "$f" && echo "ok $f ($(stat -c%s "$f") bytes)"
+          done
+          grep -q OC_WARP_PROXY_INJECT src/app/src/main/java/com/oc/ide/core/CoreEnvironment.java && echo "ok engine proxy inject"
 
       - name: Fail log
         if: failure()

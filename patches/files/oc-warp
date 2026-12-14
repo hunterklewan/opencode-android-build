@@ -1,0 +1,83 @@
+#!/data/data/com.oc.ide/files/usr/bin/bash
+# oc-warp — built-in WARP egress pool for OpenCode for Android.
+# Same engine the Termux lane uses (warp-minimal, static Go, HTTP API on :8799),
+# so the limit reset works inside the app with no Termux and no proot: the bundled
+# libagy-go-dns.so already rewrites the Go resolver to $HOME/etc/resolv.conf.
+#
+#   oc-warp ensure | start | stop | status | hop | off
+set -u
+
+APP="${OC_APP_HOME:-$HOME}"
+DEST="$APP/.oc-warp"
+BIN="${OC_WARP_BIN:-$APP/usr/bin/warp-minimal}"
+PROXY="${OC_WARP_PROXY:-http://127.0.0.1:8799}"
+CONF="$DEST/config.json"
+LOG="$DEST/warp-minimal.log"
+PID="$DEST/warp.pid"
+MARK="$DEST/proxy.env"
+
+mkdir -p "$DEST"
+[ -x "$BIN" ] || BIN="$(command -v warp-minimal 2>/dev/null || echo "$BIN")"
+
+py() { command -v python3 >/dev/null 2>&1 && python3 "$@" || /system/bin/sh -c 'exit 1'; }
+
+healthy() { curl -s --noproxy '*' -m 4 "$PROXY/health" 2>/dev/null | grep -q '"ok":[[:space:]]*true'; }
+
+write_conf() {
+  cat > "$CONF" <<JSON
+{"listen":"127.0.0.1:8799","pool_size":8,"stack":"ipv6","log_path":"$LOG"}
+JSON
+}
+
+start() {
+  healthy && { mark; echo "warp: already up ($PROXY)"; return 0; }
+  [ -x "$BIN" ] || { echo "warp: binary missing: $BIN"; return 1; }
+  write_conf
+  : > "$LOG"
+  nohup "$BIN" -config "$CONF" >>"$LOG" 2>&1 &
+  echo $! > "$PID"
+  for _ in $(seq 1 40); do healthy && { mark; echo "warp: up ($PROXY)"; return 0; }; sleep 1; done
+  echo "warp: failed to start — see $LOG"; tail -3 "$LOG" 2>/dev/null; return 1
+}
+
+stop() {
+  [ -f "$PID" ] && kill "$(cat "$PID")" 2>/dev/null
+  pkill -f warp-minimal 2>/dev/null
+  rm -f "$PID" "$MARK"
+  echo "warp: stopped (direct)"
+}
+
+mark() { printf 'export HTTPS_PROXY=%s\nexport HTTP_PROXY=%s\nexport ALL_PROXY=%s\nexport https_proxy=%s\nexport http_proxy=%s\nexport NO_PROXY=localhost,127.0.0.1\n' \
+  "$PROXY" "$PROXY" "$PROXY" "$PROXY" "$PROXY" > "$MARK"; }
+
+ensure() { healthy || start >/dev/null 2>&1; healthy && mark; }
+
+net64() { case "$1" in *:*) printf '%s/64\n' "$(printf '%s' "$1" | cut -d: -f1-4):" ;; *) printf '%s/32\n' "$1" ;; esac; }
+
+ip() { curl -sS --noproxy '*' -m 12 -x "$PROXY" https://www.cloudflare.com/cdn-cgi/trace 2>/dev/null | sed -n 's/^ip=//p' | head -1; }
+
+hop() {
+  healthy || { start >/dev/null 2>&1 || { echo "warp: not running"; return 1; }; }
+  local before after i
+  before=$(ip); echo "warp: egress before = ${before:-?} ($(net64 "$before"))"
+  curl -s --noproxy '*' -m 10 "$PROXY/recycle" >/dev/null 2>&1
+  for i in $(seq 1 60); do
+    curl -s --noproxy '*' -m 4 "$PROXY/health" 2>/dev/null | grep -q '"recycling":[[:space:]]*false' && break
+    sleep 1
+  done
+  after=$(ip)
+  echo "warp: egress after  = ${after:-?} ($(net64 "$after"))"
+  [ -n "$before" ] && [ "$before" != "$after" ] && [ "$(net64 "$before")" != "$(net64 "$after")" ] \
+    && { echo "warp: new /64 ✓ — limit bucket reset"; return 0; }
+  echo "warp: /64 unchanged (or 1015/429 register limit) — try again in 30-60s"; return 2
+}
+
+case "${1:-status}" in
+  ensure) ensure; healthy && echo "ok ($PROXY)" || echo "down" ;;
+  start)  start ;;
+  stop)   stop ;;
+  off)    printf 'LCM' >/dev/null; rm -f "$MARK"; echo "warp: proxy env removed (tunnel may still run)" ;;
+  hop)    hop ;;
+  status) healthy && { echo "up: $(ip) ($(net64 "$(ip)"))"; } || echo "down" ;;
+  *)      echo "usage: oc-warp {ensure|start|stop|hop|status|off}" ;;
+esac
