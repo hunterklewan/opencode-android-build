@@ -177,7 +177,8 @@
           HOPPING = false; STREAK = 0; setDot("ok");
           say("probe: ตอบปกติ → ใช้ IP ใหม่ได้ (ครั้งที่ " + n + ")");
           pushDiag("probe-ok");
-          if (S.autoResume) resumeGoal(true);
+          HOPPING = false;
+          try { sessionStorage.setItem("oc.keepResume", "1"); } catch (e) {}
           reloadChat(true);
           if (cb) cb(true);
           return;
@@ -281,7 +282,7 @@
     } catch (e) { return true; }
   }
   function reloadChat(okNew) {
-    if (!canReload()) { say("ข้ามการ reload (เพิ่งโหลดไป)"); return; }
+    if (!okNew && !canReload()) { say("ข้ามการ reload (เพิ่งโหลดไป)"); return; }
     // Infinite bumps `rotation` after newIp() so the chat/composer is rebuilt and a stored
     // free-limit state is dropped. In a WebView the equivalent is a fresh load.
     if (S.verbose) say("rotation++ → rebuild chat");
@@ -289,6 +290,22 @@
     try { sessionStorage.setItem("oc.lastReloadAt", String(Date.now())); } catch (e) {}
     setTimeout(function () { location.reload(); }, okNew ? 600 : 0);
   }
+  function abortStale(cb) {
+    var s = sid();
+    if (!s) return cb && cb();
+    var bases = ["/session/", "/api/session/"];
+    (function attempt(i) {
+      if (i >= bases.length) { pushDiag("abort: none"); return cb && cb(); }
+      fetch(bases[i] + s + "/abort", { method: "POST", credentials: "same-origin",
+        headers: { "Content-Type": "application/json" }, body: "{}" })
+        .then(function (r) {
+          pushDiag("abort:" + bases[i] + " -> " + r.status);
+          if (r.ok) { cb && cb(); } else { attempt(i + 1); }
+        })
+        .catch(function () { attempt(i + 1); });
+    })(0);
+  }
+
   function resumeGoal(rotated) {
     var s = sid();
     if (!s) return;
@@ -707,7 +724,10 @@
     setTimeout(function () { bridge("status", function (o) { var m = String(o).match(/([0-9a-f:.]{7,})/i); if (m) LS.s("oc.ip", m[1]); paint(); }); }, 1200);
     if (sessionStorage.getItem("oc.keepResume") === "1") {
       sessionStorage.removeItem("oc.keepResume");
-      setTimeout(function () { notify("OpenCode: กลับมาแล้ว", "กำลังสั่ง /goal resume", "ocb_back"); resumeGoal(true); }, 2500);
+      setTimeout(function () {
+        notify("OpenCode: กลับมาแล้ว", "ยกเลิกคำขอค้าง แล้วสั่ง /goal resume", "ocb_back");
+        abortStale(function () { resumeGoal(true); });
+      }, 2200);
     }
   }
   install();
