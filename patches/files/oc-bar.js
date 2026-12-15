@@ -72,24 +72,70 @@
     if (m) return m[1];
     return LS.g("oc.lastSession", "") || null;
   }
+  var PROBE_MODEL = "deepseek-v4.1-flash-free";   // mod.rs: PROBE_MODEL = opencode/deepseek-v4.1-flash-free
+  var PROBE_TEXT = "ping";
+
+  function probe(cb) {
+    // create a throwaway session, ask a one-word question, then delete it
+    fetch("/session", { method: "POST", credentials: "same-origin",
+      headers: { "Content-Type": "application/json" }, body: "{}" })
+      .then(function (r) { return r.json(); })
+      .then(function (j) {
+        var id = j && j.id;
+        if (!id) return cb("no-session", "");
+        return fetch("/session/" + id + "/message", {
+          method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ providerID: "opencode", modelID: PROBE_MODEL,
+            parts: [{ type: "text", text: PROBE_TEXT }] })
+        }).then(function (r) { return r.text(); }).then(function (t) {
+          fetch("/session/" + id, { method: "DELETE", credentials: "same-origin" }).catch(function () {});
+          var limited = LIMIT_RE.test(t) || /provider\.free-limit/.test(t);
+          cb(limited ? "limit" : "ok", t.slice(0, 200));
+        });
+      })
+      .catch(function (e) { cb("error", String(e && e.message)); });
+  }
+
   function rotate(reason, cb) {
     if (HOPPING) return;
     if (Date.now() < LOCKED_UNTIL) { say("พักอยู่: หมุนติดกัน " + STREAK + " ครั้ง — รออีก " + Math.ceil((LOCKED_UNTIL - Date.now()) / 1000) + " วิ"); return; }
     if (Date.now() - LAST_HOP < COOLDOWN) { say("คูลดาวน์ " + Math.ceil((COOLDOWN - (Date.now() - LAST_HOP)) / 1000) + " วิ"); return; }
     HOPPING = true; LAST_HOP = Date.now(); STREAK++;
     setDot("busy");
-    say("Change IP (" + reason + ") · ครั้งที่ " + STREAK + " · attempts=" + S.attempts);
-    bridge("hop", function (out) {
-      HOPPING = false;
-      var txt = String(out || ""), okNew = /new \/64|egress after/i.test(txt) && !/unchanged/i.test(txt);
-      say(txt.trim());
-      // Infinite bumps `rotation` after a successful rotation so the chat/composer is rebuilt.
-      setDot(okNew ? "ok" : "bad");
-      if (okNew) STREAK = 0;
-      reloadChat(okNew);
-      if (S.autoResume) setTimeout(function () { resumeGoal(okNew); }, 1500);
-      if (cb) cb(okNew);
-    });
+    var goal = parseInt(S.attempts, 10) || 25;
+    say("Change IP (" + reason + ") · ครั้งที่ " + STREAK + "/" + goal);
+
+    var tries = 0;
+    (function step() {
+      tries++;
+      bridge("hop", function (out) {
+        var txt = String(out || ""), okNew = /new \/64|egress after/i.test(txt) && !/unchanged/i.test(txt);
+        if (S.verbose || tries === 1) say(txt.trim());
+        // verify with the free model, exactly like rotate_until_answer()
+        probe(function (state, detail) {
+          if (state === "ok") {
+            HOPPING = false; STREAK = 0; setDot("ok");
+            say("probe: ตอบปกติ → IP ใหม่ใช้ได้ (ครั้งที่ " + tries + ")");
+            if (S.autoResume) resumeGoal(true);
+            reloadChat(true);
+            if (cb) cb(true);
+            return;
+          }
+          if (state === "error" || tries >= Math.min(goal, 8)) {
+            HOPPING = false; setDot("bad");
+            if (tries >= 3) { LOCKED_UNTIL = Date.now() + LOCK_MS; STREAK = 0;
+              notify("OpenCode: พักการหมุน", "หมุน " + tries + " ครั้งแล้วยังตอบ limit — พัก 3 นาที", "ocb_pause"); }
+            say("probe: " + state + (detail ? "\n" + detail : "") + "\n→ หยุดที่ครั้งที่ " + tries);
+            if (S.autoResume) resumeGoal(false);
+            if (cb) cb(false);
+            return;
+          }
+          say("probe: ยังตอบ limit → หมุนต่อ (" + tries + "/" + Math.min(goal, 8) + ")");
+          LAST_HOP = 0; // allow the next rotation immediately
+          setTimeout(step, 1200);
+        });
+      });
+    })();
   }
   function canReload() {
     try {
