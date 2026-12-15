@@ -80,6 +80,16 @@ case "${1:-status}" in
   hop)    hop ;;
   rish)   command -v rish >/dev/null 2>&1 && { rish -c id 2>&1 | head -3; } || echo "rish: not installed in prefix"
           ;;
+  trace)
+    echo "proxy  : $(curl -sS --noproxy '' -m 8 -x "$PROXY" https://www.cloudflare.com/cdn-cgi/trace 2>/dev/null | sed -n 's/^ip=//p' | head -1)"
+    echo "direct : $(curl -sS --noproxy '*' -m 8 https://www.cloudflare.com/cdn-cgi/trace 2>/dev/null | sed -n 's/^ip=//p' | head -1)"
+    echo "pool   : $(curl -s --noproxy '*' -m 3 "$PROXY/health" 2>/dev/null | head -c 120)"
+    ;;
+  restart)
+    pkill -f "opencode serve" 2>/dev/null || true
+    pkill -f "oc-box" 2>/dev/null || true
+    echo "restart: engine ถูกปิด — เปิดแอปใหม่ ระบบจะสตาร์ทพร้อม proxy"
+    ;;
   status) healthy && { echo "up: $(ip) ($(net64 "$(ip)"))"; } || echo "down" ;;
   *)      echo "usage: oc-warp {ensure|start|stop|hop|status|off|rish}" ;;
 esac

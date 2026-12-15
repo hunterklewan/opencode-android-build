@@ -221,7 +221,8 @@
       });
       h.push('</div><h4>Actions</h4><div class="chips">' +
         '<button class="chip" id="ocb-fix">Fix connection</button>' +
-        '<button class="chip" id="ocb-recheck">Re-check</button></div>');
+        '<button class="chip" id="ocb-recheck">Re-check</button>' +
+        '<button class="chip act" id="ocb-open-fix">Fix / Reset limit</button></div>');
       h.push('<div class="st" style="margin-top:10px">IP: ' + (LS.g("oc.ip", "—")) + "\nmode: " + S.mode + "</div>");
       if (S.verbose) h.push('<div class="st" style="margin-top:8px">streak=' + STREAK + " attempts=" + S.attempts + " engine=" + S.engine + "</div>");
     } else if (OPEN === "settings") {
@@ -269,6 +270,18 @@
         "\nbridge: " + (BR && BR.ocWarp ? "ok" : "missing") + "</div>");
       h.push('<div class="chips" style="margin-top:10px"><button class="chip" id="ocb-fix2">Fix connection</button>' +
         '<button class="chip" id="ocb-recheck2">Re-check</button></div>');
+    } else if (OPEN === "fix") {
+      h.push('<h4>Fix / Reset limit</h4><div class="st" id="ocb-diag">กำลังตรวจ…</div>');
+      h.push('<div class="chips" style="margin-top:10px">' +
+        '<button class="chip act" id="ocb-do-trace">ตรวจ egress (proxy vs direct)</button>' +
+        '<button class="chip" id="ocb-do-hop">หมุน IP + ตรวจซ้ำ</button></div>');
+      h.push('<div class="chips" style="margin-top:6px">' +
+        '<button class="chip" id="ocb-do-restart">Restart engine</button>' +
+        '<button class="chip warn" id="ocb-do-clear">ล้างสถานะลิมิตของ UI</button></div>');
+      h.push('<div style="font-size:11px;color:#7c7c7c;line-height:1.6;margin-top:8px">' +
+        'ถ้า egress(proxy) ≠ direct = tunnel ทำงาน (ลิมิตน่าจะเป็นราย IP)<br>' +
+        'ถ้า egress เท่ากัน = engine ไม่ผ่าน proxy → กด Restart engine<br>' +
+        'ถ้าหมุนแล้วยังขึ้น “สมัคร Go” = ลิมิตบัญชี (ต้องเปลี่ยน provider/บัญชี)</div>');
     } else if (OPEN === "agents") {
       h.push('<h4>Auto JB</h4>');
       h.push(row("Auto JB is " + (S.agentsOn ? "on" : "off"), "agentsOn", S.agentsOn));
@@ -327,6 +340,7 @@
     else if (id === "ocb-x") closeSheet();
     else if (id === "ocb-modechip") openSheet("connection");
     else if (id === "ocb-pill") openSheet("status");
+    else if (id === "ocb-open-fix") { openSheet("fix"); diag(); }
     else if (id === "ocb-new") newSession();
     else if (id === "ocb-ip") rotate("manual");
     else if (id === "ocb-auto") { S.auto = !S.auto; LS.s(K.auto, S.auto ? "1" : "0"); el.classList.toggle("on", S.auto); say("Auto-rotate: " + (S.auto ? "ON" : "OFF")); }
@@ -337,11 +351,33 @@
     else if (id === "ocb-dsign") say("DeepAI: เปิด login flow ต้องมีคีย์ — ใส่คีย์ในช่องด้านบนแล้ว Save");
     else if (id === "ocb-psave") { LS.s(K.deepai, val("ocb-deepai")); LS.s(K.omniUrl, val("ocb-omniurl")); LS.s(K.omniKey, val("ocb-omnikey")); say("บันทึก provider แล้ว"); }
     else if (id === "ocb-pdiag") say("mode=" + S.mode + " ip=" + LS.g("oc.ip", "—") + " streak=" + STREAK);
+    else if (id === "ocb-do-trace") { diag(); }
+    else if (id === "ocb-do-hop") { rotate("fix"); setTimeout(diag, 4000); }
+    else if (id === "ocb-do-restart") { bridge("restart", function (o) { say(String(o).trim()); }); }
+    else if (id === "ocb-do-clear") {
+      ["freeLimit", "oc.limit", "limitHit", "opencode.limit"].forEach(function (k) { try { localStorage.removeItem(k); } catch (e) {} });
+      try { sessionStorage.clear(); } catch (e) {}
+      say("ล้างสถานะลิมิตใน UI แล้ว — กำลังโหลดใหม่"); setTimeout(function () { location.reload(); }, 600);
+    }
     else if (id === "ocb-asave") { LS.s(K.agents, val("ocb-agents")); say("บันทึก AGENTS.md แล้ว"); }
     else if (id === "ocb-areset") { LS.s(K.agents, ""); render(); say("ล้างแล้ว"); }
     else if (mode) { S.mode = mode; LS.s("oc.mode", mode); S.allModes = true; LS.s(K.allModes, "1"); bridge("ensure", function () { render(); }); say("โหมด: " + MODE_LABEL[mode] + (["WARP", "AUTO", "NONE"].indexOf(mode) < 0 ? " (โหมดนี้ต้องมี credential ของผู้ให้บริการนั้น)" : "")); }
     else if (eng) { S.engine = eng; LS.s(K.engine, eng); render(); }
     else if (tg) { S[tg] = !S[tg]; LS.s(K[tg], S[tg] ? "1" : "0"); render(); if (tg === "agentsOn") applyAgents(); }
+  }
+  function diag() {
+    bridge("trace", function (out) {
+      var t = String(out || "").trim();
+      LS.s("oc.trace", t);
+      var el = document.getElementById("ocb-diag");
+      var px = (t.match(/proxy\s*:\s*(\S+)/) || [])[1] || "?";
+      var dr = (t.match(/direct\s*:\s*(\S+)/) || [])[1] || "?";
+      var same = px === dr && px !== "?";
+      if (el) el.textContent = t + "\n\n" + (same
+        ? "→ proxy กับ direct ได้ IP เดียวกัน: engine อาจไม่ผ่าน proxy (กด Restart engine)"
+        : "→ tunnel ทำงาน: egress ผ่าน proxy ต่างจาก direct");
+      paint();
+    });
   }
   function val(id) { var n = document.getElementById(id); return n ? n.value : ""; }
   function applyAgents() {

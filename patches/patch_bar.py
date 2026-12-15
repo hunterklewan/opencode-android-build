@@ -43,7 +43,8 @@ JAVA_METHOD = '''
         }
         String cmd = (action == null || action.isEmpty()) ? "status" : action;
         if (!(cmd.equals("status") || cmd.equals("hop") || cmd.equals("ensure")
-                || cmd.equals("start") || cmd.equals("stop") || cmd.equals("rish") || cmd.equals("direct") || cmd.equals("proxy"))) {
+                || cmd.equals("start") || cmd.equals("stop") || cmd.equals("rish") || cmd.equals("direct") || cmd.equals("proxy")
+                || cmd.equals("trace") || cmd.equals("restart"))) {
             return "refused: " + cmd;
         }
         StringBuilder sb = new StringBuilder();
