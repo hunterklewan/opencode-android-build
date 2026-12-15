@@ -279,13 +279,30 @@
     };
   }
 
-  /* hide the bar while typing so the send button is always reachable */
-  document.addEventListener("focusin", function (e) {
-    if (e.target && (e.target.tagName === "TEXTAREA" || e.target.tagName === "INPUT" || e.target.isContentEditable)) {
-      bar.classList.add("hidden"); sheet.classList.remove("open");
+  /* keep the bar ABOVE the composer, so the send button is never covered */
+  function composerHeight() {
+    var nodes = document.querySelectorAll('textarea, [contenteditable="true"], form');
+    var h = 0;
+    for (var i = 0; i < nodes.length; i++) {
+      var r = nodes[i].getBoundingClientRect();
+      if (r.height > 8 && r.bottom > innerHeight * 0.45) {
+        h = Math.max(h, innerHeight - r.top + 8);
+      }
     }
-  });
-  document.addEventListener("focusout", function () { setTimeout(function () { bar.classList.remove("hidden"); }, 120); });
+    return Math.min(h, innerHeight * 0.6);
+  }
+  function place() {
+    var h = composerHeight();
+    bar.style.bottom = h + "px";
+    var t = document.getElementById("ocb-toast");
+    if (t) t.style.bottom = (h + 58) + "px";
+    var sh = document.getElementById("ocb-sheet");
+    if (sh && !sh.classList.contains("open")) sh.style.bottom = h + "px";
+  }
+  setInterval(place, 1500);
+  setTimeout(place, 600);
+  if (window.visualViewport) window.visualViewport.addEventListener("resize", place);
+  window.addEventListener("resize", place);
 
   /* ---- auto-hop on limit responses (unchanged real behaviour) ---- */
   if (!window.__ocBarFetch) {
