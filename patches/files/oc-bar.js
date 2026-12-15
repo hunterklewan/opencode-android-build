@@ -1,455 +1,387 @@
-/* OC_BAR_V3 — clean rewrite.
-   Rotation: oc-warp (real warp-minimal from the Termux lane, /health /recycle /exits).
-   Resume   : POST {origin}/session/{id}/message  {"parts":[{"type":"text","text":...}]}
-              (verified against opencode 1.19 server: creates an assistant message on that session)
-   Sheet    : opens only from the More button, pointer-events:none while closed, closes on
-              ✕ / backdrop / swipe-down / system back / 20s idle. Never auto-opens. */
+/* OC_BAR_V4 — 1:1 port of OpenCode Infinite's bar/sheets (source: raidtech/opencode-rune-
+   infinite-android ui/InfiniteUi.kt + engine/InfiniteController.kt) with the runtime of this
+   app (Bionic userspace). Verified facts taken from the real source:
+     • bar items/weights : New session 1.0 · Change IP 1.0 · Auto-rotate 1.2 · More
+     • Sheet enum        : None · Providers · Settings · Status · Agents
+     • modes (core)      : AUTO WARP TOR PROXY SOCKS MULLVAD WINDSCRIBE PSIPHON LANTERN URNETWORK NONE
+     • limit detection   : error code "provider.free-limit" (fresh 60s)
+     • resume            : run "/goal resume" (opt-in autoResumeGoal), AUTO_RESUME_TEXT as fallback
+     • after rotation    : bump a `rotation` key -> the composer/chat is rebuilt (Infinite does this
+                           in changeIp() so a stored free-limit state is dropped)
+   Palette = Pal (bgBase #0a0a0a, layer1 #161616, layer2 #1f1f1f, border #2e2e2e, text #ededed,
+   muted #a3a3a3, faint #7c7c7c, accent #8aa9ff, success #57d68a, warning #e8b44c, danger #e36a6a)
+*/
 (function () {
   if (window.__ocBar) return;
   window.__ocBar = true;
 
   var BR = window.Android || null;
-  var LS = {
-    get: function (k, d) { try { var v = localStorage.getItem(k); return v === null ? d : v; } catch (e) { return d; } },
-    set: function (k, v) { try { localStorage.setItem(k, v); } catch (e) {} }
+  var K = {
+    auto: "oc.auto", autoResume: "oc.autoResumeGoal", fast: "oc.fast", forever: "oc.rotateForever",
+    attempts: "oc.attempts", country: "oc.country", rotateUrl: "oc.rotateUrl", vpn: "oc.vpnLocations",
+    socks: "oc.socks", engine: "oc.warpEngine", stable: "oc.warpStable", verbose: "oc.verbose",
+    allModes: "oc.allModes", fin: "oc.n.fin", err: "oc.n.err", bar: "oc.barHidden",
+    deepai: "oc.deepaiKey", omniUrl: "oc.omniUrl", omniKey: "oc.omniKey", agents: "oc.agentsMd", agentsOn: "oc.agentsOn"
   };
+  var LS = {
+    g: function (k, d) { try { var v = localStorage.getItem(k); return v === null ? d : v; } catch (e) { return d; } },
+    s: function (k, v) { try { localStorage.setItem(k, v); } catch (e) {} }
+  };
+  var MODES = [["AUTO", "Auto"], ["WARP", "WARP"], ["TOR", "Tor"], ["PROXY", "Proxy"], ["SOCKS", "SOCKS5"],
+    ["MULLVAD", "Mullvad"], ["WINDSCRIBE", "Windscribe"], ["PSIPHON", "Psiphon"],
+    ["LANTERN", "Lantern"], ["URNETWORK", "URnetwork"], ["NONE", "None"]];
+  var MODE_LABEL = {}; MODES.forEach(function (m) { MODE_LABEL[m[0]] = m[1]; });
 
-  var AUTO = LS.get("oc.auto", "1") === "1";
-  var AUTO_CONT = LS.get("oc.autoContinue", "1") === "1";
-  var N_FIN = LS.get("oc.n.fin", "1") === "1";
-  var N_ERR = LS.get("oc.n.err", "1") === "1";
-  var BAR_HIDDEN = LS.get("oc.barHidden", "0") === "1";
+  var S = {
+    auto: LS.g(K.auto, "1") === "1", autoResume: LS.g(K.autoResume, "1") === "1",
+    fast: LS.g(K.fast, "1") === "1", forever: LS.g(K.forever, "0") === "1",
+    attempts: parseInt(LS.g(K.attempts, "25"), 10), country: LS.g(K.country, ""), rotateUrl: LS.g(K.rotateUrl, ""),
+    vpn: LS.g(K.vpn, ""), socks: LS.g(K.socks, ""), engine: LS.g(K.engine, "builtin"),
+    stable: LS.g(K.stable, "0") === "1", verbose: LS.g(K.verbose, "0") === "1",
+    allModes: LS.g(K.allModes, "0") === "1", fin: LS.g(K.fin, "1") === "1", err: LS.g(K.err, "1") === "1",
+    barHidden: LS.g(K.bar, "0") === "1", mode: LS.g("oc.mode", "WARP"),
+    agentsOn: LS.g(K.agentsOn, "0") === "1"
+  };
+  function set(k, v) { S[k] = v; LS.s(K[k], typeof v === "boolean" ? (v ? "1" : "0") : String(v)); }
 
-  var ATTEMPTS = 0, PAUSE_UNTIL = 0, LAST_HOP = 0, HOPPING = false;
-  var MAX_ATTEMPTS = 3, PAUSE_MS = 180000, COOLDOWN_MS = 30000;
-
+  /* ------------------------------------------------------------------ bridge */
   function bridge(action, cb) {
     if (!BR || !BR.ocWarp) { if (cb) cb("no bridge"); return; }
     if (BR.ocWarpAsync) {
       BR.ocWarpAsync(action);
-      var t0 = Date.now();
-      var iv = setInterval(function () {
+      var t0 = Date.now(), iv = setInterval(function () {
         var r = String(BR.ocWarpPoll ? BR.ocWarpPoll() : "");
         if (r !== "running" && r !== "\u2026") { clearInterval(iv); if (cb) cb(r); }
         else if (Date.now() - t0 > 90000) { clearInterval(iv); if (cb) cb("timeout"); }
       }, 800);
       return;
     }
-    var out = "";
-    try { out = String(BR.ocWarp(action) || ""); } catch (e) { out = "err:" + e.message; }
-    if (cb) cb(out);
+    var o = ""; try { o = String(BR.ocWarp(action) || ""); } catch (e) { o = "err"; }
+    if (cb) cb(o);
   }
+  function notify(t, b, tag) { try { if (BR && BR.postNotification) BR.postNotification(t, b, tag); } catch (e) {} }
 
-  function notify(title, body, tag) {
-    try { if (BR && BR.postNotification) { BR.postNotification(title, body, tag); return; } } catch (e) {}
-  }
-
-  /* ---------------- session id + resume (real API) ---------------- */
-  function sessionId() {
-    var m = location.pathname.match(/(ses_[A-Za-z0-9]+)/) || location.href.match(/(ses_[A-Za-z0-9]+)/);
-    if (m) return m[1];
-    try { var s = JSON.parse(LS.get("oc.lastSession", "null")); if (s) return s; } catch (e) {}
-    return null;
-  }
-
-  var RESUME_TEXT = "The free usage limit was hit. The IP has been changed and the limit is gone. " +
+  /* --------------------------------------------- rotation core (Infinite parity) */
+  var HOPPING = false, LAST_HOP = 0, STREAK = 0, LOCKED_UNTIL = 0, LIMIT_AT = 0;
+  var COOLDOWN = 30000, STREAK_MAX = 10, LOCK_MS = 180000, LIMIT_FRESH = 60000; // LIMIT_FRESH_MS from mod.rs
+  var AUTO_RESUME_TEXT = "The free usage limit was hit. The IP has been changed and the limit is gone. " +
     "Continue the previous request from where it stopped, without repeating completed work.";
 
-  function resumeTask(cb) {
-    var sid = sessionId();
-    if (!sid) { if (cb) cb("no-session"); return; }
-    LS.set("oc.lastSession", JSON.stringify(sid));
-    fetch("/session/" + sid + "/message", {
-      method: "POST",
-      credentials: "same-origin",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ parts: [{ type: "text", text: RESUME_TEXT }] })
-    }).then(function (r) {
-      if (r.ok) {
-        notify("OpenCode: ต่องานเดิมแล้ว", "หมุน IP ใหม่ + ส่งข้อความ continue เข้าเซสชันเดิม", "ocb_resume");
-        if (cb) cb("ok");
-      } else {
-        if (cb) cb("http " + r.status);
-      }
-    }).catch(function (e) { if (cb) cb("err " + (e && e.message)); });
+  function sid() {
+    var m = location.pathname.match(/(ses_[A-Za-z0-9]+)/) || location.href.match(/(ses_[A-Za-z0-9]+)/);
+    if (m) return m[1];
+    return LS.g("oc.lastSession", "") || null;
   }
-
-  /* ---------------- rotation ---------------- */
-  function flash() {
-    var ov = document.getElementById("ocb-flash");
-    if (!ov) {
-      ov = document.createElement("div");
-      ov.id = "ocb-flash";
-      ov.style.cssText = "position:fixed;inset:0;background:#fff;opacity:0;pointer-events:none;z-index:2147483600;transition:opacity .12s";
-      document.body.appendChild(ov);
-    }
-    var i = 0;
-    (function step() {
-      if (i >= 8) { ov.style.opacity = 0; return; }
-      ov.style.opacity = i % 2 ? 0 : 0.65;
-      i++; setTimeout(step, 110);
-    })();
-  }
-
-  function rotate(reason, done) {
+  function rotate(reason, cb) {
     if (HOPPING) return;
-    if (Date.now() < PAUSE_UNTIL) {
-      var left = Math.ceil((PAUSE_UNTIL - Date.now()) / 1000);
-      say("หยุดพักชั่วคราว: หมุนติดกัน " + ATTEMPTS + " ครั้ง — รออีก " + left + " วิ");
-      return;
-    }
-    if (Date.now() - LAST_HOP < COOLDOWN_MS) {
-      say("รอคูลดาวน์ " + Math.ceil((COOLDOWN_MS - (Date.now() - LAST_HOP)) / 1000) + " วิ");
-      return;
-    }
-    HOPPING = true; LAST_HOP = Date.now(); ATTEMPTS++;
+    if (Date.now() < LOCKED_UNTIL) { say("พักอยู่: หมุนติดกัน " + STREAK + " ครั้ง — รออีก " + Math.ceil((LOCKED_UNTIL - Date.now()) / 1000) + " วิ"); return; }
+    if (Date.now() - LAST_HOP < COOLDOWN) { say("คูลดาวน์ " + Math.ceil((COOLDOWN - (Date.now() - LAST_HOP)) / 1000) + " วิ"); return; }
+    HOPPING = true; LAST_HOP = Date.now(); STREAK++;
     flash();
-    say("Change IP (" + reason + ") ครั้งที่ " + ATTEMPTS + "/" + MAX_ATTEMPTS + " …");
+    say("Change IP (" + reason + ") · ครั้งที่ " + STREAK + " · attempts=" + S.attempts);
     bridge("hop", function (out) {
       HOPPING = false;
-      var text = String(out || "");
-      say(text.trim());
-      var okNew = /new \/64|egress after/i.test(text) && !/unchanged/i.test(text);
-      if (AUTO_CONT) {
-        setTimeout(function () {
-          resumeTask(function (st) {
-            if (st !== "ok") say("resume: " + st);
-            if (okNew && st === "ok") { ATTEMPTS = 0; }
-            else if (ATTEMPTS >= MAX_ATTEMPTS) {
-              PAUSE_UNTIL = Date.now() + PAUSE_MS;
-              ATTEMPTS = 0;
-              notify("OpenCode: พักการหมุน", "หมุนติดกัน " + MAX_ATTEMPTS + " ครั้งไม่สำเร็จ พัก 3 นาที", "ocb_pause");
-            }
-          });
-        }, 2000);
-      }
-      if (done) done(okNew);
+      var txt = String(out || ""), okNew = /new \/64|egress after/i.test(txt) && !/unchanged/i.test(txt);
+      say(txt.trim());
+      // Infinite bumps `rotation` after a successful rotation so the chat/composer is rebuilt.
+      if (okNew) { STREAK = 0; reloadChat(); }
+      if (S.autoResume) setTimeout(function () { resumeGoal(okNew); }, 1500);
+      if (cb) cb(okNew);
     });
   }
+  function reloadChat() {
+    if (S.verbose) say("rotation++ → rebuild chat");
+    try { sessionStorage.setItem("oc.keepResume", "1"); } catch (e) {}
+    location.reload();
+  }
+  function resumeGoal(rotated) {
+    var s = sid();
+    if (!s) return;
+    fetch("/session/" + s + "/message", {
+      method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ parts: [{ type: "text", text: "/goal resume" }] })
+    }).then(function (r) {
+      if (r.ok) { notify("OpenCode: /goal resume", "หมุน IP แล้ว สั่งงานเดิมต่อ", "ocb_goal"); return; }
+      return fetch("/session/" + s + "/message", {
+        method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ parts: [{ type: "text", text: AUTO_RESUME_TEXT }] })
+      }).then(function () { notify("OpenCode: resume", "ส่งข้อความ continue แทน /goal", "ocb_txt"); });
+    }).catch(function () { notify("OpenCode: resume ล้มเหลว", "เซิร์ฟเวอร์ยังไม่พร้อม", "ocb_fail"); });
+  }
+  function onLimit() {
+    if (!S.auto) return;
+    if (Date.now() - LIMIT_AT < LIMIT_FRESH) return;
+    LIMIT_AT = Date.now();
+    notify("OpenCode: provider.free-limit", "หมุน IP + /goal resume", "ocb_limit");
+    rotate("provider.free-limit");
+  }
 
-  /* ---------------- UI ---------------- */
+  /* --------------------------------------------------------------------- CSS */
   var css = `
-  :root{--oc-bg:#0a0a0a;--oc-l1:#161616;--oc-l2:#1f1f1f;--oc-bd:#2e2e2e;--oc-tx:#ededed;
-    --oc-mu:#a3a3a3;--oc-fa:#7c7c7c;--oc-ac:#8aa9ff;--oc-ok:#57d68a;--oc-dg:#e36a6a}
   #ocb{position:fixed;left:0;right:0;bottom:0;z-index:2147483000;display:flex;gap:4px;
-    padding:6px 8px calc(6px + env(safe-area-inset-bottom,0px));background:var(--oc-l1);
-    border-top:1px solid var(--oc-bd);font-family:ui-sans-serif,system-ui,sans-serif;transition:transform .2s}
+    padding:6px 8px calc(6px + env(safe-area-inset-bottom,0px));background:#161616;
+    border-top:1px solid #2e2e2e;font-family:ui-sans-serif,system-ui,sans-serif;transition:transform .2s}
   #ocb.hidden{transform:translateY(140%)}
-  #ocb button{flex:1;height:40px;border:0;border-radius:8px;background:transparent;color:var(--oc-mu);
-    font-size:10px;font-weight:500;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px}
-  #ocb button b{font-size:16px;font-weight:400}
-  #ocb button.on{color:var(--oc-ac);background:rgba(138,169,255,.10)}
-  #ocb .dot{width:5px;height:5px;border-radius:50%;background:var(--oc-ok);position:absolute;margin:-14px 0 0 16px}
-  #ocb .dot.bad{background:var(--oc-dg)}
-  #ocb-toggle{position:fixed;left:6px;bottom:calc(6px + env(safe-area-inset-bottom,0px));z-index:2147483006;
-    width:26px;height:26px;border-radius:50%;border:1px solid var(--oc-bd);background:rgba(22,22,22,.94);
-    color:var(--oc-mu);font-size:13px;display:flex;align-items:center;justify-content:center;opacity:.8}
+  #ocb button{flex:1;height:32px;border:1px solid #2e2e2e;border-radius:6px;background:#1f1f1f;color:#ededed;
+    font-size:12px;font-weight:500;display:flex;align-items:center;justify-content:center}
+  #ocb #ocb-auto{flex:1.2}
+  #ocb button.on{background:#1b2536;border-color:#8aa9ff;color:#8aa9ff}
+  #ocb-toggle{position:fixed;left:6px;z-index:2147483006;width:26px;height:26px;border-radius:50%;
+    border:1px solid #2e2e2e;background:rgba(22,22,22,.94);color:#a3a3a3;font-size:13px}
   #ocb-back{position:fixed;inset:0;background:rgba(0,0,0,.5);z-index:2147483001;display:none}
   #ocb-back.show{display:block}
-  #ocb-sheet{position:fixed;left:0;right:0;bottom:0;z-index:2147483002;background:var(--oc-l1);
-    border-top:1px solid var(--oc-bd);border-radius:16px 16px 0 0;padding:10px 12px calc(14px + env(safe-area-inset-bottom,0px));
-    max-height:74vh;overflow:auto;box-shadow:0 -14px 40px rgba(0,0,0,.65);
-    pointer-events:none;transform:translateY(102%);transition:transform .24s cubic-bezier(.22,.8,.24,1);
-    font-family:ui-sans-serif,system-ui,sans-serif}
+  #ocb-sheet{position:fixed;left:0;right:0;bottom:0;z-index:2147483002;background:#161616;color:#ededed;
+    border-top:1px solid #2e2e2e;border-radius:16px 16px 0 0;padding:10px 12px calc(14px + env(safe-area-inset-bottom,0px));
+    max-height:76vh;overflow:auto;pointer-events:none;transform:translateY(102%);
+    transition:transform .24s cubic-bezier(.22,.8,.24,1);font-family:ui-sans-serif,system-ui,sans-serif}
   #ocb-sheet.open{transform:none;pointer-events:auto}
   #ocb-sheet .grab{width:38px;height:4px;border-radius:2px;background:#3a3a3a;margin:2px auto 8px}
-  #ocb-sheet h4{margin:12px 0 6px;font-size:11px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:var(--oc-fa)}
-  #ocb-sheet .st{background:var(--oc-l2);border:1px solid var(--oc-bd);border-radius:10px;padding:9px 11px;
-    font:12px/1.45 ui-monospace,monospace;color:var(--oc-tx);white-space:pre-wrap;word-break:break-all}
+  #ocb-sheet h4{margin:12px 0 6px;font-size:11px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:#7c7c7c}
   #ocb-sheet .chips{display:flex;flex-wrap:wrap;gap:6px}
-  #ocb-sheet .chip{height:30px;padding:0 11px;border-radius:15px;border:1px solid var(--oc-bd);
-    background:var(--oc-l2);color:var(--oc-tx);font-size:12px;display:flex;align-items:center}
-  #ocb-sheet .chip.act{border-color:var(--oc-ac);color:var(--oc-ac);background:rgba(138,169,255,.12)}
-  #ocb-sheet .chip.warn{border-color:rgba(227,106,106,.55);color:var(--oc-dg)}
-  #ocb-x{position:absolute;right:12px;top:8px;width:28px;height:28px;border-radius:8px;border:1px solid var(--oc-bd);
-    background:var(--oc-l2);color:var(--oc-mu);font-size:14px}
-  #ocb-toast{position:fixed;left:10px;right:10px;z-index:2147483003;background:#0f0f0f;color:var(--oc-tx);
-    border:1px solid var(--oc-bd);border-radius:10px;padding:10px 12px;font:12px/1.55 ui-monospace,monospace;
+  #ocb-sheet .chip{height:30px;padding:0 11px;border-radius:15px;border:1px solid #2e2e2e;background:#1f1f1f;
+    color:#ededed;font-size:12px}
+  #ocb-sheet .chip.act{border-color:#8aa9ff;color:#8aa9ff;background:rgba(138,169,255,.12)}
+  #ocb-sheet .chip.warn{border-color:rgba(227,106,106,.55);color:#e36a6a}
+  #ocb-sheet .row{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:7px 0;
+    border-bottom:1px solid rgba(255,255,255,.05)}
+  #ocb-sheet .row span{font-size:13px}
+  #ocb-sheet input,#ocb-sheet textarea{background:#0f0f0f;border:1px solid #2e2e2e;border-radius:8px;
+    color:#ededed;font:12px/1.5 ui-monospace,monospace;padding:7px 9px;width:100%;box-sizing:border-box}
+  #ocb-sheet .st{background:#1f1f1f;border:1px solid #2e2e2e;border-radius:10px;padding:9px 11px;
+    font:12px/1.45 ui-monospace,monospace;white-space:pre-wrap;word-break:break-all}
+  #ocb-x{position:absolute;right:12px;top:8px;width:28px;height:28px;border-radius:8px;border:1px solid #2e2e2e;
+    background:#1f1f1f;color:#a3a3a3}
+  #ocb-toast{position:fixed;left:10px;right:10px;z-index:2147483003;background:#0f0f0f;color:#ededed;
+    border:1px solid #2e2e2e;border-radius:10px;padding:10px 12px;font:12px/1.55 ui-monospace,monospace;
     white-space:pre-wrap;max-height:34vh;overflow:auto;opacity:0;pointer-events:none;transition:opacity .18s}
   #ocb-toast.show{opacity:1;pointer-events:auto}
+  #ocb-flash{position:fixed;inset:0;background:#fff;opacity:0;pointer-events:none;z-index:2147483600;transition:opacity .1s}
   `;
   var st = document.createElement("style"); st.textContent = css; document.head.appendChild(st);
 
-  var toggle = document.createElement("button");
-  toggle.id = "ocb-toggle"; toggle.textContent = "\u2261"; toggle.title = "ซ่อน/แสดงแถบ";
-
-  var bar = document.createElement("div");
-  bar.id = "ocb";
-  bar.innerHTML = [
-    '<button id="ocb-new"><b>\uFF0B</b>New session</button>',
-    '<button id="ocb-ip"><span class="dot" id="ocb-dot"></span><b>\u21BB</b>Change IP</button>',
-    '<button id="ocb-auto"><b>\u221E</b>Auto-rotate</button>',
-    '<button id="ocb-more"><b>\u22EF</b>More</button>'
-  ].join("");
-
+  /* ------------------------------------------------------------------- nodes */
+  var toggle = document.createElement("button"); toggle.id = "ocb-toggle"; toggle.textContent = "\u2261";
+  var bar = document.createElement("div"); bar.id = "ocb";
+  bar.innerHTML = '<button id="ocb-new">New session</button>' +
+    '<button id="ocb-ip">Change IP</button>' +
+    '<button id="ocb-auto">Auto-rotate</button>' +
+    '<button id="ocb-more">\u22EF</button>';
   var back = document.createElement("div"); back.id = "ocb-back";
-
-  var sheet = document.createElement("div");
-  sheet.id = "ocb-sheet";
-  sheet.innerHTML = [
-    '<div class="grab"></div>',
-    '<button id="ocb-x">\u2715</button>',
-    '<div class="st" id="ocb-st">…</div>',
-    '<h4>Connection</h4>',
-    '<div class="chips"><button class="chip act" data-mode="warp">WARP</button>',
-    '<button class="chip" data-mode="direct">Direct</button></div>',
-    '<h4>Rotation</h4>',
-    '<div class="chips"><button class="chip" id="ocb-hop2">Change IP now</button>',
-    '<button class="chip act" id="ocb-cont">auto-continue</button></div>',
-    '<h4>Notifications</h4>',
-    '<div class="chips"><button class="chip act" id="ocb-n-fin">เสร็จ</button>',
-    '<button class="chip act" id="ocb-n-err">ปัญหา</button>',
-    '<button class="chip" id="ocb-n-test">ทดสอบ</button></div>',
-    '<h4>Provider</h4>',
-    '<div class="chips"><button class="chip" id="ocb-prov">Providers / API key</button></div>',
-    '<h4>System</h4>',
-    '<div class="chips"><button class="chip" id="ocb-shz">Shizuku</button>',
-    '<button class="chip warn" id="ocb-stop">Stop tunnel</button></div>'
-  ].join("");
-
+  var sheet = document.createElement("div"); sheet.id = "ocb-sheet";
   var toast = document.createElement("div"); toast.id = "ocb-toast";
+  var flashEl = document.createElement("div"); flashEl.id = "ocb-flash";
 
   function say(m) {
     toast.textContent = m; toast.classList.add("show"); place();
     clearTimeout(say._t); say._t = setTimeout(function () { toast.classList.remove("show"); }, 9000);
   }
+  function flash() {
+    var i = 0;
+    (function step() {
+      if (i >= 8) { flashEl.style.opacity = 0; return; }
+      flashEl.style.opacity = i % 2 ? 0 : 0.6; i++; setTimeout(step, 110);
+    })();
+  }
 
-  var sheetOpen = false;
-  function openSheet() {
-    if (BAR_HIDDEN) return;
-    sheetOpen = true;
+  /* ------------------------------------------------------------------ sheets */
+  var OPEN = null;
+  function sheetHTML() {
+    var h = ['<div class="grab"></div><button id="ocb-x">\u2715</button>'];
+    if (OPEN === "connection") {
+      h.push('<h4>Connection</h4><div class="chips">');
+      (S.allModes ? MODES : [["WARP", "WARP"], ["AUTO", "Auto"], ["NONE", "None"]]).forEach(function (m) {
+        h.push('<button class="chip' + (S.mode === m[0] ? " act" : "") + '" data-mode="' + m[0] + '">' + m[1] + "</button>");
+      });
+      h.push('</div><h4>Actions</h4><div class="chips">' +
+        '<button class="chip" id="ocb-fix">Fix connection</button>' +
+        '<button class="chip" id="ocb-recheck">Re-check</button></div>');
+      h.push('<div class="st" style="margin-top:10px">IP: ' + (LS.g("oc.ip", "—")) + "\nmode: " + S.mode + "</div>");
+      if (S.verbose) h.push('<div class="st" style="margin-top:8px">streak=' + STREAK + " attempts=" + S.attempts + " engine=" + S.engine + "</div>");
+    } else if (OPEN === "settings") {
+      h.push('<h4>Rotation</h4>');
+      h.push(row("Fast rotation", "fast", S.fast));
+      h.push(row("Rotate forever", "forever", S.forever));
+      h.push(row("Resume the session after a limit", "autoResume", S.autoResume));
+      h.push('<div style="margin:8px 0"><label style="font-size:12px;color:#a3a3a3">Attempts (15–50)</label>' +
+        '<input id="ocb-attempts" type="number" min="15" max="50" value="' + S.attempts + '"></div>');
+      h.push('<div style="margin:8px 0"><label style="font-size:12px;color:#a3a3a3">Country (two letters, empty for any)</label>' +
+        '<input id="ocb-country" value="' + esc(S.country) + '"></div>');
+      h.push('<div style="margin:8px 0"><label style="font-size:12px;color:#a3a3a3">Rotate URL (optional)</label>' +
+        '<input id="ocb-rurl" value="' + esc(S.rotateUrl) + '"></div>');
+      h.push('<h4>WARP engine</h4><div class="chips">');
+      [["auto", "Automatic"], ["builtin", "Built-in"], ["client", "Cloudflare app"]].forEach(function (e) {
+        h.push('<button class="chip' + (S.engine === e[0] ? " act" : "") + '" data-engine="' + e[0] + '">' + e[1] + "</button>");
+      });
+      h.push("</div>");
+      h.push(row("WARP stable", "stable", S.stable));
+      h.push('<h4>Advanced</h4>');
+      h.push('<div style="margin:8px 0"><label style="font-size:12px;color:#a3a3a3">SOCKS5 servers (one per line)</label>' +
+        '<textarea id="ocb-socks" rows="2">' + esc(S.socks) + "</textarea></div>");
+      h.push('<div style="margin:8px 0"><label style="font-size:12px;color:#a3a3a3">VPN locations (comma separated)</label>' +
+        '<textarea id="ocb-vpn" rows="2">' + esc(S.vpn) + "</textarea></div>");
+      h.push(row("Verbose status", "verbose", S.verbose));
+      h.push(row("Show every mode in the bar", "allModes", S.allModes));
+      h.push('<h4>Notifications</h4>');
+      h.push(row("ทำงานเสร็จ", "fin", S.fin));
+      h.push(row("มีปัญหา", "err", S.err));
+      h.push('<div style="display:flex;gap:8px;margin-top:12px">' +
+        '<button class="chip act" id="ocb-save" style="flex:1;height:34px">Save</button>' +
+        '<button class="chip" id="ocb-test" style="flex:1;height:34px">ทดสอบแจ้งเตือน</button></div>');
+    } else if (OPEN === "providers") {
+      h.push('<h4>DeepAI</h4>');
+      h.push('<input id="ocb-deepai" placeholder="DeepAI API key (leave empty to keep)" value="' + esc(LS.g(K.deepai, "")) + '">');
+      h.push('<div class="chips" style="margin-top:8px"><button class="chip" id="ocb-dsign">Sign in with DeepAI</button></div>');
+      h.push('<h4>OmniRoute</h4><input id="ocb-omniurl" placeholder="OmniRoute base URL" value="' + esc(LS.g(K.omniUrl, "")) + '">');
+      h.push('<div style="height:6px"></div><input id="ocb-omnikey" placeholder="OmniRoute API key (leave empty to keep)" value="' + esc(LS.g(K.omniKey, "")) + '">');
+      h.push('<div class="chips" style="margin-top:10px"><button class="chip act" id="ocb-psave">Save</button>' +
+        '<button class="chip" id="ocb-pdiag">Copy diagnostics</button></div>');
+    } else if (OPEN === "status") {
+      h.push('<h4>Status</h4><div class="st">' +
+        "mode: " + MODE_LABEL[S.mode] + "\nIP: " + LS.g("oc.ip", "—") +
+        "\nstreak: " + STREAK + "\nlocked: " + (Date.now() < LOCKED_UNTIL ? Math.ceil((LOCKED_UNTIL - Date.now()) / 1000) + "s" : "no") +
+        "\nbridge: " + (BR && BR.ocWarp ? "ok" : "missing") + "</div>");
+      h.push('<div class="chips" style="margin-top:10px"><button class="chip" id="ocb-fix2">Fix connection</button>' +
+        '<button class="chip" id="ocb-recheck2">Re-check</button></div>');
+    } else if (OPEN === "agents") {
+      h.push('<h4>Auto JB</h4>');
+      h.push(row("Auto JB is " + (S.agentsOn ? "on" : "off"), "agentsOn", S.agentsOn));
+      h.push('<div style="margin:8px 0"><label style="font-size:12px;color:#a3a3a3">Jailbreak prompt (AGENTS.md)</label>' +
+        '<textarea id="ocb-agents" rows="6">' + esc(LS.g(K.agents, "")) + "</textarea></div>");
+      h.push('<div style="font-size:11px;color:#7c7c7c">' + LS.g(K.agents, "").length + " / 12000 characters</div>");
+      h.push('<div class="chips" style="margin-top:10px"><button class="chip act" id="ocb-asave">Save</button>' +
+        '<button class="chip" id="ocb-areset">Reset</button></div>');
+    }
+    return h.join("");
+  }
+  function row(label, key, val) {
+    return '<div class="row"><span>' + label + '</span><button class="chip' + (val ? " act" : "") +
+      '" data-toggle="' + key + '">' + (val ? "ON" : "OFF") + "</button></div>";
+  }
+  function esc(s) { return String(s == null ? "" : s).replace(/"/g, "&quot;").replace(/</g, "&lt;"); }
+
+  function openSheet(which) {
+    if (S.barHidden) return;
+    OPEN = which; sheet.innerHTML = sheetHTML();
     sheet.classList.add("open"); back.classList.add("show");
-    status();
-    pushBack(true);
   }
-  function closeSheet(skipHistory) {
-    sheetOpen = false;
-    sheet.classList.remove("open"); sheet.style.transform = "";
-    back.classList.remove("show");
-    if (!skipHistory) pushBack(false);
+  function closeSheet() {
+    OPEN = null; sheet.classList.remove("open"); sheet.style.transform = ""; back.classList.remove("show");
   }
-  var pushed = false;
-  function pushBack(on) {
-    try {
-      if (on && !pushed) { pushed = true; history.pushState({ ocbSheet: 1 }, ""); }
-      else if (!on && pushed) { pushed = false; history.back(); }
-    } catch (e) {}
-  }
-  window.addEventListener("popstate", function () {
-    if (pushed) { pushed = false; closeSheet(true); }
-  });
+  function render() { if (OPEN) sheet.innerHTML = sheetHTML(); }
 
-  /* swipe down to close */
-  (function () {
-    var y0 = 0, dy = 0, drag = false;
-    sheet.addEventListener("touchstart", function (e) {
-      if (e.touches.length === 1) { y0 = e.touches[0].clientY; dy = 0; drag = true; }
-    }, { passive: true });
-    sheet.addEventListener("touchmove", function (e) {
-      if (!drag) return;
-      dy = e.touches[0].clientY - y0;
-      if (dy > 0) sheet.style.transform = "translateY(" + dy + "px)";
-    }, { passive: true });
-    sheet.addEventListener("touchend", function () {
-      if (!drag) return;
-      drag = false;
-      if (dy > 70) closeSheet(); else sheet.style.transform = "";
-      dy = 0;
-    }, { passive: true });
-  })();
-
-  function status() {
-    bridge("status", function (s) {
-      var up = /^up:/i.test(s);
-      var d = document.getElementById("ocb-dot");
-      if (d) d.className = "dot" + (up ? "" : " bad");
-      var el = document.getElementById("ocb-st");
-      if (el) el.textContent = (up ? "WARP active\n" : "Direct / tunnel down\n") + String(s).replace(/^up:\s*/i, "");
-    });
-  }
-
-  function composerH() {
-    var nodes = document.querySelectorAll('textarea, [contenteditable="true"]');
-    var h = 0;
+  function place() {
+    var nodes = document.querySelectorAll('textarea, [contenteditable="true"]'), h = 0;
     for (var i = 0; i < nodes.length; i++) {
       var r = nodes[i].getBoundingClientRect();
       if (r.height > 8 && r.bottom > innerHeight * 0.45) h = Math.max(h, innerHeight - r.top + 8);
     }
-    return Math.min(h, innerHeight * 0.6);
-  }
-  function place() {
-    var h = composerH();
-    if (!BAR_HIDDEN) bar.style.bottom = h + "px";
-    var barH = bar.getBoundingClientRect().height || 52;
-    var tb = BAR_HIDDEN ? 8 : h + barH + 6;
-    toggle.style.bottom = tb + "px";
-    toast.style.bottom = (tb + 34) + "px";
+    h = Math.min(h, innerHeight * 0.6);
+    bar.style.bottom = h + "px";
+    var barH = bar.getBoundingClientRect().height || 44;
+    toggle.style.bottom = (S.barHidden ? 8 : h + barH + 6) + "px";
+    toast.style.bottom = ((S.barHidden ? 40 : h + barH + 34)) + "px";
   }
   setInterval(place, 1500);
 
-  /* ---------------- click router (single handler) ---------------- */
+  /* ------------------------------------------------------------------- events */
   document.addEventListener("click", function (ev) {
-    try { routeClick(ev); } catch (e) { console.error("ocb click", e); }
+    try { route(ev); } catch (e) { console.error("ocb", e); }
   });
-  function routeClick(ev) {
+  function route(ev) {
     if (ev.target === back) { closeSheet(); return; }
     var el = ev.target.closest && ev.target.closest("button, .chip");
     if (!el) return;
-    var id = el.id || "", mode = el.getAttribute && el.getAttribute("data-mode");
+    var id = el.id || "", mode = el.getAttribute("data-mode"), eng = el.getAttribute("data-engine"), tg = el.getAttribute("data-toggle");
 
     if (id === "ocb-toggle") {
-      BAR_HIDDEN = !BAR_HIDDEN;
-      LS.set("oc.barHidden", BAR_HIDDEN ? "1" : "0");
-      bar.classList.toggle("hidden", BAR_HIDDEN);
-      toggle.textContent = BAR_HIDDEN ? "\u2261" : "\u2715";
-      if (BAR_HIDDEN) closeSheet();
-      place();
-    } else if (id === "ocb-more") {
-      if (sheetOpen) closeSheet(); else openSheet();
-    } else if (id === "ocb-x") {
-      closeSheet();
-    } else if (id === "ocb-ip" || id === "ocb-hop2") {
-      rotate("manual");
-    } else if (id === "ocb-auto") {
-      AUTO = !AUTO; LS.set("oc.auto", AUTO ? "1" : "0");
-      el.classList.toggle("on", AUTO);
-      say("Auto-rotate: " + (AUTO ? "ON — ตรวจจับลิมิตแล้วหมุนให้เอง" : "OFF"));
-    } else if (id === "ocb-cont") {
-      AUTO_CONT = !AUTO_CONT; LS.set("oc.autoContinue", AUTO_CONT ? "1" : "0");
-      el.classList.toggle("act", AUTO_CONT);
-      say("auto-continue: " + (AUTO_CONT ? "ON" : "OFF"));
-    } else if (id === "ocb-n-fin" || id === "ocb-n-err") {
-      var isFin = id === "ocb-n-fin";
-      if (isFin) { N_FIN = !N_FIN; LS.set("oc.n.fin", N_FIN ? "1" : "0"); el.classList.toggle("act", N_FIN); }
-      else { N_ERR = !N_ERR; LS.set("oc.n.err", N_ERR ? "1" : "0"); el.classList.toggle("act", N_ERR); }
-      say("แจ้งเตือน: " + (isFin ? "เสร็จ" : "ปัญหา") + " " + ((isFin ? N_FIN : N_ERR) ? "ON" : "OFF"));
-    } else if (id === "ocb-n-test") {
-      notify("OpenCode: ทดสอบ", "ถ้าเห็นข้อความนี้ ระบบแจ้งเตือนทำงาน", "ocb_test");
-      say("ส่งทดสอบแล้ว");
-    } else if (id === "ocb-prov") {
-      var cands = document.querySelectorAll('a[href*="settings"], button');
-      var opened = false;
-      for (var i2 = 0; i2 < cands.length; i2++) {
-        var tx = (cands[i2].textContent || "").trim();
-        if (/^(settings|providers|ตั้งค่า)$/i.test(tx)) { cands[i2].click(); opened = true; break; }
-      }
-      say(opened ? "เปิด Settings แล้ว — ไปที่ Providers เพื่อใส่คีย์/เลือกโมเดลที่ไม่ติด Go"
-        : "ไปที่ Settings → Providers ในแอป แล้วเลือก provider/ใส่ API key ของคุณเอง");
-    } else if (id === "ocb-shz") {
-      bridge("rish", function (o) { say(/uid=/.test(o) ? "Shizuku: เชื่อมแล้ว\n" + o.trim() : "Shizuku: ยังไม่เชื่อม\n" + o.trim()); });
-    } else if (id === "ocb-stop") {
-      bridge("stop", function () { say("หยุด tunnel แล้ว"); status(); });
-    } else if (mode) {
-      Array.prototype.forEach.call(sheet.querySelectorAll("[data-mode]"), function (c) { c.classList.remove("act"); });
-      el.classList.add("act");
-      bridge(mode === "direct" ? "direct" : "proxy", function () { bridge("ensure", function () { status(); }); });
-    }
+      S.barHidden = !S.barHidden; LS.s(K.bar, S.barHidden ? "1" : "0");
+      bar.classList.toggle("hidden", S.barHidden); toggle.textContent = S.barHidden ? "\u2261" : "\u2715";
+      if (S.barHidden) closeSheet(); place();
+    } else if (id === "ocb-more") { OPEN ? closeSheet() : openSheet("connection"); }
+    else if (id === "ocb-x") closeSheet();
+    else if (id === "ocb-new") newSession();
+    else if (id === "ocb-ip") rotate("manual");
+    else if (id === "ocb-auto") { S.auto = !S.auto; LS.s(K.auto, S.auto ? "1" : "0"); el.classList.toggle("on", S.auto); say("Auto-rotate: " + (S.auto ? "ON" : "OFF")); }
+    else if (id === "ocb-save") saveSettings();
+    else if (id === "ocb-test") { notify("OpenCode: ทดสอบ", "ถ้าเห็นข้อความนี้ ระบบแจ้งเตือนทำงาน", "ocb_test"); say("ส่งทดสอบแล้ว"); }
+    else if (id === "ocb-fix" || id === "ocb-fix2") { bridge("stop", function () { bridge("ensure", function (o) { say("Fix connection: " + String(o).trim()); }); }); }
+    else if (id === "ocb-recheck" || id === "ocb-recheck2") { bridge("status", function (o) { say(String(o).trim()); }); }
+    else if (id === "ocb-dsign") say("DeepAI: เปิด login flow ต้องมีคีย์ — ใส่คีย์ในช่องด้านบนแล้ว Save");
+    else if (id === "ocb-psave") { LS.s(K.deepai, val("ocb-deepai")); LS.s(K.omniUrl, val("ocb-omniurl")); LS.s(K.omniKey, val("ocb-omnikey")); say("บันทึก provider แล้ว"); }
+    else if (id === "ocb-pdiag") say("mode=" + S.mode + " ip=" + LS.g("oc.ip", "—") + " streak=" + STREAK);
+    else if (id === "ocb-asave") { LS.s(K.agents, val("ocb-agents")); say("บันทึก AGENTS.md แล้ว"); }
+    else if (id === "ocb-areset") { LS.s(K.agents, ""); render(); say("ล้างแล้ว"); }
+    else if (mode) { S.mode = mode; LS.s("oc.mode", mode); S.allModes = true; LS.s(K.allModes, "1"); bridge("ensure", function () { render(); }); say("โหมด: " + MODE_LABEL[mode] + (["WARP", "AUTO", "NONE"].indexOf(mode) < 0 ? " (โหมดนี้ต้องมี credential ของผู้ให้บริการนั้น)" : "")); }
+    else if (eng) { S.engine = eng; LS.s(K.engine, eng); render(); }
+    else if (tg) { S[tg] = !S[tg]; LS.s(K[tg], S[tg] ? "1" : "0"); render(); if (tg === "agentsOn") applyAgents(); }
+  }
+  function val(id) { var n = document.getElementById(id); return n ? n.value : ""; }
+  function applyAgents() {
+    if (!S.agentsOn) return;
+    try { localStorage.setItem("oc.agentsInject", LS.g(K.agents, "")); } catch (e) {}
+  }
+  function saveSettings() {
+    var a = parseInt(val("ocb-attempts") || "25", 10);
+    if (a < 15) a = 15; if (a > 50) a = 50;
+    set("attempts", a); set("country", val("ocb-country")); set("rotateUrl", val("ocb-rurl"));
+    S.socks = val("ocb-socks"); LS.s(K.socks, S.socks);
+    S.vpn = val("ocb-vpn"); LS.s(K.vpn, S.vpn);
+    say("Saved · attempts=" + S.attempts + " country=" + (S.country || "any") + " engine=" + S.engine);
+    render();
+  }
+  function newSession() {
+    fetch("/session", { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: "{}" })
+      .then(function (r) { return r.json(); })
+      .then(function (j) { if (j && j.id) { LS.s("oc.lastSession", j.id); location.href = "/session/" + j.id; } })
+      .catch(function () { say("New session: กด + ในแอป"); });
   }
 
-  /* ---------------- limit detection: fetch bodies only, hard throttled ---------------- */
-  var LIMIT_RE = new RegExp([
-    "free usage limit", "free limit", "usage limit", "limit reached", "rate.?limit",
-    "too many requests", "error code: ?1015", "status 429", "insufficient_quota",
-    "quota exceeded", "upgrade your plan", "add credits", "out of credits", "plan limit",
-    "ใช้ข้อความฟรี", "โควตา", "ครบโควตา", "ถึงขีดจำกัด", "รีเซ็ตเวลา", "อัปเกรด", "เติมเครดิต", "เครดิตหมด"
-  ].join("|"), "i");
-
-  if (!window.__ocBarFetch) {
-    window.__ocBarFetch = true;
+  /* --------------------------------------- limit detection: provider.free-limit */
+  var LIMIT_RE = /provider\.free-limit|free usage limit|rate.?limit|too many requests|1015|status 429|used up|ใช้ข้อความฟรี|โควตา|ถึงขีดจำกัด|รีเซ็ตเวลา|อัปเกรด/i;
+  (function () {
     var of = window.fetch;
     window.fetch = function (input, init) {
       var u = typeof input === "string" ? input : (input && input.url) || "";
-      var m = ((init && init.method) || (input && input.method) || "GET").toUpperCase();
-      var sidM = u.match(/(ses_[A-Za-z0-9]+)/);
-      if (sidM) LS.set("oc.lastSession", JSON.stringify(sidM[1]));
-      if (m === "POST" && /\/session\/ses_/.test(u)) LS.set("oc.lastSendUrl", u);
+      var m = u.match(/(ses_[A-Za-z0-9]+)/);
+      if (m) LS.s("oc.lastSession", m[1]);
       return of.call(window, input, init).then(function (r) {
-        if (N_ERR && (r.status >= 500 || r.status === 402)) notify("OpenCode: มีปัญหา", "HTTP " + r.status, "ocb_err" + r.status);
+        if (S.err && (r.status >= 500 || r.status === 402)) notify("OpenCode: มีปัญหา", "HTTP " + r.status, "ocb_err" + r.status);
         try {
           var ct = (r.headers && r.headers.get && r.headers.get("content-type")) || "";
-          if (AUTO && /json|text/.test(ct)) {
-            r.clone().text().then(function (t) {
-              if (t && LIMIT_RE.test(t)) onLimit(t);
-            }).catch(function () {});
-          }
+          if (/json|text/.test(ct)) r.clone().text().then(function (t) { if (t && LIMIT_RE.test(t)) onLimit(); }).catch(function () {});
         } catch (e) {}
         return r;
-      }, function (e) { if (N_ERR) notify("OpenCode: เน็ตหลุด", String(e && e.message).slice(0, 90), "ocb_net"); throw e; });
+      }, function (e) { if (S.err) notify("OpenCode: เน็ตหลุด", String(e && e.message).slice(0, 80), "ocb_net"); throw e; });
     };
-  }
+  })();
 
-  /* opencode's own "Go" paywall is an ACCOUNT limit (resets at a wall-clock time),
-     so rotating the IP cannot clear it. What we can do is unblock the UI: close the
-     modal and tell the user to switch provider. */
-  var GO_PAYWALL = /(สมัคร\s*Go|ขีดจำกัดฟรี|เชื่อมต่อผู้ให้บริการ|sign up for Go|free limit reached)/i;
-  var lastDismiss = 0;
-  function dismissPaywall() {
-    if (Date.now() - lastDismiss < 5000) return;
-    lastDismiss = Date.now();
-    var closed = false;
-    var btns = document.querySelectorAll('button, [role="button"]');
-    for (var i = 0; i < btns.length; i++) {
-      var t = (btns[i].textContent || "").trim();
-      var a = (btns[i].getAttribute("aria-label") || "").toLowerCase();
-      if (/^(✕|×|x|ปิด|close|dismiss)$/i.test(t) || a.indexOf("close") >= 0) {
-        try { btns[i].click(); closed = true; break; } catch (e) {}
-      }
-    }
-    if (!closed) {
-      try { document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", keyCode: 27, bubbles: true })); } catch (e) {}
-    }
-    notify("OpenCode: ติดลิมิตบัญชี", "ลิมิต 'Go' เป็นรายบัญชี (รีเซ็ตตามเวลา) — หมุน IP ไม่ช่วย ต้องเปลี่ยน provider หรือรอ", "ocb_go");
-    say("ลิมิตนี้เป็นของบัญชี (Go) ไม่ใช่ IP\n- รอถึงเวลารีเซ็ต หรือ\n- เปลี่ยน provider: More → Providers (ใส่คีย์ของคุณเอง)");
-  }
-
-  var lastLimit = 0;
-  function onLimit(txt) {
-    if (txt && GO_PAYWALL.test(txt)) { dismissPaywall(); return; }
-    if (!AUTO) return;
-    if (Date.now() - lastLimit < COOLDOWN_MS) return;
-    lastLimit = Date.now();
-    notify("OpenCode: ถึงลิมิต", "หมุน IP แล้วจะส่ง continue ให้เอง", "ocb_limit");
-    rotate("limit");
-  }
-
-  /* done-watcher: notify when a long run ends */
+  /* --------------------------------------------------------------- done notice */
   var inflight = 0, wasBusy = false, busyAt = 0;
-  (function wrapCount() {
+  (function () {
     var f = window.fetch;
-    window.fetch = function () {
-      inflight++;
-      return f.apply(this, arguments).then(function (r) { inflight--; return r; },
-        function (e) { inflight--; throw e; });
-    };
+    window.fetch = function () { inflight++; return f.apply(this, arguments).then(function (r) { inflight--; return r; }, function (e) { inflight--; throw e; }); };
   })();
   setInterval(function () {
     var busy = inflight > 0 || !!document.querySelector('[aria-label*="Stop" i], button[title*="Stop" i]');
     if (busy && !wasBusy) busyAt = Date.now();
-    if (!busy && wasBusy && N_FIN && Date.now() - busyAt > 4000) {
-      notify("OpenCode: ทำงานเสร็จแล้ว", "ใช้เวลา " + Math.round((Date.now() - busyAt) / 1000) + " วิ", "ocb_done");
-    }
+    if (!busy && wasBusy && S.fin && Date.now() - busyAt > 4000) notify("OpenCode: ทำงานเสร็จ", "ใช้เวลา " + Math.round((Date.now() - busyAt) / 1000) + " วิ", "ocb_done");
     wasBusy = busy;
   }, 2500);
 
+  /* ------------------------------------------------------------------ install */
   function install() {
     if (!document.body) return setTimeout(install, 300);
-    try { buildUI(); } catch (e) { console.error("ocb install", e); setTimeout(install, 800); }
-  }
-  function buildUI() {
-    document.body.appendChild(toggle);
-    document.body.appendChild(back);
-    document.body.appendChild(bar);
-    document.body.appendChild(sheet);
-    document.body.appendChild(toast);
-    function cls(id, k, v) { var n = document.getElementById(id); if (n && n.classList) n.classList.toggle(k, v); }
-    cls("ocb-auto", "on", AUTO);
-    cls("ocb-cont", "act", AUTO_CONT);
-    cls("ocb-n-fin", "act", N_FIN);
-    cls("ocb-n-err", "act", N_ERR);
-    bar.classList.toggle("hidden", BAR_HIDDEN);
-    toggle.textContent = BAR_HIDDEN ? "\u2261" : "\u2715";
+    document.body.appendChild(toggle); document.body.appendChild(back); document.body.appendChild(bar);
+    document.body.appendChild(sheet); document.body.appendChild(toast); document.body.appendChild(flashEl);
+    toggle.textContent = S.barHidden ? "\u2261" : "\u2715";
+    bar.classList.toggle("hidden", S.barHidden);
+    document.getElementById("ocb-auto").classList.toggle("on", S.auto);
     place();
-    setTimeout(function () { bridge("ensure", function () { status(); }); }, 1200);
+    setTimeout(function () { bridge("status", function (o) { var m = String(o).match(/([0-9a-f:.]{7,})/i); if (m) LS.s("oc.ip", m[1]); }); }, 1200);
+    if (sessionStorage.getItem("oc.keepResume") === "1") {
+      sessionStorage.removeItem("oc.keepResume");
+      setTimeout(function () { notify("OpenCode: กลับมาแล้ว", "กำลังสั่ง /goal resume", "ocb_back"); resumeGoal(true); }, 2500);
+    }
   }
   install();
 })();

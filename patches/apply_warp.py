@@ -26,6 +26,7 @@ def main():
     pairs = [
         (os.path.join(here, "bin/warp-minimal"), os.path.join(overlay, "bin/warp-minimal"), 0o755),
         (os.path.join(here, "files/oc-warp"), os.path.join(overlay, "bin/oc-warp"), 0o755),
+        (os.path.join(here, "files/oc-tools"), os.path.join(overlay, "bin/oc-tools"), 0o755),
         (os.path.join(here, "files/50-oc-warp.sh"),
          os.path.join(overlay, "etc/profile.d/50-oc-warp.sh"), 0o644),
     ]
