@@ -77,7 +77,6 @@
     if (Date.now() < LOCKED_UNTIL) { say("พักอยู่: หมุนติดกัน " + STREAK + " ครั้ง — รออีก " + Math.ceil((LOCKED_UNTIL - Date.now()) / 1000) + " วิ"); return; }
     if (Date.now() - LAST_HOP < COOLDOWN) { say("คูลดาวน์ " + Math.ceil((COOLDOWN - (Date.now() - LAST_HOP)) / 1000) + " วิ"); return; }
     HOPPING = true; LAST_HOP = Date.now(); STREAK++;
-    flash();
     say("Change IP (" + reason + ") · ครั้งที่ " + STREAK + " · attempts=" + S.attempts);
     bridge("hop", function (out) {
       HOPPING = false;
@@ -118,14 +117,28 @@
 
   /* --------------------------------------------------------------------- CSS */
   var css = `
-  #ocb{position:fixed;left:0;right:0;bottom:0;z-index:2147483000;display:flex;gap:4px;
-    padding:6px 8px calc(6px + env(safe-area-inset-bottom,0px));background:#161616;
-    border-top:1px solid #2e2e2e;font-family:ui-sans-serif,system-ui,sans-serif;transition:transform .2s}
-  #ocb.hidden{transform:translateY(140%)}
-  #ocb button{flex:1;height:32px;border:1px solid #2e2e2e;border-radius:6px;background:#1f1f1f;color:#ededed;
-    font-size:12px;font-weight:500;display:flex;align-items:center;justify-content:center}
-  #ocb #ocb-auto{flex:1.2}
-  #ocb button.on{background:#1b2536;border-color:#8aa9ff;color:#8aa9ff}
+  #ocb{position:fixed;left:0;right:0;bottom:0;z-index:2147483000;background:#0d0d0d;
+    border-top:0.5px solid #232323;font-family:ui-sans-serif,system-ui,sans-serif;transition:transform .2s;
+    padding-bottom:env(safe-area-inset-bottom,0px)}
+  #ocb.hidden{transform:translateY(110%)}
+  #ocb .r1{display:flex;align-items:center;padding:6px 8px 0 12px;gap:8px}
+  #ocb .r2{display:flex;align-items:center;padding:6px 12px;gap:6px}
+  #ocb .chips{display:flex;gap:6px;flex:1;overflow-x:auto}
+  #ocb .mchip{height:28px;padding:0 10px;border:0;border-radius:6px;background:#1f1f1f;color:#a3a3a3;
+    font-size:12px;font-weight:500;display:flex;align-items:center}
+  #ocb .mchip.act{background:#2c2c2c;color:#ededed}
+  #ocb .pill{height:30px;padding:0 8px;border:0;border-radius:8px;background:#161616;
+    display:flex;align-items:center;gap:6px;color:#a3a3a3;font-size:11px;font-weight:500}
+  #ocb .pill i{width:7px;height:7px;border-radius:50%;background:#57d68a;display:block}
+  #ocb .pill i.bad{background:#e36a6a}
+  #ocb .pill i.wait{background:#e8b44c}
+  #ocb button.b{height:32px;border:0;border-radius:6px;background:#1f1f1f;color:#ededed;font-size:12px;
+    display:flex;align-items:center;justify-content:center;padding:0 8px}
+  #ocb button.b.grow{flex:1}
+  #ocb button.b.auto{flex:1.2}
+  #ocb button.b.on{background:#1b2536;color:#8aa9ff}
+  #ocb .line{color:#7c7c7c;font-size:11px;padding:4px 12px 7px;line-height:1.35;
+    display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
   #ocb-toggle{position:fixed;left:6px;z-index:2147483006;width:26px;height:26px;border-radius:50%;
     border:1px solid #2e2e2e;background:rgba(22,22,22,.94);color:#a3a3a3;font-size:13px}
   #ocb-back{position:fixed;inset:0;background:rgba(0,0,0,.5);z-index:2147483001;display:none}
@@ -155,32 +168,43 @@
     border:1px solid #2e2e2e;border-radius:10px;padding:10px 12px;font:12px/1.55 ui-monospace,monospace;
     white-space:pre-wrap;max-height:34vh;overflow:auto;opacity:0;pointer-events:none;transition:opacity .18s}
   #ocb-toast.show{opacity:1;pointer-events:auto}
-  #ocb-flash{position:fixed;inset:0;background:#fff;opacity:0;pointer-events:none;z-index:2147483600;transition:opacity .1s}
   `;
   var st = document.createElement("style"); st.textContent = css; document.head.appendChild(st);
 
   /* ------------------------------------------------------------------- nodes */
   var toggle = document.createElement("button"); toggle.id = "ocb-toggle"; toggle.textContent = "\u2261";
   var bar = document.createElement("div"); bar.id = "ocb";
-  bar.innerHTML = '<button id="ocb-new">New session</button>' +
-    '<button id="ocb-ip">Change IP</button>' +
-    '<button id="ocb-auto">Auto-rotate</button>' +
-    '<button id="ocb-more">\u22EF</button>';
+  bar.innerHTML =
+    '<div class="r1"><div class="chips"><button class="mchip act" id="ocb-modechip">WARP</button></div>' +
+    '<button class="pill" id="ocb-pill"><i id="ocb-dot"></i><span id="ocb-pillword">Checking</span></button></div>' +
+    '<div class="r2">' +
+    '<button class="b grow" id="ocb-new">New session</button>' +
+    '<button class="b grow" id="ocb-ip">Change IP</button>' +
+    '<button class="b auto" id="ocb-auto">Auto-rotate</button>' +
+    '<button class="b" id="ocb-more" style="flex:0 0 40px">\u22EF</button>' +
+    '</div>' +
+    '<div class="line" id="ocb-line">WARP</div>';
   var back = document.createElement("div"); back.id = "ocb-back";
   var sheet = document.createElement("div"); sheet.id = "ocb-sheet";
   var toast = document.createElement("div"); toast.id = "ocb-toast";
-  var flashEl = document.createElement("div"); flashEl.id = "ocb-flash";
+
+  function paint() {
+    var ip = LS.g("oc.ip", "");
+    var chip = document.getElementById("ocb-modechip");
+    if (chip) { chip.textContent = MODE_LABEL[S.mode] || S.mode; chip.classList.add("act"); }
+    var dot = document.getElementById("ocb-dot"), word = document.getElementById("ocb-pillword");
+    var up = !!ip;
+    if (dot) dot.className = up ? "" : "bad";
+    if (word) word.textContent = up ? (S.mode === "NONE" ? "Direct" : "Connected") : "Checking";
+    var line = document.getElementById("ocb-line");
+    if (line) line.textContent = [MODE_LABEL[S.mode] || S.mode, ip, STREAK ? "streak " + STREAK : ""].filter(Boolean).join(" · ");
+    var ab = document.getElementById("ocb-auto");
+    if (ab) ab.classList.toggle("on", S.auto);
+  }
 
   function say(m) {
     toast.textContent = m; toast.classList.add("show"); place();
     clearTimeout(say._t); say._t = setTimeout(function () { toast.classList.remove("show"); }, 9000);
-  }
-  function flash() {
-    var i = 0;
-    (function step() {
-      if (i >= 8) { flashEl.style.opacity = 0; return; }
-      flashEl.style.opacity = i % 2 ? 0 : 0.6; i++; setTimeout(step, 110);
-    })();
   }
 
   /* ------------------------------------------------------------------ sheets */
@@ -270,16 +294,14 @@
   function render() { if (OPEN) sheet.innerHTML = sheetHTML(); }
 
   function place() {
-    var nodes = document.querySelectorAll('textarea, [contenteditable="true"]'), h = 0;
-    for (var i = 0; i < nodes.length; i++) {
-      var r = nodes[i].getBoundingClientRect();
-      if (r.height > 8 && r.bottom > innerHeight * 0.45) h = Math.max(h, innerHeight - r.top + 8);
-    }
-    h = Math.min(h, innerHeight * 0.6);
-    bar.style.bottom = h + "px";
-    var barH = bar.getBoundingClientRect().height || 44;
-    toggle.style.bottom = (S.barHidden ? 8 : h + barH + 6) + "px";
-    toast.style.bottom = ((S.barHidden ? 40 : h + barH + 34)) + "px";
+    var barH = bar.getBoundingClientRect().height || 48;
+    var pad = S.barHidden ? 0 : barH;
+    document.body.style.paddingBottom = pad + "px";
+    var root = document.querySelector("#root, #app, main");
+    if (root) root.style.paddingBottom = pad + "px";
+    bar.style.bottom = "0px";
+    toggle.style.bottom = (S.barHidden ? 8 : barH + 8) + "px";
+    toast.style.bottom = ((S.barHidden ? 40 : barH + 34)) + "px";
   }
   setInterval(place, 1500);
 
@@ -299,6 +321,8 @@
       if (S.barHidden) closeSheet(); place();
     } else if (id === "ocb-more") { OPEN ? closeSheet() : openSheet("connection"); }
     else if (id === "ocb-x") closeSheet();
+    else if (id === "ocb-modechip") openSheet("connection");
+    else if (id === "ocb-pill") openSheet("status");
     else if (id === "ocb-new") newSession();
     else if (id === "ocb-ip") rotate("manual");
     else if (id === "ocb-auto") { S.auto = !S.auto; LS.s(K.auto, S.auto ? "1" : "0"); el.classList.toggle("on", S.auto); say("Auto-rotate: " + (S.auto ? "ON" : "OFF")); }
@@ -326,6 +350,7 @@
     set("attempts", a); set("country", val("ocb-country")); set("rotateUrl", val("ocb-rurl"));
     S.socks = val("ocb-socks"); LS.s(K.socks, S.socks);
     S.vpn = val("ocb-vpn"); LS.s(K.vpn, S.vpn);
+    paint();
     say("Saved · attempts=" + S.attempts + " country=" + (S.country || "any") + " engine=" + S.engine);
     render();
   }
@@ -372,12 +397,12 @@
   function install() {
     if (!document.body) return setTimeout(install, 300);
     document.body.appendChild(toggle); document.body.appendChild(back); document.body.appendChild(bar);
-    document.body.appendChild(sheet); document.body.appendChild(toast); document.body.appendChild(flashEl);
+    document.body.appendChild(sheet); document.body.appendChild(toast);
     toggle.textContent = S.barHidden ? "\u2261" : "\u2715";
     bar.classList.toggle("hidden", S.barHidden);
-    document.getElementById("ocb-auto").classList.toggle("on", S.auto);
+    paint();
     place();
-    setTimeout(function () { bridge("status", function (o) { var m = String(o).match(/([0-9a-f:.]{7,})/i); if (m) LS.s("oc.ip", m[1]); }); }, 1200);
+    setTimeout(function () { bridge("status", function (o) { var m = String(o).match(/([0-9a-f:.]{7,})/i); if (m) LS.s("oc.ip", m[1]); paint(); }); }, 1200);
     if (sessionStorage.getItem("oc.keepResume") === "1") {
       sessionStorage.removeItem("oc.keepResume");
       setTimeout(function () { notify("OpenCode: กลับมาแล้ว", "กำลังสั่ง /goal resume", "ocb_back"); resumeGoal(true); }, 2500);
