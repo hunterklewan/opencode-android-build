@@ -77,21 +77,26 @@
     if (Date.now() < LOCKED_UNTIL) { say("พักอยู่: หมุนติดกัน " + STREAK + " ครั้ง — รออีก " + Math.ceil((LOCKED_UNTIL - Date.now()) / 1000) + " วิ"); return; }
     if (Date.now() - LAST_HOP < COOLDOWN) { say("คูลดาวน์ " + Math.ceil((COOLDOWN - (Date.now() - LAST_HOP)) / 1000) + " วิ"); return; }
     HOPPING = true; LAST_HOP = Date.now(); STREAK++;
+    setDot("busy");
     say("Change IP (" + reason + ") · ครั้งที่ " + STREAK + " · attempts=" + S.attempts);
     bridge("hop", function (out) {
       HOPPING = false;
       var txt = String(out || ""), okNew = /new \/64|egress after/i.test(txt) && !/unchanged/i.test(txt);
       say(txt.trim());
       // Infinite bumps `rotation` after a successful rotation so the chat/composer is rebuilt.
-      if (okNew) { STREAK = 0; reloadChat(); }
+      setDot(okNew ? "ok" : "bad");
+      if (okNew) STREAK = 0;
+      reloadChat(okNew);
       if (S.autoResume) setTimeout(function () { resumeGoal(okNew); }, 1500);
       if (cb) cb(okNew);
     });
   }
-  function reloadChat() {
+  function reloadChat(okNew) {
+    // Infinite bumps `rotation` after newIp() so the chat/composer is rebuilt and a stored
+    // free-limit state is dropped. In a WebView the equivalent is a fresh load.
     if (S.verbose) say("rotation++ → rebuild chat");
     try { sessionStorage.setItem("oc.keepResume", "1"); } catch (e) {}
-    location.reload();
+    setTimeout(function () { location.reload(); }, okNew ? 600 : 0);
   }
   function resumeGoal(rotated) {
     var s = sid();
@@ -191,6 +196,13 @@
   var sheet = document.createElement("div"); sheet.id = "ocb-sheet";
   var toast = document.createElement("div"); toast.id = "ocb-toast";
 
+  function setDot(state) {
+    var dot = document.getElementById("ocb-dot"), word = document.getElementById("ocb-pillword");
+    if (!dot) return;
+    dot.className = state === "ok" ? "" : state === "busy" ? "wait" : "bad";
+    if (word) word.textContent = state === "ok" ? (S.mode === "NONE" ? "Direct" : "Connected")
+      : state === "busy" ? "Changing" : "Offline";
+  }
   function paint() {
     var ip = LS.g("oc.ip", "");
     var chip = document.getElementById("ocb-modechip");
@@ -401,6 +413,32 @@
       .catch(function () { say("New session: กด + ในแอป"); });
   }
 
+  /* --- primary detection: the opencode event stream (same hook as Infinite core) ---
+     Infinite (engine/mod.rs ~2252) watches `session.retry.scheduled` events whose
+     data.error.type is `provider.free-limit`, within LIMIT_FRESH_MS (60 s), and only then
+     rotates + resumes — that is why its UI never reaches the "Go" paywall. */
+  function watchEvents() {
+    try {
+      var es = new EventSource("/event");
+      var seen = {};
+      es.onmessage = function (m) {
+        var ev; try { ev = JSON.parse(m.data); } catch (e) { return; }
+        var d = ev && ev.data ? ev.data : {};
+        var errType = (d.error && d.error.type) || (ev.properties && ev.properties.error && ev.properties.error.type) || "";
+        var isLimit = errType === "provider.free-limit" || /free-limit/i.test(String(errType));
+        if ((ev.type === "session.retry.scheduled" || ev.type === "session.error") && isLimit) {
+          var key = (d.sessionID || ev.sessionID || "") + "|" + Math.round(Date.now() / 60000);
+          if (seen[key]) return;
+          seen[key] = 1;
+          setDot("bad");
+          onLimit();
+        }
+        if (ev.type === "session.idle") setDot("ok");
+      };
+      es.onerror = function () { setTimeout(function () { try { es.close(); } catch (e) {} watchEvents(); }, 15000); };
+    } catch (e) {}
+  }
+
   /* --------------------------------------- limit detection: provider.free-limit */
   var LIMIT_RE = /provider\.free-limit|free usage limit|rate.?limit|too many requests|1015|status 429|used up|ใช้ข้อความฟรี|โควตา|ถึงขีดจำกัด|รีเซ็ตเวลา|อัปเกรด/i;
   (function () {
@@ -442,6 +480,7 @@
     bar.classList.toggle("hidden", S.barHidden);
     paint();
     place();
+    watchEvents();
     setTimeout(function () { bridge("status", function (o) { var m = String(o).match(/([0-9a-f:.]{7,})/i); if (m) LS.s("oc.ip", m[1]); paint(); }); }, 1200);
     if (sessionStorage.getItem("oc.keepResume") === "1") {
       sessionStorage.removeItem("oc.keepResume");
