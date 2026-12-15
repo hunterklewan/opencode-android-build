@@ -20,7 +20,12 @@
     padding:6px 8px calc(6px + env(safe-area-inset-bottom,0px));background:var(--oc-l1);
     border-top:1px solid var(--oc-bd);box-shadow:0 -6px 18px rgba(0,0,0,.5);
     font-family:ui-sans-serif,system-ui,-apple-system,sans-serif;transition:transform .2s}
-  #ocb.hidden{transform:translateY(110%)}
+  #ocb.hidden{transform:translateY(140%)}
+  #ocb-toggle{position:fixed;left:6px;bottom:calc(6px + env(safe-area-inset-bottom,0px));z-index:2147483005;
+    width:26px;height:26px;border-radius:50%;border:1px solid #2e2e2e;background:rgba(22,22,22,.92);
+    color:#a3a3a3;font-size:13px;line-height:1;display:flex;align-items:center;justify-content:center;
+    box-shadow:0 4px 12px rgba(0,0,0,.5);opacity:.75}
+  #ocb-toggle:active{transform:scale(.92)}
   #ocb button{flex:1;height:40px;border:1px solid transparent;border-radius:8px;background:transparent;
     color:var(--oc-mu);font-size:10px;font-weight:500;display:flex;flex-direction:column;
     align-items:center;justify-content:center;gap:3px;transition:color .15s,background .15s,transform .1s}
@@ -63,6 +68,12 @@
   #ocb-modal .btns button.pri{background:rgba(138,169,255,.16);border-color:var(--oc-ac);color:var(--oc-ac)}
   `;
   var st = document.createElement("style"); st.textContent = css; document.head.appendChild(st);
+
+  var toggle = document.createElement("button");
+  toggle.id = "ocb-toggle";
+  toggle.title = "ซ่อน/แสดงแถบเมนู";
+  var barHidden = false;
+  try { barHidden = localStorage.getItem("oc.barHidden") === "1"; } catch (e) {}
 
   var bar = document.createElement("div");
   bar.id = "ocb";
@@ -243,8 +254,10 @@
     say("Change IP (" + reason + ") …");
     runAsync("hop", function (out) {
       hopping = false;
+      var ok = /new \/64|egress after/i.test(String(out)) && !/unchanged/i.test(String(out));
       say(String(out || "no output").trim());
       status();
+      if (AUTO_CONTINUE) resumeTask(ok);
     });
   }
 
@@ -349,7 +362,8 @@
   }
   function place() {
     var h = composerHeight();
-    bar.style.bottom = h + "px";
+    bar.style.bottom = (barHidden ? 0 : h) + "px";
+    toggle.style.bottom = (barHidden ? 6 : Math.max(6, h - 30)) + "px";
     var t = document.getElementById("ocb-toast");
     if (t) t.style.bottom = (h + 58) + "px";
     var sh = document.getElementById("ocb-sheet");
@@ -378,6 +392,36 @@
   ].join("|"), "i");
   var AUTO_CONTINUE = true;
   try { AUTO_CONTINUE = localStorage.getItem("oc.autoContinue") !== "0"; } catch (e) {}
+
+  var lastSend = null;
+  function resumeTask(rotated) {
+    setTimeout(function () {
+      if (!lastSend) { autoContinue(); return; }
+      var body = lastSend.init && lastSend.init.body;
+      try {
+        if (typeof body === "string" && /^\s*\{/.test(body)) {
+          var j = JSON.parse(body);
+          var note = "The free usage limit was hit. The IP has been changed and the limit is gone. " +
+            "Continue the previous request from where it stopped, without repeating completed work.";
+          if (Array.isArray(j.parts)) j.parts.push({ type: "text", text: note });
+          else if (typeof j.text === "string") j.text += "\n\n" + note;
+          else j.parts = [{ type: "text", text: note }];
+          body = JSON.stringify(j);
+        }
+      } catch (e) {}
+      window.fetch(lastSend.url, {
+        method: "POST",
+        headers: (lastSend.init && lastSend.init.headers) || { "Content-Type": "application/json" },
+        body: body,
+        credentials: "same-origin"
+      }).then(function (r) {
+        notify("OpenCode: ต่องานเดิมให้แล้ว", "หมุน IP ใหม่ (" + (rotated ? "ได้ /64 ใหม่" : "IP เดิม") + ") แล้วส่งคำขอเดิมต่อ", "ocb_resume");
+      }).catch(function (e) {
+        notifyError("resume failed: " + (e && e.message ? e.message : e));
+        autoContinue();
+      });
+    }, rotated ? 2500 : 6000);
+  }
 
   function autoContinue() {
     if (!AUTO_CONTINUE) return false;
@@ -422,29 +466,33 @@
   if (!window.__ocBarFetch) {
     window.__ocBarFetch = true;
     var of = window.fetch;
-    window.fetch = function () {
-      inflight++;
-      return of.apply(this, arguments).then(function (r) {
+    window.fetch = function (input, init) {
+      try {
+        var u = typeof input === "string" ? input : (input && input.url) || "";
+        var m = ((init && init.method) || (input && input.method) || "GET").toUpperCase();
+        if (m === "POST" && /session|message|prompt/i.test(u) && !/\/event|reload/i.test(u)) {
+          lastSend = { url: u, init: init ? { method: "POST", headers: init.headers, body: init.body, credentials: init.credentials || "same-origin" } : null };
+        }
+      } catch (e) {}
+      return of.call(window, input, init).then(function (r) {
         inflight--;
         if (r.status >= 500 || r.status === 401 || r.status === 402) notifyError("HTTP " + r.status);
-        return r;
-      }, function (e) {
-        inflight--;
-        notifyError("network: " + (e && e.message ? e.message : e));
-        throw e;
-      }).then(function (r) {
         try {
           if (auto && (r.status === 429 || r.status === 1015)) hop("HTTP " + r.status);
           else if (auto) {
             var ct = (r.headers && r.headers.get && r.headers.get("content-type")) || "";
             if (ct.indexOf("json") >= 0 || ct.indexOf("text") >= 0) {
               r.clone().text().then(function (t) {
-                if (t && /(error code: 1015|status 429|rate limit|too many requests)/i.test(t)) hop("body limit");
+                if (t && LIMIT_RE.test(t)) onLimit(t);
               }).catch(function () {});
             }
           }
         } catch (e) {}
         return r;
+      }, function (e) {
+        inflight--;
+        notifyError("network: " + (e && e.message ? e.message : e));
+        throw e;
       });
     };
   }
@@ -453,7 +501,17 @@
     if (!document.body) return setTimeout(install, 300);
     try { obs.observe(document.body, { childList: true, subtree: true, characterData: true }); } catch (e) {}
     document.body.appendChild(back);
+    document.body.appendChild(toggle);
     document.body.appendChild(bar); document.body.appendChild(sheet);
+    toggle.onclick = function () {
+      barHidden = !barHidden;
+      bar.classList.toggle("hidden", barHidden);
+      toggle.textContent = barHidden ? "\u2261" : "\u2715";
+      try { localStorage.setItem("oc.barHidden", barHidden ? "1" : "0"); } catch (e) {}
+      if (barHidden) closeSheet();
+    };
+    if (barHidden) { bar.classList.add("hidden"); toggle.textContent = "\u2261"; }
+    else toggle.textContent = "\u2715";
     document.body.appendChild(toast); document.body.appendChild(modal);
     document.getElementById("ocb-auto").classList.add("on");
     var fEl = document.getElementById("ocb-n-fin"), eEl = document.getElementById("ocb-n-err");
