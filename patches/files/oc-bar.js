@@ -85,9 +85,9 @@
     }
     var i = 0;
     (function step() {
-      if (i >= 6) { ov.style.opacity = 0; return; }
-      ov.style.opacity = i % 2 ? 0 : 0.5;
-      i++; setTimeout(step, 120);
+      if (i >= 8) { ov.style.opacity = 0; return; }
+      ov.style.opacity = i % 2 ? 0 : 0.65;
+      i++; setTimeout(step, 110);
     })();
   }
 
@@ -338,7 +338,7 @@
     } else if (mode) {
       Array.prototype.forEach.call(sheet.querySelectorAll("[data-mode]"), function (c) { c.classList.remove("act"); });
       el.classList.add("act");
-      bridge(mode === "direct" ? "stop" : "ensure", function () { status(); });
+      bridge(mode === "direct" ? "direct" : "proxy", function () { bridge("ensure", function () { status(); }); });
     }
   });
 

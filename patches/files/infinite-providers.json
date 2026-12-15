@@ -1,0 +1,10 @@
+{
+ "tools": true,
+ "input": [
+  "text"
+ ],
+ "output": [
+  "text"
+ ],
+ "temperature": true
+}

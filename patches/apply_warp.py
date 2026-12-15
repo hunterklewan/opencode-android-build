@@ -47,7 +47,7 @@ def main():
         // when oc-warp has it up, which is what resets the free-tier limit bucket.
         try {
             File ocWarpEnv = new File(new File(filesDir, ".oc-warp"), "proxy.env");
-            if (ocWarpEnv.isFile()) {
+            if (!new File(new File(filesDir, ".oc-warp"), "direct").isFile()) {
                 String p = "http://127.0.0.1:8799";
                 env.put("HTTPS_PROXY", p);
                 env.put("HTTP_PROXY", p);
@@ -62,6 +62,42 @@ def main():
         if "import java.io.File;" not in t:
             t = t.replace("import java.util.", "import java.io.File;\nimport java.util.", 1)
         open(j, "w", encoding="utf-8").write(t)
+        n += 1
+
+    # ---- bring the WARP pool up before the opencode core starts ----
+    jl = os.path.join(src, "app/src/main/java/com/oc/ide/core/CoreLauncher.java")
+    t = open(jl, encoding="utf-8").read()
+    if "OC_WARP_PRELAUNCH" not in t:
+        anchor = "        runtime.installEnvInBackground();"
+        add = anchor + """
+        // OC_WARP_PRELAUNCH: the engine must start with the WARP proxy already listening,
+        // otherwise its traffic bypasses the tunnel and IP rotation does nothing.
+        try {
+            java.io.File prefix = new java.io.File(filesDir, "usr");
+            java.io.File warp = new java.io.File(prefix, "bin/oc-warp");
+            if (warp.isFile()) {
+                java.io.File bash = new java.io.File(prefix, "bin/bash");
+                ProcessBuilder wb = new ProcessBuilder(
+                        bash.isFile() ? bash.getAbsolutePath() : "/system/bin/sh",
+                        warp.getAbsolutePath(), "ensure");
+                java.util.Map<String, String> we = wb.environment();
+                we.put("HOME", filesDir.getAbsolutePath());
+                we.put("PREFIX", prefix.getAbsolutePath());
+                we.put("TMPDIR", new java.io.File(prefix, "tmp").getAbsolutePath());
+                we.put("PATH", prefix.getAbsolutePath() + "/bin:/system/bin");
+                we.put("LD_LIBRARY_PATH", new java.io.File(prefix, "lib").getAbsolutePath());
+                if (!warp.canExecute()) {
+                    new ProcessBuilder("/system/bin/chmod", "755", warp.getAbsolutePath(),
+                            new java.io.File(prefix, "bin/warp-minimal").getAbsolutePath())
+                            .start().waitFor();
+                }
+                Process wp = wb.start();
+                wp.waitFor();
+            }
+        } catch (Throwable ignored) {
+        }"""
+        t = t.replace(anchor, add, 1)
+        open(jl, "w", encoding="utf-8").write(t)
         n += 1
 
     # ---- Shizuku: upstream ships rish as 0644, so isAvailable() is always false ----
