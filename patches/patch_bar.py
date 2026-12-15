@@ -50,7 +50,7 @@ JAVA_METHOD = '''
                 java.io.FileOutputStream out = new java.io.FileOutputStream(
                         new java.io.File(dir, "bar.log"), true);
                 out.write(raw);
-                out.write('\n');
+                out.write(10);
                 out.close();
                 return "ok";
             } catch (Throwable t) {
