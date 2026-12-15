@@ -162,6 +162,18 @@
   function reviveTunnel(cb) {
     bridge("ensure", function () { setTimeout(function () { measureOnce(cb); }, 1500); });
   }
+  function ensureTunnel(cb) {
+    bridge("ensure", function (out) {
+      var t = String(out || "").trim();
+      pushDiag("ensure: " + t.replace(/\s+/g, " ").slice(0, 200));
+      if (!/ok|up/i.test(t)) bridge("start", function (o2) {
+        pushDiag("start: " + String(o2 || "").replace(/\s+/g, " ").slice(0, 200));
+        if (cb) cb();
+      });
+      else if (cb) cb();
+    });
+  }
+
   function measureOnce(cb) {
     if (BR && BR.ocEgressAsync) {
       BR.ocEgressAsync();
@@ -188,7 +200,13 @@
     var tries = 0;
     say("Change IP (" + reason + ") · สูงสุด " + cap + " ครั้ง");
     measureOnce(function (r) {
-      if (!r) { say("tunnel ไม่ตอบ → กำลังเปิดใหม่"); reviveTunnel(function () { startRotation(); }); }
+      if (!r) {
+        say("tunnel ไม่ตอบ → กำลังเปิดใหม่");
+        ensureTunnel(function () { measureOnce(function (r2) {
+          if (!r2) { say("tunnel ยังไม่ขึ้น — ดู diag/tunnel.log"); HOPPING = false; setDot("bad"); if (cb) cb(false); return; }
+          startRotation();
+        }); });
+      }
       else startRotation();
     });
 

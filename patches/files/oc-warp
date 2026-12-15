@@ -98,14 +98,26 @@ write_conf() {
 JSON
 }
 
+bgstart() {
+  chmod 755 "$BIN" 2>/dev/null
+  if command -v setsid >/dev/null 2>&1; then
+    setsid "$BIN" -config "$CONF" >>"$LOG" 2>&1 < /dev/null &
+  elif command -v nohup >/dev/null 2>&1; then
+    nohup "$BIN" -config "$CONF" >>"$LOG" 2>&1 < /dev/null &
+  else
+    "$BIN" -config "$CONF" >>"$LOG" 2>&1 < /dev/null &
+  fi
+  echo $! > "$PID"
+}
+
 start() {
   install_plugin
   healthy && { mark; echo "warp: already up ($PROXY)"; return 0; }
-  [ -x "$BIN" ] || { echo "warp: binary missing: $BIN"; return 1; }
+  [ -f "$BIN" ] || { echo "warp: binary missing: $BIN"; return 1; }
   write_conf
-  : > "$LOG"
-  nohup "$BIN" -config "$CONF" >>"$LOG" 2>&1 &
-  echo $! > "$PID"
+  mkdir -p "$DEST"
+  echo "== start $(date '+%F %T') bin=$BIN conf=$CONF" >>"$LOG"
+  bgstart
   for _ in $(seq 1 12); do healthy && { mark; echo "warp: up ($PROXY)"; return 0; }; sleep 1; done
   echo "warp: failed to start — see $LOG"; tail -3 "$LOG" 2>/dev/null; return 1
 }
@@ -134,7 +146,7 @@ hop() {
   # never bounce a healthy daemon; restart only when the control port stops answering
   if ! healthy; then
     kill "$(cat "$PID" 2>/dev/null)" 2>/dev/null || pkill -f warp-minimal 2>/dev/null
-    sleep 1; : > "$LOG"; nohup "$BIN" -config "$CONF" >>"$LOG" 2>&1 & echo $! > "$PID"
+    sleep 1; bgstart
     for _ in $(seq 1 20); do healthy && break; sleep 1; done
   fi
   # bump the egress-identity epoch so the identity plugin re-salts on the next request
