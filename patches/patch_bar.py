@@ -14,6 +14,49 @@ JAVA_METHOD = '''
     // OC_WARP_BAR: bottom-bar controls for the bundled WARP egress pool (oc-warp).
     private volatile String ocWarpLast = "";
 
+    /** Egress check done in Java (HttpsURLConnection + the local tunnel port) so it never
+     *  depends on whichever oc-warp version the prefix happens to hold. */
+    @JavascriptInterface
+    public String ocEgress() {
+        return "proxy=" + traceIp(true) + " direct=" + traceIp(false);
+    }
+
+    private String traceIp(final boolean useProxy) {
+        java.net.HttpURLConnection c = null;
+        try {
+            java.net.Proxy px = useProxy
+                    ? new java.net.Proxy(java.net.Proxy.Type.HTTP,
+                            new java.net.InetSocketAddress("127.0.0.1", 8799))
+                    : java.net.Proxy.NO_PROXY;
+            java.net.URL url = new java.net.URL("https://www.cloudflare.com/cdn-cgi/trace");
+            c = (java.net.HttpURLConnection) url.openConnection(px);
+            int t = useProxy ? 8000 : 6000;
+            c.setConnectTimeout(t);
+            c.setReadTimeout(t);
+            c.setRequestProperty("User-Agent", "oc-app/1.0");
+            java.io.BufferedReader r = new java.io.BufferedReader(
+                    new java.io.InputStreamReader(c.getInputStream()));
+            String line;
+            while ((line = r.readLine()) != null) {
+                if (line.startsWith("ip=")) {
+                    r.close();
+                    return line.substring(3).trim();
+                }
+            }
+            r.close();
+            return "";
+        } catch (Throwable t) {
+            return "err:" + t.getClass().getSimpleName();
+        } finally {
+            try {
+                if (c != null) {
+                    c.disconnect();
+                }
+            } catch (Throwable ignored) {
+            }
+        }
+    }
+
     /** Long WARP actions run off-thread so the WebView JS thread never blocks. */
     @JavascriptInterface
     public void ocWarpAsync(final String action) {

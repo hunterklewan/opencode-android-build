@@ -86,6 +86,23 @@
 
   var warnedSame = false;
   function egress(cb) {
+    // Java-side check first: independent of the oc-warp version installed in the prefix
+    if (BR && BR.ocEgress) {
+      try {
+        var raw = String(BR.ocEgress() || "");
+        var p1 = (raw.match(/proxy=(\S*)/) || [])[1] || "";
+        var d1 = (raw.match(/direct=(\S*)/) || [])[1] || "";
+        if (p1 && p1.indexOf("err") !== 0 && d1 && d1.indexOf("err") !== 0) {
+          LS.s("oc.trace", raw);
+          if (p1 === d1 && !warnedSame) {
+            warnedSame = true;
+            say("⚠ proxy = direct (" + p1 + ")\nengine ไม่ผ่าน WARP → Restart engine");
+            notify("OpenCode: tunnel ไม่ทำงาน", "IP proxy = IP ตรง (" + p1 + ")", "ocb_same");
+          }
+          return cb(p1);
+        }
+      } catch (e) {}
+    }
     bridge("trace", function (out) {
       var t = String(out || "");
       var px = (t.match(/proxy\s*:\s*(\S+)/) || [])[1] || "";
@@ -201,6 +218,11 @@
       bridge("hop", function (out) {
         var txt = String(out || "");
         if (S.verbose || tries === 1) say(txt.trim());
+        pushDiag("hop#" + tries + ": " + txt.replace(/\s+/g, " ").slice(0, 160));
+        if (/usage:|not found|Permission denied|No such file/i.test(txt) && tries === 1) {
+          say("hop ใช้ไม่ได้ → ลอง restart เครื่องมือในแอป");
+          bridge("restart", function () {});
+        }
         egress(function (ip) {
           if (ip && isUsed(ip)) { say("IP ซ้ำ (" + ip + ") → หมุนต่อ"); LAST_HOP = 0; return setTimeout(step, 800); }
           if (ip) markUsed(ip);
