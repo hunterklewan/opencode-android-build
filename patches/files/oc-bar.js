@@ -117,6 +117,9 @@
 
   /* --------------------------------------------------------------------- CSS */
   var css = `
+  html.ocb-fit{--ocb-h:0px}
+  html.ocb-fit #root{height:calc(100dvh - var(--ocb-h)) !important;min-height:0 !important}
+  html.ocb-fit body{height:calc(100dvh - var(--ocb-h)) !important;overflow:hidden}
   #ocb{position:fixed;left:0;right:0;bottom:0;z-index:2147483000;background:#0d0d0d;
     border-top:0.5px solid #232323;font-family:ui-sans-serif,system-ui,sans-serif;transition:transform .2s;
     padding-bottom:env(safe-area-inset-bottom,0px)}
@@ -294,14 +297,15 @@
   function render() { if (OPEN) sheet.innerHTML = sheetHTML(); }
 
   function place() {
-    var barH = bar.getBoundingClientRect().height || 48;
-    var pad = S.barHidden ? 0 : barH;
-    document.body.style.paddingBottom = pad + "px";
-    var root = document.querySelector("#root, #app, main");
-    if (root) root.style.paddingBottom = pad + "px";
+    var barH = bar.getBoundingClientRect().height || 92;
+    var h = S.barHidden ? 0 : barH;
+    document.documentElement.classList.add("ocb-fit");
+    document.documentElement.style.setProperty("--ocb-h", h + "px");
     bar.style.bottom = "0px";
     toggle.style.bottom = (S.barHidden ? 8 : barH + 8) + "px";
     toast.style.bottom = ((S.barHidden ? 40 : barH + 34)) + "px";
+    // the web UI measures its own viewport; re-dispatch a resize so it re-lays out
+    try { window.dispatchEvent(new Event("resize")); } catch (e) {}
   }
   setInterval(place, 1500);
 
