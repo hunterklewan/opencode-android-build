@@ -34,11 +34,11 @@
   #ocb button.on{color:var(--oc-ac);background:rgba(138,169,255,.10)}
   #ocb .dot{width:5px;height:5px;border-radius:50%;background:var(--oc-ok);position:absolute;margin:-14px 0 0 16px}
   #ocb .dot.bad{background:var(--oc-dg)}
-  #ocb-sheet{position:fixed;left:0;right:0;bottom:0;z-index:2147483002;background:var(--oc-l1);
+  #ocb-sheet{pointer-events:none;position:fixed;left:0;right:0;bottom:0;z-index:2147483002;background:var(--oc-l1);
     border-top:1px solid var(--oc-bd);border-radius:16px 16px 0 0;padding:10px 12px calc(14px + env(safe-area-inset-bottom,0px));
     transform:translateY(102%);transition:transform .26s cubic-bezier(.22,.8,.24,1);max-height:74vh;overflow:auto;
     box-shadow:0 -14px 40px rgba(0,0,0,.65);font-family:ui-sans-serif,system-ui,-apple-system,sans-serif}
-  #ocb-sheet.open{transform:none}
+  #ocb-sheet.open{transform:none;pointer-events:auto}
   #ocb-sheet .grab{width:38px;height:4px;border-radius:2px;background:#3a3a3a;margin:2px auto 10px}
   #ocb-sheet h4{margin:12px 0 6px;font-size:11px;font-weight:600;letter-spacing:.06em;
     text-transform:uppercase;color:var(--oc-fa)}
@@ -132,8 +132,10 @@
   back.id = "ocb-back";
   back.style.cssText = "position:fixed;inset:0;background:rgba(0,0,0,.45);z-index:2147483001;display:none";
 
-  var pushedForSheet = false;
+  var pushedForSheet = false, sheetUserOpened = false, sheetTimer = 0;
   function closeSheet(fromPop) {
+    sheetUserOpened = false;
+    clearTimeout(sheetTimer);
     sheet.classList.remove("open");
     sheet.style.transform = "";
     back.style.display = "none";
@@ -143,10 +145,14 @@
     }
   }
   function openSheet() {
+    if (barHidden) return;
     sheet.classList.add("open");
     sheet.style.transform = "";
     back.style.display = "block";
     status();
+    sheetUserOpened = true;
+    clearTimeout(sheetTimer);
+    sheetTimer = setTimeout(function () { sheetUserOpened = false; closeSheet(); }, 25000);
     if (!pushedForSheet) {
       pushedForSheet = true;
       try { history.pushState({ ocbSheet: 1 }, ""); } catch (e) {}
@@ -382,11 +388,12 @@
      response can carry the limit inside its body. */
   var LIMIT_RE = new RegExp([
     // English (Infinite core wording)
-    "free usage limit", "rate.?limit", "too many requests", "error code: ?1015",
+    "free usage limit", "free limit", "usage limit", "limit reached", "rate.?limit", "too many requests", "error code: ?1015",
     "status 429", "insufficient_quota", "quota exceeded", "exceeded your current quota",
+    "upgrade your plan", "add credits", "out of credits", "credits", "subscribe", "plan limit",
     // Thai (app is localised)
     "ใช้ข้อความฟรี", "โควตา", "ครบโควตา", "จำกัดการใช้งาน", "ถึงขีดจำกัด", "หมดโควตา",
-    "รีเซ็ตเวลา", "หมดสิทธิ์ฟรี", "ใช้งานฟรีครบ",
+    "รีเซ็ตเวลา", "หมดสิทธิ์ฟรี", "ใช้งานฟรีครบ", "อัปเกรด", "เติมเครดิต", "เครดิตหมด", "จ่ายเงิน",
     // others
     "免费", "额度", "上限", "giới hạn", "batas", "límite", "limite", "الحد", "上限に達し", "한도"
   ].join("|"), "i");
@@ -445,11 +452,64 @@
     } catch (e) { return false; }
   }
 
+  function flash(times) {
+    var n = times || 3;
+    var ov = document.getElementById("ocb-flash");
+    if (!ov) {
+      ov = document.createElement("div");
+      ov.id = "ocb-flash";
+      ov.style.cssText = "position:fixed;inset:0;background:#fff;opacity:0;pointer-events:none;z-index:2147483600;transition:opacity .12s";
+      document.body.appendChild(ov);
+    }
+    var i = 0;
+    (function step() {
+      if (i >= n * 2) { ov.style.opacity = 0; return; }
+      ov.style.opacity = i % 2 ? 0 : 0.55;
+      i++; setTimeout(step, 130);
+    })();
+  }
+
+  function persistLastSend(obj) {
+    try { localStorage.setItem("oc.lastSend", JSON.stringify(obj)); } catch (e) {}
+  }
+  function pendingResume(on) {
+    try { if (on) localStorage.setItem("oc.pendingResume", "1"); else localStorage.removeItem("oc.pendingResume"); } catch (e) {}
+  }
+  function replayStored() {
+    var raw = null;
+    try { raw = localStorage.getItem("oc.lastSend"); } catch (e) {}
+    if (!raw) return false;
+    var o;
+    try { o = JSON.parse(raw); } catch (e) { return false; }
+    var note = "The free usage limit was hit. The IP has been changed and the limit is gone. " +
+      "Continue the previous request from where it stopped, without repeating completed work.";
+    var body = o.body;
+    try {
+      if (typeof body === "string" && /^\s*\{/.test(body)) {
+        var j = JSON.parse(body);
+        if (Array.isArray(j.parts)) j.parts.push({ type: "text", text: note });
+        else if (j.parts && typeof j.parts === "object") j.parts = [j.parts, { type: "text", text: note }];
+        else j.parts = [{ type: "text", text: note }];
+        body = JSON.stringify(j);
+      }
+    } catch (e) {}
+    window.fetch(o.url, { method: "POST", credentials: "same-origin",
+      headers: (o.headers && typeof o.headers === "object") ? o.headers : { "Content-Type": "application/json" },
+      body: body }
+    ).then(function () {
+      pendingResume(false);
+      notify("OpenCode: ต่องานเดิมให้แล้ว", "หมุน IP ใหม่แล้ว ส่งคำขอเดิมต่ออัตโนมัติ", "ocb_resume");
+    }).catch(function () {});
+    return true;
+  }
+
   function onLimit(text) {
     if (Date.now() - lastHop < 20000) return;
     notify("OpenCode: ถึงลิมิต", "กำลังเปลี่ยน IP ให้อัตโนมัติ…", "ocb_limitd");
+    flash(3);
+    pendingResume(true);
     hop("limit: " + String(text).slice(0, 40));
-    setTimeout(function () { autoContinue(); }, 20000);
+    setTimeout(function () { if (!replayStored()) autoContinue(); }, 22000);
   }
 
   var scanT = 0;
@@ -471,6 +531,10 @@
         var u = typeof input === "string" ? input : (input && input.url) || "";
         var m = ((init && init.method) || (input && input.method) || "GET").toUpperCase();
         if (m === "POST" && /session|message|prompt/i.test(u) && !/\/event|reload/i.test(u)) {
+          try {
+            persistLastSend({ url: u, body: init && init.body,
+              headers: (init && init.headers && typeof init.headers === "object") ? init.headers : null });
+          } catch (e) {}
           lastSend = { url: u, init: init ? { method: "POST", headers: init.headers, body: init.body, credentials: init.credentials || "same-origin" } : null };
         }
       } catch (e) {}
@@ -510,8 +574,9 @@
       try { localStorage.setItem("oc.barHidden", barHidden ? "1" : "0"); } catch (e) {}
       if (barHidden) closeSheet();
     };
-    if (barHidden) { bar.classList.add("hidden"); toggle.textContent = "\u2261"; }
+    if (barHidden) { bar.classList.add("hidden"); toggle.textContent = "\u2261"; closeSheet(); }
     else toggle.textContent = "\u2715";
+    setInterval(function () { if (!sheetUserOpened && sheet.classList.contains("open")) closeSheet(); }, 3000);
     document.body.appendChild(toast); document.body.appendChild(modal);
     document.getElementById("ocb-auto").classList.add("on");
     var fEl = document.getElementById("ocb-n-fin"), eEl = document.getElementById("ocb-n-err");
@@ -525,6 +590,12 @@
         if (!/ok|up/i.test(String(out))) say("oc-warp: " + String(out || "").trim());
       });
       setTimeout(function () { shizukuCard(false); }, 1500);
+      var pend = null;
+      try { pend = localStorage.getItem("oc.pendingResume"); } catch (e) {}
+      if (pend === "1") {
+        notify("OpenCode: กำลังต่องานเดิม", "หน้าจอถูกลิมิต รอระบบหมุน IP แล้วส่งต่อ", "ocb_pending");
+        setTimeout(function () { runAsync("ensure", function () { setTimeout(replayStored, 2500); }); }, 2500);
+      }
     }, 900);
     statusIv = setInterval(status, 30000);
     document.addEventListener("visibilitychange", function () {

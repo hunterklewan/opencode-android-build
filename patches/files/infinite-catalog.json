@@ -1,0 +1,14 @@
+{
+ "tools": true,
+ "input": [
+  "text",
+  "image"
+ ],
+ "output": [
+  "text"
+ ],
+ "temperature": false,
+ "reasoning": {
+  "supported": true
+ }
+}

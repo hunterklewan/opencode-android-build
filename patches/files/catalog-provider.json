@@ -1,0 +1,4 @@
+{
+ "baseURL": "https://api.deepai.org/deepai_code",
+ "provider": "deepai"
+}
