@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="320" viewBox="0 0 1280 320" role="img" aria-label="OpenCode Source">
+  <rect width="1280" height="320" fill="#111316"/>
+  <rect x="0.5" y="0.5" width="1279" height="319" fill="none" stroke="#FFFFFF" stroke-opacity="0.06"/>
+  <g transform="translate(64 60)">
+    <rect width="200" height="200" fill="#0B0D0F"/>
+    <rect x="1" y="1" width="198" height="198" fill="none" stroke="#FFFFFF" stroke-opacity="0.08" stroke-width="2"/>
+    <g transform="translate(100 100) scale(0.46) translate(-256 -256)">
+      <path d="M256 256C256 205 218 172 176 172C130 172 96 209 96 256C96 303 130 340 176 340C218 340 256 307 256 256C256 205 294 172 336 172C382 172 416 209 416 256C416 303 382 340 336 340C294 340 256 307 256 256Z"
+            fill="none" stroke="#F1F3F5" stroke-width="30" stroke-linecap="round" stroke-linejoin="round"/>
+    </g>
+  </g>
+  <text x="308" y="138" font-family="'Segoe UI', Inter, Arial, sans-serif" font-size="54" font-weight="700" fill="#F1F3F5" letter-spacing="-0.5">OpenCode Source</text>
+  <text x="310" y="184" font-family="'Segoe UI', Inter, Arial, sans-serif" font-size="21" font-weight="400" fill="#9AA1AB">Android application and source release</text>
+  <text x="310" y="224" font-family="'Segoe UI', Inter, Arial, sans-serif" font-size="17" font-weight="400" fill="#6B7280" letter-spacing="0.2">OpenCode Infinite 2.64.0 &#183; arm64-v8a &#183; Android 8.0+</text>
+</svg>

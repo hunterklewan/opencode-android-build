@@ -1,0 +1,39 @@
+# Build output
+android/.gradle/
+android/build/
+android/app/build/
+android/engine-jni/target/
+android/local.properties
+android/.idea/
+android/*.iml
+android/app/*.iml
+
+# Native payloads are produced by the build, not stored in git
+android/app/src/main/jniLibs/
+web/node_modules/
+web/**/node_modules/
+web/**/target/
+web/**/dist/
+web/**/dist-node/
+web/**/dist-*-android/
+web/**/.bun-cache/
+web/**/.turbo/
+web/**/tsconfig.tsbuildinfo
+web/**/*.tsbuildinfo
+web/.cache/
+web/logs/
+web/tmp/
+web/.env
+web/.env.local
+web/opencode-dev
+
+# Tooling
+.DS_Store
+Thumbs.db
+*.log
+*.tmp
+*.bak
+*.swp
+.idea/
+.vscode/
+__pycache__/

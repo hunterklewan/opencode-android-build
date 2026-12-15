@@ -1,0 +1,93 @@
+﻿stages:
+  - test
+  - verify
+  - release
+
+default:
+  interruptible: true
+
+variables:
+  # The APK is stored in Git LFS. Jobs that do not need its bytes skip the automatic download;
+  # the verify job pulls it explicitly.
+  GIT_LFS_SKIP_SMUDGE: "1"
+  # Bumped with android/version.properties; verify-release.sh rejects a mismatch.
+  APK_NAME: dist/OpenCode-Infinite-2.64.0-android.17-arm64.apk
+  SUMS: dist/SHA256SUMS
+
+kotlin:
+  stage: test
+  image: ghcr.io/cirruslabs/android-sdk:34
+  variables:
+    # Keep the Gradle user home inside the project so the wrapper distribution and dependency
+    # cache survive between pipelines. Caching ~/.gradle is not portable across runners.
+    GRADLE_USER_HOME: "$CI_PROJECT_DIR/.gradle-home"
+  cache:
+    key: gradle-$CI_COMMIT_REF_SLUG
+    paths:
+      - .gradle-home
+      - .gradle
+      - android/.gradle
+  script:
+    - cd android
+    - sh gradlew :app:testReleaseUnitTest :app:lintRelease --console=plain
+  artifacts:
+    when: always
+    expire_in: 1 week
+    reports:
+      junit: android/app/build/test-results/testReleaseUnitTest/*.xml
+
+rust:
+  stage: test
+  image: rust:1.92-bookworm
+  variables:
+    CARGO_HOME: "$CI_PROJECT_DIR/.cargo-home"
+  cache:
+    key: cargo-$CI_COMMIT_REF_SLUG
+    paths:
+      - .cargo-home
+      - android/engine-jni/target
+  script:
+    - cd android/engine-jni
+    - cargo test --lib
+    - cargo check
+
+verify-apk:
+  stage: verify
+  image: ghcr.io/cirruslabs/android-sdk:34
+  before_script:
+    - (command -v git-lfs >/dev/null && command -v unzip >/dev/null) || (apt-get update && apt-get install -y --no-install-recommends git-lfs unzip)
+    - git lfs pull --include="dist/*.apk"
+  script:
+    - APK="$APK_NAME" bash ci/verify-release.sh
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: $CI_COMMIT_BRANCH
+    - if: $CI_COMMIT_TAG
+
+release:
+  stage: release
+  image: registry.gitlab.com/gitlab-org/release-cli:latest
+  needs: [kotlin, rust, verify-apk]
+  rules:
+    - if: $CI_COMMIT_TAG
+  script:
+    - echo "Creating release for $CI_COMMIT_TAG"
+  release:
+    tag_name: $CI_COMMIT_TAG
+    name: "OpenCode Infinite Android $CI_COMMIT_TAG"
+    description: |
+      Self-contained OpenCode Infinite Android build.
+
+      - ABI: arm64-v8a
+      - Minimum Android: 8.0
+      - Signed with the Android debug key: sideloading works, and updates keep app data
+
+      Verify the download against the SHA256SUMS asset in the tag.
+    assets:
+      links:
+        - name: "OpenCode-Infinite-2.64.0-android.17-arm64.apk"
+          url: "$CI_PROJECT_URL/-/raw/$CI_COMMIT_TAG/$APK_NAME"
+          link_type: package
+        - name: "SHA256SUMS"
+          url: "$CI_PROJECT_URL/-/raw/$CI_COMMIT_TAG/$SUMS"
+          link_type: other

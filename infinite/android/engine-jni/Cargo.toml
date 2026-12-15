@@ -1,0 +1,25 @@
+[package]
+name = "oci-engine"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[lib]
+name = "oci_engine"
+crate-type = ["cdylib"]
+
+[dependencies]
+infinite-core = { path = "../../web/crates/infinite-core" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["rt-multi-thread"] }
+jni = "0.21"
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+# The bridge uses catch_unwind to turn a panic into a JSON error instead of killing the app.
+# With panic = "abort" that fallback is unreachable and one bad call takes the process down.
+panic = "unwind"
+strip = "symbols"

@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">OpenCode Infinite</string>
+    <string name="notification_channel">OpenCode Infinite engine</string>
+    <string name="notification_title">OpenCode Infinite</string>
+    <string name="notification_text">Local engine running</string>
+    <string name="download_channel">Downloads</string>
+</resources>

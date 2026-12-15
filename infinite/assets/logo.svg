@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512" role="img" aria-label="OpenCode Source">
+  <rect width="512" height="512" fill="#111316"/>
+  <rect x="1" y="1" width="510" height="510" fill="none" stroke="#FFFFFF" stroke-opacity="0.08" stroke-width="2"/>
+  <path d="M256 256C256 205 218 172 176 172C130 172 96 209 96 256C96 303 130 340 176 340C218 340 256 307 256 256C256 205 294 172 336 172C382 172 416 209 416 256C416 303 382 340 336 340C294 340 256 307 256 256Z"
+        fill="none" stroke="#F1F3F5" stroke-width="30" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>
