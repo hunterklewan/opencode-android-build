@@ -200,6 +200,8 @@
     '<div class="chips"><button class="chip act" id="ocb-n-fin">เสร็จ</button>',
     '<button class="chip act" id="ocb-n-err">ปัญหา</button>',
     '<button class="chip" id="ocb-n-test">ทดสอบ</button></div>',
+    '<h4>Provider</h4>',
+    '<div class="chips"><button class="chip" id="ocb-prov">Providers / API key</button></div>',
     '<h4>System</h4>',
     '<div class="chips"><button class="chip" id="ocb-shz">Shizuku</button>',
     '<button class="chip warn" id="ocb-stop">Stop tunnel</button></div>'
@@ -320,6 +322,15 @@
     } else if (id === "ocb-n-test") {
       notify("OpenCode: ทดสอบ", "ถ้าเห็นข้อความนี้ ระบบแจ้งเตือนทำงาน", "ocb_test");
       say("ส่งทดสอบแล้ว");
+    } else if (id === "ocb-prov") {
+      var cands = document.querySelectorAll('a[href*="settings"], button');
+      var opened = false;
+      for (var i2 = 0; i2 < cands.length; i2++) {
+        var tx = (cands[i2].textContent || "").trim();
+        if (/^(settings|providers|ตั้งค่า)$/i.test(tx)) { cands[i2].click(); opened = true; break; }
+      }
+      say(opened ? "เปิด Settings แล้ว — ไปที่ Providers เพื่อใส่คีย์/เลือกโมเดลที่ไม่ติด Go"
+        : "ไปที่ Settings → Providers ในแอป แล้วเลือก provider/ใส่ API key ของคุณเอง");
     } else if (id === "ocb-shz") {
       bridge("rish", function (o) { say(/uid=/.test(o) ? "Shizuku: เชื่อมแล้ว\n" + o.trim() : "Shizuku: ยังไม่เชื่อม\n" + o.trim()); });
     } else if (id === "ocb-stop") {
@@ -354,7 +365,7 @@
           var ct = (r.headers && r.headers.get && r.headers.get("content-type")) || "";
           if (AUTO && /json|text/.test(ct)) {
             r.clone().text().then(function (t) {
-              if (t && LIMIT_RE.test(t)) onLimit();
+              if (t && LIMIT_RE.test(t)) onLimit(t);
             }).catch(function () {});
           }
         } catch (e) {}
@@ -363,8 +374,33 @@
     };
   }
 
+  /* opencode's own "Go" paywall is an ACCOUNT limit (resets at a wall-clock time),
+     so rotating the IP cannot clear it. What we can do is unblock the UI: close the
+     modal and tell the user to switch provider. */
+  var GO_PAYWALL = /(สมัคร\s*Go|ขีดจำกัดฟรี|เชื่อมต่อผู้ให้บริการ|sign up for Go|free limit reached)/i;
+  var lastDismiss = 0;
+  function dismissPaywall() {
+    if (Date.now() - lastDismiss < 5000) return;
+    lastDismiss = Date.now();
+    var closed = false;
+    var btns = document.querySelectorAll('button, [role="button"]');
+    for (var i = 0; i < btns.length; i++) {
+      var t = (btns[i].textContent || "").trim();
+      var a = (btns[i].getAttribute("aria-label") || "").toLowerCase();
+      if (/^(✕|×|x|ปิด|close|dismiss)$/i.test(t) || a.indexOf("close") >= 0) {
+        try { btns[i].click(); closed = true; break; } catch (e) {}
+      }
+    }
+    if (!closed) {
+      try { document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", keyCode: 27, bubbles: true })); } catch (e) {}
+    }
+    notify("OpenCode: ติดลิมิตบัญชี", "ลิมิต 'Go' เป็นรายบัญชี (รีเซ็ตตามเวลา) — หมุน IP ไม่ช่วย ต้องเปลี่ยน provider หรือรอ", "ocb_go");
+    say("ลิมิตนี้เป็นของบัญชี (Go) ไม่ใช่ IP\n- รอถึงเวลารีเซ็ต หรือ\n- เปลี่ยน provider: More → Providers (ใส่คีย์ของคุณเอง)");
+  }
+
   var lastLimit = 0;
-  function onLimit() {
+  function onLimit(txt) {
+    if (txt && GO_PAYWALL.test(txt)) { dismissPaywall(); return; }
     if (!AUTO) return;
     if (Date.now() - lastLimit < COOLDOWN_MS) return;
     lastLimit = Date.now();
