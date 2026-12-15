@@ -166,12 +166,19 @@
     bridge("ensure", function (out) {
       var t = String(out || "").trim();
       pushDiag("ensure: " + t.replace(/\s+/g, " ").slice(0, 200));
+      poolDiag();
       if (!/ok|up/i.test(t)) bridge("start", function (o2) {
         pushDiag("start: " + String(o2 || "").replace(/\s+/g, " ").slice(0, 200));
         if (cb) cb();
       });
       else if (cb) cb();
     });
+  }
+
+  function poolDiag() {
+    try {
+      if (BR && BR.ocPool) pushDiag("pool: " + String(BR.ocPool() || "").slice(0, 400));
+    } catch (e) {}
   }
 
   function measureOnce(cb) {

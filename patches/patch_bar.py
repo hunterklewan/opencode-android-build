@@ -18,6 +18,36 @@ JAVA_METHOD = '''
      *  depends on whichever oc-warp version the prefix happens to hold. */
     private volatile String ocEgressLast = "";
 
+    /** Plain HTTP GET to the local tunnel control port — tells us how many exits are really up. */
+    @JavascriptInterface
+    public String ocPool() {
+        java.net.HttpURLConnection c = null;
+        try {
+            java.net.URL url = new java.net.URL("http://127.0.0.1:8799/health");
+            c = (java.net.HttpURLConnection) url.openConnection(java.net.Proxy.NO_PROXY);
+            c.setConnectTimeout(3000);
+            c.setReadTimeout(4000);
+            java.io.BufferedReader r = new java.io.BufferedReader(
+                    new java.io.InputStreamReader(c.getInputStream()));
+            StringBuilder sb = new StringBuilder();
+            String line;
+            while ((line = r.readLine()) != null && sb.length() < 2000) {
+                sb.append(line);
+            }
+            r.close();
+            return sb.toString();
+        } catch (Throwable t) {
+            return "err:" + t.getClass().getSimpleName();
+        } finally {
+            try {
+                if (c != null) {
+                    c.disconnect();
+                }
+            } catch (Throwable ignored) {
+            }
+        }
+    }
+
     /** Non-blocking egress check: two HTTPS requests must never run on the WebView JS thread. */
     @JavascriptInterface
     public void ocEgressAsync() {
