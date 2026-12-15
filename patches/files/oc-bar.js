@@ -76,7 +76,8 @@
   var sheet = document.createElement("div");
   sheet.id = "ocb-sheet";
   sheet.innerHTML = [
-    '<div class="grab"></div>',
+    '<div class="grab" id="ocb-grab"></div>',
+    '<button id="ocb-x" aria-label="Close">\u2715</button>',
     '<div class="status" id="ocb-st">checking…</div>',
     '<h4>Connection</h4>',
     '<div class="chips">',
@@ -103,6 +104,7 @@
     '<div class="chips">',
     '  <button class="chip act" id="ocb-n-fin">แจ้งเมื่อเสร็จ</button>',
     '  <button class="chip act" id="ocb-n-err">แจ้งเมื่อมีปัญหา</button>',
+    '  <button class="chip act" id="ocb-n-auto">auto-continue</button>',
     '  <button class="chip" id="ocb-n-test">ทดสอบเสียง</button>',
     '</div>',
     '<div class="note" id="ocb-n-note">แจ้งเตือนเด้งบนหน้าจอแม้ปิดเสียง (mute ช่อง <b>agy_alerts_channel</b> ใน Settings ของ Android ถ้าไม่อยากให้มีเสียง)</div>',
@@ -115,7 +117,53 @@
     '<div class="note">ธีมクリスマス: ปุ่ม 🎄 มุมซ้ายล่าง · terminal: <b>oc-warp status | hop | stop</b></div>'
   ].join("");
 
-  var statusIv = 0;
+  var back = document.createElement("div");
+  back.id = "ocb-back";
+  back.style.cssText = "position:fixed;inset:0;background:rgba(0,0,0,.45);z-index:2147483001;display:none";
+
+  var pushedForSheet = false;
+  function closeSheet(fromPop) {
+    sheet.classList.remove("open");
+    sheet.style.transform = "";
+    back.style.display = "none";
+    if (pushedForSheet && !fromPop) {
+      pushedForSheet = false;
+      try { history.back(); } catch (e) {}
+    }
+  }
+  function openSheet() {
+    sheet.classList.add("open");
+    sheet.style.transform = "";
+    back.style.display = "block";
+    status();
+    if (!pushedForSheet) {
+      pushedForSheet = true;
+      try { history.pushState({ ocbSheet: 1 }, ""); } catch (e) {}
+    }
+  }
+  window.addEventListener("popstate", function () {
+    if (pushedForSheet) { pushedForSheet = false; closeSheet(true); }
+  });
+
+  /* swipe down on the sheet to close (drag handle anywhere on the header) */
+  (function () {
+    var y0 = 0, dy = 0, dragging = false;
+    sheet.addEventListener("touchstart", function (e) {
+      if (e.touches.length !== 1) return;
+      y0 = e.touches[0].clientY; dy = 0; dragging = true;
+    }, { passive: true });
+    sheet.addEventListener("touchmove", function (e) {
+      if (!dragging) return;
+      dy = e.touches[0].clientY - y0;
+      if (dy > 0) sheet.style.transform = "translateY(" + dy + "px)";
+    }, { passive: true });
+    sheet.addEventListener("touchend", function () {
+      if (!dragging) return;
+      dragging = false;
+      if (dy > 70) closeSheet(); else sheet.style.transform = "";
+      dy = 0;
+    }, { passive: true });
+  })();
   var toast = document.createElement("div"); toast.id = "ocb-toast";
   var modal = document.createElement("div"); modal.id = "ocb-modal";
 
@@ -201,6 +249,7 @@
   }
 
   document.addEventListener("click", function (ev) {
+    if (ev.target === back) { closeSheet(); return; }
     var el = ev.target.closest && ev.target.closest("button, .chip");
     if (!el) return;
     var id = el.id, mode = el.getAttribute && el.getAttribute("data-mode");
@@ -213,7 +262,9 @@
       auto = !auto; el.classList.toggle("on", auto);
       say("Auto-rotate: " + (auto ? "ON — เปลี่ยน IP อัตโนมัติเมื่อเจอ 429/1015" : "OFF"));
     } else if (id === "ocb-more") {
-      sheet.classList.toggle("open"); status();
+      if (sheet.classList.contains("open")) closeSheet(); else openSheet();
+    } else if (id === "ocb-x") {
+      closeSheet();
     } else if (mode) {
       Array.prototype.forEach.call(sheet.querySelectorAll("[data-mode]"), function (c) { c.classList.remove("act"); });
       el.classList.add("act");
@@ -231,6 +282,11 @@
       el.classList.toggle("act", N[k]);
       try { localStorage.setItem("oc.n." + k, N[k] ? "1" : "0"); } catch (e) {}
       say("แจ้งเตือน" + (k === "fin" ? "เมื่อทำงานเสร็จ" : "เมื่อมีปัญหา") + ": " + (N[k] ? "ON" : "OFF"));
+    } else if (id === "ocb-n-auto") {
+      AUTO_CONTINUE = !AUTO_CONTINUE;
+      el.classList.toggle("act", AUTO_CONTINUE);
+      try { localStorage.setItem("oc.autoContinue", AUTO_CONTINUE ? "1" : "0"); } catch (e) {}
+      say("auto-continue: " + (AUTO_CONTINUE ? "ON — หลังเปลี่ยน IP จะส่ง continue ให้เอง" : "OFF"));
     } else if (id === "ocb-n-test") {
       var ok = notify("OpenCode: ทดสอบการแจ้งเตือน", "ถ้าเห็นข้อความนี้ = ระบบแจ้งเตือนทำงาน (ดังแม้ปิดเสียง)", "ocb_test");
       say(ok ? "ส่งการแจ้งเตือนทดสอบแล้ว — ลากแถบแจ้งเตือนลงมาดู" : "bridge ไม่พร้อม: เปิดแอปค้างไว้แล้วลองใหม่");
@@ -304,6 +360,55 @@
   if (window.visualViewport) window.visualViewport.addEventListener("resize", place);
   window.addEventListener("resize", place);
 
+  /* ---- limit detection copied from the Infinite core (liboci_engine.so) -------
+     Its `reason` classifier matches literal text: "free usage limit reached",
+     "rate limit", "too many requests" (plus 429/1015). It then rotates the IP and
+     re-sends the request with the autoResume instruction. We do the same, but we
+     read the text from the rendered stream (MutationObserver) because a 200 SSE
+     response can carry the limit inside its body. */
+  var LIMIT_RE = /(free usage limit|rate.?limit|too many requests|error code: 1015|status 429|insufficient_quota|quota exceeded)/i;
+  var AUTO_CONTINUE = true;
+  try { AUTO_CONTINUE = localStorage.getItem("oc.autoContinue") !== "0"; } catch (e) {}
+
+  function autoContinue() {
+    if (!AUTO_CONTINUE) return false;
+    var box = document.querySelector('textarea, [contenteditable="true"]');
+    if (!box) return false;
+    var msg = "The free usage limit was hit. The IP has been changed and the limit is gone. " +
+      "Continue the previous request from where it stopped, without repeating completed work.";
+    try {
+      if (box.tagName === "TEXTAREA") {
+        box.value = msg;
+        box.dispatchEvent(new Event("input", { bubbles: true }));
+      } else {
+        box.textContent = msg;
+        box.dispatchEvent(new InputEvent("input", { bubbles: true }));
+      }
+      setTimeout(function () {
+        var send = document.querySelector('button[aria-label*="send" i], button[title*="send" i], [data-testid*="send" i]');
+        if (send) send.click(); else if (box.form) box.form.requestSubmit && box.form.requestSubmit();
+      }, 400);
+      return true;
+    } catch (e) { return false; }
+  }
+
+  function onLimit(text) {
+    if (Date.now() - lastHop < 20000) return;
+    notify("OpenCode: ถึงลิมิต", "กำลังเปลี่ยน IP ให้อัตโนมัติ…", "ocb_limitd");
+    hop("limit: " + String(text).slice(0, 40));
+    setTimeout(function () { autoContinue(); }, 20000);
+  }
+
+  var scanT = 0;
+  var obs = new MutationObserver(function (muts) {
+    if (Date.now() - scanT < 800) return;
+    for (var i = 0; i < muts.length; i++) {
+      var n = muts[i].target;
+      var s = n && (n.textContent || "");
+      if (s && LIMIT_RE.test(s)) { scanT = Date.now(); onLimit(s); return; }
+    }
+  });
+
   /* ---- auto-hop on limit responses (unchanged real behaviour) ---- */
   if (!window.__ocBarFetch) {
     window.__ocBarFetch = true;
@@ -337,12 +442,16 @@
 
   function install() {
     if (!document.body) return setTimeout(install, 300);
+    try { obs.observe(document.body, { childList: true, subtree: true, characterData: true }); } catch (e) {}
+    document.body.appendChild(back);
     document.body.appendChild(bar); document.body.appendChild(sheet);
     document.body.appendChild(toast); document.body.appendChild(modal);
     document.getElementById("ocb-auto").classList.add("on");
     var fEl = document.getElementById("ocb-n-fin"), eEl = document.getElementById("ocb-n-err");
     if (fEl) fEl.classList.toggle("act", N.fin);
     if (eEl) eEl.classList.toggle("act", N.err);
+    var aEl = document.getElementById("ocb-n-auto");
+    if (aEl) aEl.classList.toggle("act", AUTO_CONTINUE);
     setTimeout(function () {
       runAsync("ensure", function (out) {
         status();
