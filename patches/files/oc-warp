@@ -154,6 +154,24 @@ case "${1:-status}" in
   hop)    hop ;;
   rish)   command -v rish >/dev/null 2>&1 && { rish -c id 2>&1 | head -3; } || echo "rish: not installed in prefix"
           ;;
+  diag)
+    D=/storage/emulated/0/OpenCode/diag; mkdir -p "$D" 2>/dev/null
+    {
+      echo "== $(date '+%F %T') =="
+      echo "status : $(healthy && echo up || echo down)"
+      echo "pool   : $(curl -s --noproxy '*' -m 3 "$PROXY/health" 2>/dev/null | head -c 200)"
+      echo "proxy  : $(curl -sS --noproxy '' -m 6 -x "$PROXY" https://www.cloudflare.com/cdn-cgi/trace 2>/dev/null | sed -n 's/^ip=//p' | head -1)"
+      echo "direct : $(curl -sS --noproxy '*' -m 6 https://www.cloudflare.com/cdn-cgi/trace 2>/dev/null | sed -n 's/^ip=//p' | head -1)"
+      echo "gen    : $(cat "$DEST/identity.gen" 2>/dev/null)"
+      echo "epoch  : $(cat "$DEST/epoch" 2>/dev/null)"
+      echo "plugin : $([ -f "$APP/.config/opencode/plugin/oc-egress-identity.js" ] && echo installed || echo missing)"
+      echo "proxyenv: $([ -f "$MARK" ] && echo set || echo none)"
+      echo "engine : $(ps -o args= -p $(pgrep -f 'opencode serve' | head -1) 2>/dev/null | head -c 120)"
+      echo
+    } >> "$D/warp.txt" 2>/dev/null
+    tail -n 400 "$D/warp.txt" > "$D/.t" 2>/dev/null && mv "$D/.t" "$D/warp.txt" 2>/dev/null
+    echo "diag written: $D/warp.txt"
+    ;;
   trace)
     echo "proxy  : $(curl -sS --noproxy '' -m 8 -x "$PROXY" https://www.cloudflare.com/cdn-cgi/trace 2>/dev/null | sed -n 's/^ip=//p' | head -1)"
     echo "direct : $(curl -sS --noproxy '*' -m 8 https://www.cloudflare.com/cdn-cgi/trace 2>/dev/null | sed -n 's/^ip=//p' | head -1)"

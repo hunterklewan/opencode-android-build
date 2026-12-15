@@ -159,6 +159,7 @@
         if (state === "ok") {
           HOPPING = false; STREAK = 0; setDot("ok");
           say("probe: ตอบปกติ → ใช้ IP ใหม่ได้ (ครั้งที่ " + n + ")");
+          pushDiag("probe-ok");
           if (S.autoResume) resumeGoal(true);
           reloadChat(true);
           if (cb) cb(true);
@@ -243,6 +244,7 @@
     if (!S.auto) return;
     if (Date.now() - LIMIT_AT < LIMIT_FRESH) return;
     LIMIT_AT = Date.now();
+    pushDiag("limit");
     notify("OpenCode: provider.free-limit", "หมุน IP + /goal resume", "ocb_limit");
     rotate("provider.free-limit");
   }
@@ -346,6 +348,20 @@
     if (line) line.textContent = [MODE_LABEL[S.mode] || S.mode, ip, STREAK ? "streak " + STREAK : ""].filter(Boolean).join(" · ");
     var ab = document.getElementById("ocb-auto");
     if (ab) ab.classList.toggle("on", S.auto);
+  }
+
+  function pushDiag(tag) {
+    try {
+      var blob = JSON.stringify({
+        t: new Date().toISOString(), tag: tag || "", mode: S.mode, auto: S.auto,
+        autoResume: S.autoResume, attempts: S.attempts, ip: LS.g("oc.ip", ""),
+        used: usedIps().slice(0, 10), streak: STREAK, locked: Date.now() < LOCKED_UNTIL,
+        hopped: LAST_HOP ? new Date(LAST_HOP).toISOString() : "", dot: dotState,
+        trace: LS.g("oc.trace", ""), sid: sid() || "",
+        url: location.pathname, barHidden: S.barHidden
+      });
+      if (BR && BR.ocWarp) BR.ocWarp("diag:" + btoa(unescape(encodeURIComponent(blob))));
+    } catch (e) {}
   }
 
   function say(m) {
@@ -618,6 +634,8 @@
     place();
     try { sessionStorage.setItem("oc.bootAt", String(Date.now())); } catch (e) {}
     watchEvents();
+    pushDiag("boot");
+    setInterval(function () { pushDiag("tick"); }, 60000);
     setTimeout(function () { bridge("status", function (o) { var m = String(o).match(/([0-9a-f:.]{7,})/i); if (m) LS.s("oc.ip", m[1]); paint(); }); }, 1200);
     if (sessionStorage.getItem("oc.keepResume") === "1") {
       sessionStorage.removeItem("oc.keepResume");

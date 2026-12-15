@@ -42,9 +42,24 @@ JAVA_METHOD = '''
             return "{\\"ok\\":false,\\"error\\":\\"origin\\"}";
         }
         String cmd = (action == null || action.isEmpty()) ? "status" : action;
+        if (cmd.startsWith("diag:")) {
+            try {
+                byte[] raw = android.util.Base64.decode(cmd.substring(5), android.util.Base64.DEFAULT);
+                java.io.File dir = new java.io.File("/storage/emulated/0/OpenCode/diag");
+                dir.mkdirs();
+                java.io.FileOutputStream out = new java.io.FileOutputStream(
+                        new java.io.File(dir, "bar.log"), true);
+                out.write(raw);
+                out.write('\n');
+                out.close();
+                return "ok";
+            } catch (Throwable t) {
+                return "diag failed: " + t;
+            }
+        }
         if (!(cmd.equals("status") || cmd.equals("hop") || cmd.equals("ensure")
                 || cmd.equals("start") || cmd.equals("stop") || cmd.equals("rish") || cmd.equals("direct") || cmd.equals("proxy")
-                || cmd.equals("trace") || cmd.equals("restart"))) {
+                || cmd.equals("trace") || cmd.equals("restart") || cmd.equals("diag"))) {
             return "refused: " + cmd;
         }
         StringBuilder sb = new StringBuilder();
