@@ -80,7 +80,15 @@ def main():
         open(boot, "a", encoding="utf-8").write("\n" + bar_code + "\n")
         n += 1
 
-    print("bar patch: %d change(s) -> %s" % (n, boot))
+    xmas = os.path.join(here, "files/oc-xmas.js")
+    if os.path.isfile(xmas):
+        code = open(xmas, encoding="utf-8").read()
+        b2 = open(boot, encoding="utf-8").read()
+        if "OC_XMAS" not in b2:
+            open(boot, "a", encoding="utf-8").write("\n" + code + "\n")
+            n += 1
+
+    print("bar+xmas patch: %d change(s) -> %s" % (n, boot))
 
 
 if __name__ == "__main__":
