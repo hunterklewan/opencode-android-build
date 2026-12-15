@@ -33,6 +33,7 @@ jobs:
           native=infinite/android/app/src/main/jniLibs/arm64-v8a
           mkdir -p "$native"
           unzip -j "$RUNNER_TEMP/upstream.apk" 'lib/arm64-v8a/*.so' -d "$native"
+      - uses: android-actions/setup-android@v4
       - name: Add CPython for Android
         shell: bash
         run: |
