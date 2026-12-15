@@ -84,33 +84,62 @@
   var PROBE_MODEL = "deepseek-v4.1-flash-free";   // mod.rs: PROBE_MODEL = opencode/deepseek-v4.1-flash-free
   var PROBE_TEXT = "ping";
 
+  var warnedSame = false;
   function egress(cb) {
     bridge("trace", function (out) {
       var t = String(out || "");
       var px = (t.match(/proxy\s*:\s*(\S+)/) || [])[1] || "";
+      var dr = (t.match(/direct\s*:\s*(\S+)/) || [])[1] || "";
+      if (px && dr && px === dr && !warnedSame) {
+        warnedSame = true;
+        say("⚠ proxy กับ direct ได้ IP เดียวกัน (" + px + ")\nengine อาจไม่ผ่าน WARP → กด Fix / Reset limit → Restart engine");
+        notify("OpenCode: tunnel ไม่ทำงาน", "IP ผ่าน proxy = IP ตรง (" + px + ")", "ocb_same");
+      }
       cb(px);
     });
   }
 
-  function probe(cb) {
-    // create a throwaway session, ask a one-word question, then delete it
-    fetch("/session", { method: "POST", credentials: "same-origin",
+  function jfetch(url, opt) {
+    return fetch(url, opt).then(function (r) {
+      return r.text().then(function (t) {
+        var j = null;
+        try { j = t ? JSON.parse(t) : null; } catch (e) { j = null; }
+        return { ok: r.ok, status: r.status, text: t || "", json: j };
+      });
+    });
+  }
+
+  // The app's own server answers on both "/session" and "/api/session" depending on build,
+  // and an empty body used to blow up JSON.parse (that was the "Unexpected end of JSON"
+  // probe error). Try both bases and never throw.
+  function newSession(cb, bases) {
+    bases = bases || ["/session", "/api/session"];
+    if (!bases.length) return cb(null);
+    jfetch(bases[0], { method: "POST", credentials: "same-origin",
       headers: { "Content-Type": "application/json" }, body: "{}" })
-      .then(function (r) { return r.json(); })
-      .then(function (j) {
-        var id = j && j.id;
-        if (!id) return cb("no-session", "");
-        return fetch("/session/" + id + "/message", {
-          method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ providerID: "opencode", modelID: PROBE_MODEL,
-            parts: [{ type: "text", text: PROBE_TEXT }] })
-        }).then(function (r) { return r.text(); }).then(function (t) {
-          fetch("/session/" + id, { method: "DELETE", credentials: "same-origin" }).catch(function () {});
-          var limited = LIMIT_RE.test(t) || /provider\.free-limit/.test(t);
-          cb(limited ? "limit" : "ok", t.slice(0, 200));
-        });
+      .then(function (r) {
+        var id = r.json && (r.json.id || r.json.sessionID || (r.json.session && r.json.session.id));
+        if (id) return cb({ id: id, base: bases[0] });
+        return newSession(cb, bases.slice(1));
       })
-      .catch(function (e) { cb("error", String(e && e.message)); });
+      .catch(function () { newSession(cb, bases.slice(1)); });
+  }
+
+  function probe(cb) {
+    newSession(function (sess) {
+      if (!sess) return cb("no-session", "");
+      jfetch(sess.base + "/" + sess.id + "/message", {
+        method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ providerID: "opencode", modelID: PROBE_MODEL,
+          parts: [{ type: "text", text: PROBE_TEXT }] })
+      }).then(function (r) {
+        jfetch(sess.base + "/" + sess.id, { method: "DELETE", credentials: "same-origin" }).catch(function () {});
+        var t = r.text || "";
+        var limited = LIMIT_RE.test(t) || /provider\.free-limit/.test(t) || r.status === 402;
+        if (!t && !r.ok) return cb("empty", "status " + r.status);
+        cb(limited ? "limit" : "ok", t.slice(0, 160));
+      }).catch(function (e) { cb("error", String(e && e.message)); });
+    });
   }
 
   function rotate(reason, cb) {
@@ -135,7 +164,21 @@
           if (cb) cb(true);
           return;
         }
-        if (state === "error" || n >= cap) {
+        if (state === "error" || state === "empty" || state === "no-session") {
+          // probe unavailable: fall back to "did the exit change?" instead of stopping at try 1
+          if (n >= cap) {
+            HOPPING = false; setDot("bad");
+            say("probe ใช้ไม่ได้ (" + state + ") และหมุนครบ " + n + "/" + cap);
+            if (S.autoResume) resumeGoal(false);
+            if (cb) cb(false);
+            return;
+          }
+          say("probe ใช้ไม่ได้ (" + state + ") → หมุนต่อ (" + n + "/" + cap + ")");
+          LAST_HOP = 0;
+          setTimeout(step, 1200);
+          return;
+        }
+        if (n >= cap) {
           HOPPING = false; setDot("bad");
           if (n >= 3) {
             LOCKED_UNTIL = Date.now() + LOCK_MS; STREAK = 0;
