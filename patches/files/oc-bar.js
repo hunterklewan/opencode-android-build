@@ -159,6 +159,23 @@
     });
   }
 
+  function reviveTunnel(cb) {
+    bridge("ensure", function () { setTimeout(function () { measureOnce(cb); }, 1500); });
+  }
+  function measureOnce(cb) {
+    if (BR && BR.ocEgressAsync) {
+      BR.ocEgressAsync();
+      var t0 = Date.now();
+      var iv = setInterval(function () {
+        var raw = String(BR.ocEgressPoll ? BR.ocEgressPoll() : "");
+        if (raw && raw !== "running") { clearInterval(iv); pushDiag("egress:" + raw); cb(raw.indexOf("proxy=err") === 0 ? "" : raw); }
+        else if (Date.now() - t0 > 25000) { clearInterval(iv); cb(""); }
+      }, 500);
+      return;
+    }
+    cb("");
+  }
+
   function rotate(reason, cb) {
     if (HOPPING) return;
     if (Date.now() < LOCKED_UNTIL) { say("พักอยู่: หมุน " + STREAK + " ครั้ง — รออีก " + Math.ceil((LOCKED_UNTIL - Date.now()) / 1000) + " วิ"); return; }
@@ -170,6 +187,12 @@
     var cap = Math.max(3, Math.min(parseInt(S.attempts, 10) || 15, 15));
     var tries = 0;
     say("Change IP (" + reason + ") · สูงสุด " + cap + " ครั้ง");
+    measureOnce(function (r) {
+      if (!r) { say("tunnel ไม่ตอบ → กำลังเปิดใหม่"); reviveTunnel(function () { startRotation(); }); }
+      else startRotation();
+    });
+
+    function startRotation() {
 
     function verify(n) {
       probe(function (state, detail) {
@@ -272,7 +295,8 @@
       });
     }
 
-    measure(function (ip0) { beforeIp = ip0; step(); });
+      measure(function (ip0) { beforeIp = ip0; step(); });
+    }   // end startRotation()
   }
 
   function canReload() {

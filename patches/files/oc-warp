@@ -94,7 +94,7 @@ OCEGRESS
 
 write_conf() {
   cat > "$CONF" <<JSON
-{"listen":"127.0.0.1:8799","pool_size":16,"stack":"${OC_WARP_STACK:-ipv4}","log_path":"$LOG"}
+{"listen":"127.0.0.1:8799","pool_size":12,"stack":"${OC_WARP_STACK:-ipv6}","log_path":"$LOG"}
 JSON
 }
 
@@ -131,12 +131,11 @@ hop() {
   local before after i
   before=$(ip); echo "warp: egress before = ${before:-?} ($(net64 "$before"))"
   curl -s --noproxy '*' -m 10 "$PROXY/recycle" >/dev/null 2>&1 || true
-  # if the pool keeps serving a single exit, bounce the daemon so it registers fresh identities
-  local act; act=$(curl -s --noproxy '*' -m 4 "$PROXY/health" 2>/dev/null | sed -n 's/.*"active":\([0-9]*\).*/\1/p')
-  if [ "${act:-0}" -le 1 ]; then
+  # never bounce a healthy daemon; restart only when the control port stops answering
+  if ! healthy; then
     kill "$(cat "$PID" 2>/dev/null)" 2>/dev/null || pkill -f warp-minimal 2>/dev/null
     sleep 1; : > "$LOG"; nohup "$BIN" -config "$CONF" >>"$LOG" 2>&1 & echo $! > "$PID"
-    for _ in $(seq 1 12); do healthy && break; sleep 1; done
+    for _ in $(seq 1 20); do healthy && break; sleep 1; done
   fi
   # bump the egress-identity epoch so the identity plugin re-salts on the next request
   local g=0; [ -f "$DEST/identity.gen" ] && g=$(cat "$DEST/identity.gen" 2>/dev/null || echo 0)
