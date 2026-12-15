@@ -214,18 +214,32 @@
     }
 
     function measure(cb) {
-      // authoritative egress = Java HttpsURLConnection through 127.0.0.1:8799
-      if (BR && BR.ocEgress) {
-        try {
-          var raw = String(BR.ocEgress() || "");
-          var p1 = (raw.match(/proxy=(\S*)/) || [])[1] || "";
-          if (p1 && p1.indexOf("err") !== 0) return cb(p1);
-        } catch (e) {}
+      function parse(raw) {
+        var p = (raw.match(/proxy=([^ \t]*)/) || [])[1] || "";
+        var d = (raw.match(/direct=([^ \t]*)/) || [])[1] || "";
+        return { proxy: (p === "running" || p.indexOf("err") === 0) ? "" : p, direct: d, raw: raw };
       }
-      bridge("trace", function (out) {
-        var t = String(out || "");
-        cb((t.match(/proxy\s*[:=]\s*(\S+)/) || [])[1] || "");
-      });
+      if (BR && BR.ocEgressAsync) {
+        BR.ocEgressAsync();
+        var t0 = Date.now();
+        var iv = setInterval(function () {
+          var raw = String(BR.ocEgressPoll ? BR.ocEgressPoll() : "");
+          if (raw && raw !== "running") {
+            clearInterval(iv);
+            var r = parse(raw);
+            pushDiag("egress:" + raw);
+            cb(r.proxy);
+          } else if (Date.now() - t0 > 25000) {
+            clearInterval(iv);
+            cb("");
+          }
+        }, 500);
+        return;
+      }
+      if (BR && BR.ocEgress) {
+        try { var r2 = parse(String(BR.ocEgress() || "")); pushDiag("egress:" + r2.raw); return cb(r2.proxy); } catch (e) {}
+      }
+      cb("");
     }
 
     var beforeIp = "";
@@ -409,7 +423,9 @@
         trace: LS.g("oc.trace", ""), sid: sid() || "",
         url: location.pathname, barHidden: S.barHidden
       });
-      if (BR && BR.ocWarp) BR.ocWarp("diag:" + btoa(unescape(encodeURIComponent(blob))));
+      var payload = "diag:" + btoa(unescape(encodeURIComponent(blob)));
+      if (BR && BR.ocWarpAsync) BR.ocWarpAsync(payload);
+      else if (BR && BR.ocWarp) BR.ocWarp(payload);
     } catch (e) {}
   }
 
@@ -517,10 +533,13 @@
   }
   function render() { if (OPEN) sheet.innerHTML = sheetHTML(); }
 
+  var lastH = -1;
   function place() {
     var barH = bar.getBoundingClientRect().height || 92;
     var h = S.barHidden ? 0 : barH;
     document.documentElement.classList.add("ocb-fit");
+    if (h === lastH) return;               // only touch layout when the height really changed
+    lastH = h;
     document.documentElement.style.setProperty("--ocb-h", h + "px");
     bar.style.bottom = "0px";
     toggle.style.bottom = (S.barHidden ? 8 : barH + 8) + "px";

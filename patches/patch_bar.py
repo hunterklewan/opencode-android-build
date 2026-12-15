@@ -16,6 +16,25 @@ JAVA_METHOD = '''
 
     /** Egress check done in Java (HttpsURLConnection + the local tunnel port) so it never
      *  depends on whichever oc-warp version the prefix happens to hold. */
+    private volatile String ocEgressLast = "";
+
+    /** Non-blocking egress check: two HTTPS requests must never run on the WebView JS thread. */
+    @JavascriptInterface
+    public void ocEgressAsync() {
+        ocEgressLast = "running";
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                ocEgressLast = ocEgress();
+            }
+        }, "oc-egress").start();
+    }
+
+    @JavascriptInterface
+    public String ocEgressPoll() {
+        return ocEgressLast == null ? "" : ocEgressLast;
+    }
+
     @JavascriptInterface
     public String ocEgress() {
         return "proxy=" + traceIp(true) + " direct=" + traceIp(false);
