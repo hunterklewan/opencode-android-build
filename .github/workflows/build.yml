@@ -40,6 +40,7 @@ jobs:
         run: |
           python3 patches/apply_warp.py src
           python3 patches/patch_bar.py src
+          python3 patches/patch_selfupdate.py src
 
       - name: Stable signing keystore
         env:
