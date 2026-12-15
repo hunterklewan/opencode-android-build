@@ -99,6 +99,13 @@
     '  <button class="chip" id="ocb-diag">Diagnostics</button>',
     '  <button class="chip" id="ocb-jb">Auto JB</button>',
     '</div>',
+    '<h4>Notifications</h4>',
+    '<div class="chips">',
+    '  <button class="chip act" id="ocb-n-fin">แจ้งเมื่อเสร็จ</button>',
+    '  <button class="chip act" id="ocb-n-err">แจ้งเมื่อมีปัญหา</button>',
+    '  <button class="chip" id="ocb-n-test">ทดสอบเสียง</button>',
+    '</div>',
+    '<div class="note" id="ocb-n-note">แจ้งเตือนเด้งบนหน้าจอแม้ปิดเสียง (mute ช่อง <b>agy_alerts_channel</b> ใน Settings ของ Android ถ้าไม่อยากให้มีเสียง)</div>',
     '<h4>System</h4>',
     '<div class="chips">',
     '  <button class="chip" id="ocb-shz">Shizuku</button>',
@@ -116,6 +123,45 @@
     clearTimeout(say._t); say._t = setTimeout(function () { toast.classList.remove("show"); }, 9000);
   }
   var auto = true, hopping = false, lastHop = 0, forever = false;
+
+  /* ---------------- notifications ---------------- */
+  var N = { fin: true, err: true };
+  try {
+    if (localStorage.getItem("oc.n.fin") === "0") N.fin = false;
+    if (localStorage.getItem("oc.n.err") === "0") N.err = false;
+  } catch (e) {}
+  function notify(title, body, tag) {
+    try {
+      if (window.Android && window.Android.postNotification) {
+        window.Android.postNotification(title, body, tag || ("ocb_" + Date.now()));
+        return true;
+      }
+    } catch (e) {}
+    return false;
+  }
+  var lastErrNote = 0;
+  function notifyError(what) {
+    if (!N.err || Date.now() - lastErrNote < 60000) return;
+    lastErrNote = Date.now();
+    notify("OpenCode: มีปัญหา", String(what).slice(0, 160), "ocb_err");
+  }
+
+  /* busy = มี request ค้าง หรือมีปุ่ม Stop ใน UI */
+  var inflight = 0, wasBusy = false, busySince = 0;
+  function stopBtnVisible() {
+    return !!document.querySelector('[aria-label*="Stop" i], button[title*="Stop" i], [data-state="running"]');
+  }
+  function tickBusy() {
+    var busy = inflight > 0 || stopBtnVisible();
+    if (busy && !wasBusy) busySince = Date.now();
+    if (!busy && wasBusy && Date.now() - busySince > 4000) {
+      var secs = Math.round((Date.now() - busySince) / 1000);
+      if (N.fin) notify("OpenCode: ทำงานเสร็จแล้ว", "ใช้เวลา " + secs + " วิ · แตะเพื่อกลับไปดูผล", "ocb_done");
+      if (forever) hop("forever");
+    }
+    wasBusy = busy;
+  }
+  setInterval(tickBusy, 2000);
 
   function status() {
     var s = call("status");
@@ -162,6 +208,15 @@
       forever = !forever; el.classList.toggle("act", forever);
       say("Rotate forever: " + (forever ? "ON — หมุนทุก 60 วิ" : "OFF"));
       if (forever) setInterval(function () { if (forever) hop("forever"); }, 60000);
+    } else if (id === "ocb-n-fin" || id === "ocb-n-err") {
+      var k = id === "ocb-n-fin" ? "fin" : "err";
+      N[k] = !N[k];
+      el.classList.toggle("act", N[k]);
+      try { localStorage.setItem("oc.n." + k, N[k] ? "1" : "0"); } catch (e) {}
+      say("แจ้งเตือน" + (k === "fin" ? "เมื่อทำงานเสร็จ" : "เมื่อมีปัญหา") + ": " + (N[k] ? "ON" : "OFF"));
+    } else if (id === "ocb-n-test") {
+      var ok = notify("OpenCode: ทดสอบการแจ้งเตือน", "ถ้าเห็นข้อความนี้ = ระบบแจ้งเตือนทำงาน (ดังแม้ปิดเสียง)", "ocb_test");
+      say(ok ? "ส่งการแจ้งเตือนทดสอบแล้ว — ลากแถบแจ้งเตือนลงมาดู" : "bridge ไม่พร้อม: เปิดแอปค้างไว้แล้วลองใหม่");
     } else if (id === "ocb-fix") {
       say((call("stop") + "\n" + call("ensure")).trim()); setTimeout(status, 1200);
     } else if (id === "ocb-prov") {
@@ -220,7 +275,16 @@
     window.__ocBarFetch = true;
     var of = window.fetch;
     window.fetch = function () {
+      inflight++;
       return of.apply(this, arguments).then(function (r) {
+        inflight--;
+        if (r.status >= 500 || r.status === 401 || r.status === 402) notifyError("HTTP " + r.status);
+        return r;
+      }, function (e) {
+        inflight--;
+        notifyError("network: " + (e && e.message ? e.message : e));
+        throw e;
+      }).then(function (r) {
         try {
           if (auto && (r.status === 429 || r.status === 1015)) hop("HTTP " + r.status);
           else if (auto) {
@@ -242,6 +306,9 @@
     document.body.appendChild(bar); document.body.appendChild(sheet);
     document.body.appendChild(toast); document.body.appendChild(modal);
     document.getElementById("ocb-auto").classList.add("on");
+    var fEl = document.getElementById("ocb-n-fin"), eEl = document.getElementById("ocb-n-err");
+    if (fEl) fEl.classList.toggle("act", N.fin);
+    if (eEl) eEl.classList.toggle("act", N.err);
     setTimeout(function () {
       var out = call("ensure");
       status();
