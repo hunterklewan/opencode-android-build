@@ -1,0 +1,64 @@
+name: Build Infinite Android with Python
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [infinite-python]
+
+permissions:
+  contents: read
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Fetch pinned Android sources and native components
+        shell: bash
+        run: |
+          set -euo pipefail
+          source_url=https://gitlab.com/raidtech/opencode-rune-infinite-android
+          tag=v2.64.0-android.17
+          revision=260a14e9b036f9cb07db50dc92addd2c02cfb573
+          apk=OpenCode-Infinite-2.64.0-android.17-arm64.apk
+          git -c filter.lfs.smudge= -c filter.lfs.required=false clone --depth 1 --branch "$tag" "$source_url.git" infinite
+          test "$(git -C infinite rev-parse HEAD)" = "$revision"
+          curl --fail --location --retry 3 "$source_url/-/raw/$tag/dist/$apk" -o "$RUNNER_TEMP/upstream.apk"
+          printf '%s  %s\n' 4ee9d5ca4eca06b8a80acb1186e07bc9481d2aab8abd57a0f50976434736cf14 "$RUNNER_TEMP/upstream.apk" | sha256sum --check
+          native=infinite/android/app/src/main/jniLibs/arm64-v8a
+          mkdir -p "$native"
+          unzip -j "$RUNNER_TEMP/upstream.apk" 'lib/arm64-v8a/*.so' -d "$native"
+      - name: Add CPython for Android
+        shell: bash
+        run: |
+          set -euo pipefail
+          sdkmanager 'platforms;android-34' 'build-tools;34.0.0' 'ndk;27.3.13750724'
+          python_archive="$RUNNER_TEMP/python-3.14.11-aarch64-linux-android.tar.gz"
+          curl --fail --location --retry 3 https://www.python.org/ftp/python/3.14.11/python-3.14.11-aarch64-linux-android.tar.gz -o "$python_archive"
+          printf '%s  %s\n' 7d4ee7897a964d7045a4f0938d19491583a5e747165d69ad25dfa038189e8ab4 "$python_archive" | sha256sum --check
+          compiler="$ANDROID_HOME/ndk/27.3.13750724/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android26-clang"
+          python3 infinite-runtime/stage-python.py infinite "$python_archive" "$compiler"
+      - name: Build APK
+        working-directory: infinite/android
+        run: bash gradlew :app:assembleRelease -Parm64Only --console=plain
+      - name: Inspect APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          apk=infinite/android/app/build/outputs/apk/release/app-release.apk
+          unzip -tq "$apk"
+          entries="$(unzip -Z1 "$apk")"
+          for path in assets/ocpython.zip lib/arm64-v8a/libocpython.so lib/arm64-v8a/libpython3.14.so lib/arm64-v8a/libopencode.so; do
+            grep -Fx "$path" <<< "$entries"
+          done
+          "$ANDROID_HOME/build-tools/34.0.0/apksigner" verify "$apk"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: infinite-android-python-arm64
+          path: infinite/android/app/build/outputs/apk/release/app-release.apk
+          if-no-files-found: error
