@@ -64,6 +64,15 @@
   /* --------------------------------------------- rotation core (Infinite parity) */
   var HOPPING = false, LAST_HOP = 0, STREAK = 0, LOCKED_UNTIL = 0, LIMIT_AT = 0;
   var COOLDOWN = 30000, STREAK_MAX = 10, LOCK_MS = 180000, LIMIT_FRESH = 60000; // LIMIT_FRESH_MS from mod.rs
+  function usedIps() { try { return JSON.parse(LS.g("oc.usedIps", "[]")); } catch (e) { return []; } }
+  function markUsed(ip) {
+    if (!ip) return;
+    var list = usedIps().filter(function (x) { return x !== ip; });
+    list.unshift(ip); list = list.slice(0, 60);
+    LS.s("oc.usedIps", JSON.stringify(list));
+  }
+  function isUsed(ip) { return usedIps().indexOf(ip) >= 0; }
+
   var AUTO_RESUME_TEXT = "The free usage limit was hit. The IP has been changed and the limit is gone. " +
     "Continue the previous request from where it stopped, without repeating completed work.";
 
@@ -74,6 +83,14 @@
   }
   var PROBE_MODEL = "deepseek-v4.1-flash-free";   // mod.rs: PROBE_MODEL = opencode/deepseek-v4.1-flash-free
   var PROBE_TEXT = "ping";
+
+  function egress(cb) {
+    bridge("trace", function (out) {
+      var t = String(out || "");
+      var px = (t.match(/proxy\s*:\s*(\S+)/) || [])[1] || "";
+      cb(px);
+    });
+  }
 
   function probe(cb) {
     // create a throwaway session, ask a one-word question, then delete it
@@ -98,45 +115,58 @@
 
   function rotate(reason, cb) {
     if (HOPPING) return;
-    if (Date.now() < LOCKED_UNTIL) { say("พักอยู่: หมุนติดกัน " + STREAK + " ครั้ง — รออีก " + Math.ceil((LOCKED_UNTIL - Date.now()) / 1000) + " วิ"); return; }
+    if (Date.now() < LOCKED_UNTIL) { say("พักอยู่: หมุน " + STREAK + " ครั้ง — รออีก " + Math.ceil((LOCKED_UNTIL - Date.now()) / 1000) + " วิ"); return; }
     if (Date.now() - LAST_HOP < COOLDOWN) { say("คูลดาวน์ " + Math.ceil((COOLDOWN - (Date.now() - LAST_HOP)) / 1000) + " วิ"); return; }
+
     HOPPING = true; LAST_HOP = Date.now(); STREAK++;
     setDot("busy");
-    var goal = parseInt(S.attempts, 10) || 25;
-    say("Change IP (" + reason + ") · ครั้งที่ " + STREAK + "/" + goal);
-
+    // docs/versions/rune.md: "up to Attempts (15 by default, 15 to 50 in Settings)"
+    var cap = Math.max(3, Math.min(parseInt(S.attempts, 10) || 15, 15));
     var tries = 0;
-    (function step() {
+    say("Change IP (" + reason + ") · สูงสุด " + cap + " ครั้ง");
+
+    function verify(n) {
+      probe(function (state, detail) {
+        if (state === "ok") {
+          HOPPING = false; STREAK = 0; setDot("ok");
+          say("probe: ตอบปกติ → ใช้ IP ใหม่ได้ (ครั้งที่ " + n + ")");
+          if (S.autoResume) resumeGoal(true);
+          reloadChat(true);
+          if (cb) cb(true);
+          return;
+        }
+        if (state === "error" || n >= cap) {
+          HOPPING = false; setDot("bad");
+          if (n >= 3) {
+            LOCKED_UNTIL = Date.now() + LOCK_MS; STREAK = 0;
+            notify("OpenCode: พักการหมุน", "หมุน " + n + " ครั้งยังตอบ limit — พัก 3 นาที", "ocb_pause");
+          }
+          say("probe: " + state + (detail ? "\n" + detail : "") + "\n→ หยุดที่ครั้งที่ " + n + "/" + cap);
+          if (S.autoResume) resumeGoal(false);
+          if (cb) cb(false);
+          return;
+        }
+        say("probe: ยังตอบ limit → หมุนต่อ (" + n + "/" + cap + ")");
+        LAST_HOP = 0;
+        setTimeout(step, 1200);
+      });
+    }
+
+    function step() {
       tries++;
       bridge("hop", function (out) {
-        var txt = String(out || ""), okNew = /new \/64|egress after/i.test(txt) && !/unchanged/i.test(txt);
+        var txt = String(out || "");
         if (S.verbose || tries === 1) say(txt.trim());
-        // verify with the free model, exactly like rotate_until_answer()
-        probe(function (state, detail) {
-          if (state === "ok") {
-            HOPPING = false; STREAK = 0; setDot("ok");
-            say("probe: ตอบปกติ → IP ใหม่ใช้ได้ (ครั้งที่ " + tries + ")");
-            if (S.autoResume) resumeGoal(true);
-            reloadChat(true);
-            if (cb) cb(true);
-            return;
-          }
-          if (state === "error" || tries >= Math.min(goal, 8)) {
-            HOPPING = false; setDot("bad");
-            if (tries >= 3) { LOCKED_UNTIL = Date.now() + LOCK_MS; STREAK = 0;
-              notify("OpenCode: พักการหมุน", "หมุน " + tries + " ครั้งแล้วยังตอบ limit — พัก 3 นาที", "ocb_pause"); }
-            say("probe: " + state + (detail ? "\n" + detail : "") + "\n→ หยุดที่ครั้งที่ " + tries);
-            if (S.autoResume) resumeGoal(false);
-            if (cb) cb(false);
-            return;
-          }
-          say("probe: ยังตอบ limit → หมุนต่อ (" + tries + "/" + Math.min(goal, 8) + ")");
-          LAST_HOP = 0; // allow the next rotation immediately
-          setTimeout(step, 1200);
+        egress(function (ip) {
+          if (ip && isUsed(ip)) { say("IP ซ้ำ (" + ip + ") → หมุนต่อ"); LAST_HOP = 0; return setTimeout(step, 800); }
+          if (ip) markUsed(ip);
+          verify(tries);
         });
       });
-    })();
+    }
+    step();
   }
+
   function canReload() {
     try {
       var t = parseInt(sessionStorage.getItem("oc.lastReloadAt") || "0", 10);
