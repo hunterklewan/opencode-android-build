@@ -29,7 +29,18 @@ JAVA_METHOD = '''
             if (!bin.isFile()) {
                 return "oc-warp missing in prefix";
             }
+            java.io.File bash = new java.io.File(prefix, "bin/bash");
+            // Android gives exec=13 on prefix files without the exec bit, and the installer
+            // does not always preserve it, so chmod first and run the script through bash.
+            try {
+                new ProcessBuilder("/system/bin/chmod", "755",
+                        bin.getAbsolutePath(),
+                        new java.io.File(prefix, "bin/warp-minimal").getAbsolutePath())
+                        .start().waitFor();
+            } catch (Throwable ignored) {
+            }
             java.util.List<String> argv = new java.util.ArrayList<String>();
+            argv.add(bash.isFile() ? bash.getAbsolutePath() : "/system/bin/sh");
             argv.add(bin.getAbsolutePath());
             argv.add(cmd);
             ProcessBuilder pb = new ProcessBuilder(argv);

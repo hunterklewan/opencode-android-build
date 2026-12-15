@@ -12,28 +12,26 @@
   }
 
   var css = `
-  #ocb{position:fixed;left:0;right:0;bottom:0;z-index:2147483000;display:flex;gap:6px;align-items:center;
-    padding:8px 10px calc(8px + env(safe-area-inset-bottom,0px));
-    background:#161616;border-top:1px solid #2e2e2e;
-    box-shadow:0 -6px 18px rgba(0,0,0,.45);font-family:ui-sans-serif,system-ui,-apple-system,sans-serif}
+  #ocb{position:fixed;left:8px;bottom:calc(88px + env(safe-area-inset-bottom,0px));z-index:2147483000;
+    display:flex;flex-direction:column;gap:6px;align-items:flex-start;
+    font-family:ui-sans-serif,system-ui,-apple-system,sans-serif}
+  #ocb .row{display:none;flex-direction:column;gap:6px}
+  #ocb.open .row{display:flex}
   #ocb button{height:32px;border:1px solid #2e2e2e;border-radius:6px;background:#1f1f1f;color:#ededed;
-    font-size:12px;font-weight:500;letter-spacing:.01em;display:flex;align-items:center;justify-content:center;
-    gap:5px;transition:background .15s,border-color .15s,color .15s,transform .1s;padding:0 8px;white-space:nowrap}
+    font-size:12px;font-weight:500;display:flex;align-items:center;justify-content:center;gap:5px;
+    padding:0 10px;white-space:nowrap;box-shadow:0 6px 16px rgba(0,0,0,.45);
+    transition:background .15s,border-color .15s,color .15s,transform .1s}
   #ocb button:active{transform:scale(.97)}
-  #ocb #ocb-new{flex:1}
-  #ocb #ocb-ip{flex:1}
-  #ocb #ocb-auto{flex:1.2}
-  #ocb #ocb-set{width:44px;flex:0 0 44px;font-size:15px}
+  #ocb #ocb-fab{width:38px;height:38px;border-radius:999px;padding:0;font-size:16px;background:#161616;border-color:#3a3a3a}
   #ocb #ocb-auto.on{background:#1b2536;border-color:#8aa9ff;color:#8aa9ff}
   #ocb .dot{width:6px;height:6px;border-radius:50%;background:#57d68a;box-shadow:0 0 6px #57d68a}
   #ocb .dot.bad{background:#e36a6a;box-shadow:0 0 6px #e36a6a}
-  #ocb-toast{position:fixed;left:10px;right:10px;bottom:calc(64px + env(safe-area-inset-bottom,0px));
+  #ocb-toast{position:fixed;left:8px;right:8px;bottom:calc(132px + env(safe-area-inset-bottom,0px));
     z-index:2147483001;background:#0f0f0f;color:#ededed;border:1px solid #2e2e2e;border-radius:10px;
     padding:10px 12px;font:12px/1.55 ui-monospace,monospace;white-space:pre-wrap;max-height:36vh;overflow:auto;
     box-shadow:0 10px 30px rgba(0,0,0,.6);opacity:0;pointer-events:none;transform:translateY(6px);
     transition:opacity .18s,transform .18s}
   #ocb-toast.show{opacity:1;transform:none;pointer-events:auto}
-  body{padding-bottom:60px !important}
   `;
   var st = document.createElement("style");
   st.textContent = css;
@@ -42,10 +40,13 @@
   var bar = document.createElement("div");
   bar.id = "ocb";
   bar.innerHTML = [
-    '<button id="ocb-new">New session</button>',
-    '<button id="ocb-ip"><span class="dot" id="ocb-dot"></span>Change IP</button>',
-    '<button id="ocb-auto">Auto-rotate</button>',
-    '<button id="ocb-set" title="Settings">\u22EF</button>'
+    '<div class="row">',
+    '  <button id="ocb-new">New session</button>',
+    '  <button id="ocb-auto">Auto-rotate</button>',
+    '  <button id="ocb-set" title="Settings">Settings</button>',
+    '</div>',
+    '<button id="ocb-ip" title="Change IP"><span class="dot" id="ocb-dot"></span>\u26A1 Change IP</button>',
+    '<button id="ocb-fab" title="WARP menu">\u26A1</button>'
   ].join("");
   var toast = document.createElement("div");
   toast.id = "ocb-toast";
@@ -81,6 +82,10 @@
   bar.addEventListener("click", function (ev) {
     var b = ev.target.closest && ev.target.closest("button");
     if (!b) return;
+    if (b.id === "ocb-fab") {
+      bar.classList.toggle("open");
+      return;
+    }
     if (b.id === "ocb-new") {
       // reuse the host UI's own new-session affordance if it exists
       var el = document.querySelector('[data-action="new-session"], [aria-label*="New session" i], button[title*="New" i]');
