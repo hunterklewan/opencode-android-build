@@ -366,7 +366,16 @@
      re-sends the request with the autoResume instruction. We do the same, but we
      read the text from the rendered stream (MutationObserver) because a 200 SSE
      response can carry the limit inside its body. */
-  var LIMIT_RE = /(free usage limit|rate.?limit|too many requests|error code: 1015|status 429|insufficient_quota|quota exceeded)/i;
+  var LIMIT_RE = new RegExp([
+    // English (Infinite core wording)
+    "free usage limit", "rate.?limit", "too many requests", "error code: ?1015",
+    "status 429", "insufficient_quota", "quota exceeded", "exceeded your current quota",
+    // Thai (app is localised)
+    "ใช้ข้อความฟรี", "โควตา", "ครบโควตา", "จำกัดการใช้งาน", "ถึงขีดจำกัด", "หมดโควตา",
+    "รีเซ็ตเวลา", "หมดสิทธิ์ฟรี", "ใช้งานฟรีครบ",
+    // others
+    "免费", "额度", "上限", "giới hạn", "batas", "límite", "limite", "الحد", "上限に達し", "한도"
+  ].join("|"), "i");
   var AUTO_CONTINUE = true;
   try { AUTO_CONTINUE = localStorage.getItem("oc.autoContinue") !== "0"; } catch (e) {}
 
