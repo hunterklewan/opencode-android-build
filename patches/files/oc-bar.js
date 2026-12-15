@@ -280,14 +280,18 @@
   function place() {
     var h = composerH();
     if (!BAR_HIDDEN) bar.style.bottom = h + "px";
-    toggle.style.bottom = BAR_HIDDEN ? 6 : Math.max(6, h - 30);
-    toggle.style.bottom = toggle.style.bottom + "px";
-    toast.style.bottom = (BAR_HIDDEN ? 40 : h + 46) + "px";
+    var barH = bar.getBoundingClientRect().height || 52;
+    var tb = BAR_HIDDEN ? 8 : h + barH + 6;
+    toggle.style.bottom = tb + "px";
+    toast.style.bottom = (tb + 34) + "px";
   }
   setInterval(place, 1500);
 
   /* ---------------- click router (single handler) ---------------- */
   document.addEventListener("click", function (ev) {
+    try { routeClick(ev); } catch (e) { console.error("ocb click", e); }
+  });
+  function routeClick(ev) {
     if (ev.target === back) { closeSheet(); return; }
     var el = ev.target.closest && ev.target.closest("button, .chip");
     if (!el) return;
@@ -340,7 +344,7 @@
       el.classList.add("act");
       bridge(mode === "direct" ? "direct" : "proxy", function () { bridge("ensure", function () { status(); }); });
     }
-  });
+  }
 
   /* ---------------- limit detection: fetch bodies only, hard throttled ---------------- */
   var LIMIT_RE = new RegExp([
@@ -429,15 +433,19 @@
 
   function install() {
     if (!document.body) return setTimeout(install, 300);
+    try { buildUI(); } catch (e) { console.error("ocb install", e); setTimeout(install, 800); }
+  }
+  function buildUI() {
     document.body.appendChild(toggle);
     document.body.appendChild(back);
     document.body.appendChild(bar);
     document.body.appendChild(sheet);
     document.body.appendChild(toast);
-    document.getElementById("ocb-auto").classList.toggle("on", AUTO);
-    document.getElementById("ocb-cont").classList.toggle("act", AUTO_CONT);
-    document.getElementById("ocb-n-fin").classList.toggle("act", N_FIN);
-    document.getElementById("ocb-n-err").classList.toggle("act", N_ERR);
+    function cls(id, k, v) { var n = document.getElementById(id); if (n && n.classList) n.classList.toggle(k, v); }
+    cls("ocb-auto", "on", AUTO);
+    cls("ocb-cont", "act", AUTO_CONT);
+    cls("ocb-n-fin", "act", N_FIN);
+    cls("ocb-n-err", "act", N_ERR);
     bar.classList.toggle("hidden", BAR_HIDDEN);
     toggle.textContent = BAR_HIDDEN ? "\u2261" : "\u2715";
     place();
