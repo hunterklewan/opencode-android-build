@@ -164,7 +164,42 @@ JAVA_METHOD = '''
         } catch (Throwable t) {
             return "error: " + t;
         }
+        try {
+            if (cmd.equals("ensure") || cmd.equals("start") || cmd.equals("hop")
+                    || cmd.equals("restart")) {
+                ocDumpTunnelLog();
+            }
+        } catch (Throwable ignored) {
+        }
         return sb.toString();
+    }
+
+    /** Copy the tunnel log into the shared diag folder so a failure reason is readable. */
+    private void ocDumpTunnelLog() {
+        try {
+            java.io.File log = new java.io.File(
+                    new java.io.File(appContext.getFilesDir(), ".oc-warp"), "warp-minimal.log");
+            java.io.File dir = new java.io.File("/storage/emulated/0/OpenCode/diag");
+            dir.mkdirs();
+            java.io.FileOutputStream out = new java.io.FileOutputStream(
+                    new java.io.File(dir, "tunnel.log"), true);
+            out.write(("==== " + new java.util.Date().toString() + " ====" + (char) 10).getBytes("UTF-8"));
+            if (log.isFile()) {
+                long len = log.length();
+                long from = len > 8192 ? len - 8192 : 0;
+                java.io.RandomAccessFile raf = new java.io.RandomAccessFile(log, "r");
+                raf.seek(from);
+                byte[] buf = new byte[(int) (len - from)];
+                raf.readFully(buf);
+                raf.close();
+                out.write(buf);
+            } else {
+                out.write("(no warp-minimal.log)".getBytes("UTF-8"));
+            }
+            out.write((char) 10);
+            out.close();
+        } catch (Throwable ignored) {
+        }
     }
 '''
 
