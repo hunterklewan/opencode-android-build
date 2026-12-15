@@ -27,12 +27,20 @@ jobs:
           test "$(git -C "$upstream" rev-parse HEAD)" = 260a14e9b036f9cb07db50dc92addd2c02cfb573
           mkdir infinite
           git -C "$upstream" archive HEAD -- . ':(exclude)dist' | tar -xf - -C infinite
+          python3 - <<'PYLFS'
+          from pathlib import Path
+          for path in Path("infinite").rglob("*"):
+              if path.is_file() and not path.is_symlink() and path.stat().st_size < 1024:
+                  if path.read_bytes().startswith(b"version https://git-lfs.github.com/spec/v1\n"):
+                      print(f"Skipping Git LFS payload: {path}")
+                      path.unlink()
+          PYLFS
           test -f infinite/LICENSE
           test -f infinite/android/gradlew
           git add --force -- infinite
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-          git commit -m "Import OpenCode Infinite Android v2.64.0-android.17" -m "Source: https://gitlab.com/raidtech/opencode-rune-infinite-android" -m "Upstream commit: 260a14e9b036f9cb07db50dc92addd2c02cfb573"
+          git commit --quiet -m "Import OpenCode Infinite Android v2.64.0-android.17" -m "Source: https://gitlab.com/raidtech/opencode-rune-infinite-android" -m "Upstream commit: 260a14e9b036f9cb07db50dc92addd2c02cfb573"
           git push origin HEAD:refs/heads/infinite-source
           git rev-parse HEAD
       - name: Fetch native components from pinned upstream APK
