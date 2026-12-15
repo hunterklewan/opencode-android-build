@@ -64,6 +64,16 @@ def main():
         open(j, "w", encoding="utf-8").write(t)
         n += 1
 
+    # ---- Shizuku: upstream ships rish as 0644, so isAvailable() is always false ----
+    rish = os.path.join(overlay, "bin/rish")
+    if os.path.isfile(rish):
+        os.chmod(rish, 0o755)
+        dex = os.path.join(src, "core/tools/rish_shizuku.dex")
+        if os.path.isfile(dex):
+            shutil.copyfile(dex, os.path.join(overlay, "bin/rish_shizuku.dex"))
+            os.chmod(os.path.join(overlay, "bin/rish_shizuku.dex"), 0o644)
+        n += 1
+
     # ---- keep the overlay's exec bits (bootstrap packer walks the tree) ----
     for rel in ("bin/oc-warp", "bin/warp-minimal"):
         p = os.path.join(overlay, rel)
