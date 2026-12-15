@@ -78,6 +78,8 @@ case "${1:-status}" in
   stop)   stop ;;
   off)    printf 'LCM' >/dev/null; rm -f "$MARK"; echo "warp: proxy env removed (tunnel may still run)" ;;
   hop)    hop ;;
+  rish)   command -v rish >/dev/null 2>&1 && { rish -c id 2>&1 | head -3; } || echo "rish: not installed in prefix"
+          ;;
   status) healthy && { echo "up: $(ip) ($(net64 "$(ip)"))"; } || echo "down" ;;
-  *)      echo "usage: oc-warp {ensure|start|stop|hop|status|off}" ;;
+  *)      echo "usage: oc-warp {ensure|start|stop|hop|status|off|rish}" ;;
 esac

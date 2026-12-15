@@ -19,7 +19,7 @@ JAVA_METHOD = '''
         }
         String cmd = (action == null || action.isEmpty()) ? "status" : action;
         if (!(cmd.equals("status") || cmd.equals("hop") || cmd.equals("ensure")
-                || cmd.equals("start") || cmd.equals("stop"))) {
+                || cmd.equals("start") || cmd.equals("stop") || cmd.equals("rish"))) {
             return "refused: " + cmd;
         }
         StringBuilder sb = new StringBuilder();
