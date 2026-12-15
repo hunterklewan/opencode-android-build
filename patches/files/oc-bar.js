@@ -91,11 +91,19 @@
       if (cb) cb(okNew);
     });
   }
+  function canReload() {
+    try {
+      var t = parseInt(sessionStorage.getItem("oc.lastReloadAt") || "0", 10);
+      return Date.now() - t > 25000;
+    } catch (e) { return true; }
+  }
   function reloadChat(okNew) {
+    if (!canReload()) { say("ข้ามการ reload (เพิ่งโหลดไป)"); return; }
     // Infinite bumps `rotation` after newIp() so the chat/composer is rebuilt and a stored
     // free-limit state is dropped. In a WebView the equivalent is a fresh load.
     if (S.verbose) say("rotation++ → rebuild chat");
     try { sessionStorage.setItem("oc.keepResume", "1"); } catch (e) {}
+    try { sessionStorage.setItem("oc.lastReloadAt", String(Date.now())); } catch (e) {}
     setTimeout(function () { location.reload(); }, okNew ? 600 : 0);
   }
   function resumeGoal(rotated) {
@@ -196,9 +204,13 @@
   var sheet = document.createElement("div"); sheet.id = "ocb-sheet";
   var toast = document.createElement("div"); toast.id = "ocb-toast";
 
+  var dotState = "", dotAt = 0;
   function setDot(state) {
     var dot = document.getElementById("ocb-dot"), word = document.getElementById("ocb-pillword");
     if (!dot) return;
+    if (state === dotState) return;
+    if (Date.now() - dotAt < 1200 && state === "busy") return;
+    dotState = state; dotAt = Date.now();
     dot.className = state === "ok" ? "" : state === "busy" ? "wait" : "bad";
     if (word) word.textContent = state === "ok" ? (S.mode === "NONE" ? "Direct" : "Connected")
       : state === "busy" ? "Changing" : "Offline";
@@ -426,7 +438,12 @@
         var d = ev && ev.data ? ev.data : {};
         var errType = (d.error && d.error.type) || (ev.properties && ev.properties.error && ev.properties.error.type) || "";
         var isLimit = errType === "provider.free-limit" || /free-limit/i.test(String(errType));
-        if ((ev.type === "session.retry.scheduled" || ev.type === "session.error") && isLimit) {
+        var created = ev.created || (d && d.created) || 0;
+        var bootAt = 0;
+        try { bootAt = parseInt(sessionStorage.getItem("oc.bootAt") || "0", 10); } catch (e) {}
+        var fresh = !created || (Date.now() - created < 60000);         // LIMIT_FRESH_MS
+        var afterBoot = !bootAt || (Date.now() - bootAt > 8000);        // don't react to the pre-reload event
+        if ((ev.type === "session.retry.scheduled" || ev.type === "session.error") && isLimit && fresh && afterBoot) {
           var key = (d.sessionID || ev.sessionID || "") + "|" + Math.round(Date.now() / 60000);
           if (seen[key]) return;
           seen[key] = 1;
@@ -435,7 +452,7 @@
         }
         if (ev.type === "session.idle") setDot("ok");
       };
-      es.onerror = function () { setTimeout(function () { try { es.close(); } catch (e) {} watchEvents(); }, 15000); };
+      es.onerror = function () { try { es.close(); } catch (e) {} setTimeout(watchEvents, 30000); };
     } catch (e) {}
   }
 
@@ -480,6 +497,7 @@
     bar.classList.toggle("hidden", S.barHidden);
     paint();
     place();
+    try { sessionStorage.setItem("oc.bootAt", String(Date.now())); } catch (e) {}
     watchEvents();
     setTimeout(function () { bridge("status", function (o) { var m = String(o).match(/([0-9a-f:.]{7,})/i); if (m) LS.s("oc.ip", m[1]); paint(); }); }, 1200);
     if (sessionStorage.getItem("oc.keepResume") === "1") {
