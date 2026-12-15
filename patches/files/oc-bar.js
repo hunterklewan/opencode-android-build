@@ -213,24 +213,51 @@
       });
     }
 
+    function measure(cb) {
+      // authoritative egress = Java HttpsURLConnection through 127.0.0.1:8799
+      if (BR && BR.ocEgress) {
+        try {
+          var raw = String(BR.ocEgress() || "");
+          var p1 = (raw.match(/proxy=(\S*)/) || [])[1] || "";
+          if (p1 && p1.indexOf("err") !== 0) return cb(p1);
+        } catch (e) {}
+      }
+      bridge("trace", function (out) {
+        var t = String(out || "");
+        cb((t.match(/proxy\s*[:=]\s*(\S+)/) || [])[1] || "");
+      });
+    }
+
+    var beforeIp = "";
+
     function step() {
       tries++;
       bridge("hop", function (out) {
         var txt = String(out || "");
         if (S.verbose || tries === 1) say(txt.trim());
-        pushDiag("hop#" + tries + ": " + txt.replace(/\s+/g, " ").slice(0, 160));
-        if (/usage:|not found|Permission denied|No such file/i.test(txt) && tries === 1) {
-          say("hop ใช้ไม่ได้ → ลอง restart เครื่องมือในแอป");
-          bridge("restart", function () {});
-        }
-        egress(function (ip) {
-          if (ip && isUsed(ip)) { say("IP ซ้ำ (" + ip + ") → หมุนต่อ"); LAST_HOP = 0; return setTimeout(step, 800); }
-          if (ip) markUsed(ip);
+        measure(function (after) {
+          var changed = !!after && after !== beforeIp;
+          pushDiag("hop#" + tries + " " + (changed ? "NEW " : "SAME ") + beforeIp + "->" + after);
+          if (!changed) {
+            if (tries >= cap) {
+              HOPPING = false; setDot("bad");
+              say("หมุน " + tries + " ครั้งแล้ว IP ออกไม่เปลี่ยน (" + (after || "?") + ")");
+              if (S.autoResume) resumeGoal(false);
+              if (cb) cb(false);
+              return;
+            }
+            say("IP ออกยังเดิม (" + (after || "?") + ") → หมุนต่อ " + tries + "/" + cap);
+            LAST_HOP = 0;
+            return setTimeout(step, 1500);
+          }
+          if (beforeIp || !beforeIp) beforeIp = after;
+          markUsed(after);
           verify(tries);
         });
       });
     }
-    step();
+
+    measure(function (ip0) { beforeIp = ip0; step(); });
   }
 
   function canReload() {
