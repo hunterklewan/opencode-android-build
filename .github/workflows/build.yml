@@ -41,6 +41,23 @@ jobs:
           python3 patches/apply_warp.py src
           python3 patches/patch_bar.py src
 
+      - name: Stable signing keystore
+        env:
+          KS_B64: ${{ secrets.KEYSTORE_B64 }}
+          KS_PASS: ${{ secrets.KEYSTORE_PASS }}
+          KS_ALIAS: ${{ secrets.KEY_ALIAS }}
+        run: |
+          set -e
+          mkdir -p .opencode-keystore
+          printf '%s' "$KS_B64" | base64 -d > .opencode-keystore/keystore.jks
+          cat > .opencode-keystore/keystore.env <<EOF
+          OC_RELEASE_KEYSTORE="$PWD/.opencode-keystore/keystore.jks"
+          OC_RELEASE_KEY_ALIAS="${KS_ALIAS:-codex}"
+          OC_RELEASE_STORE_PASS="$KS_PASS"
+          OC_RELEASE_KEY_PASS="$KS_PASS"
+          EOF
+          echo "keystore staged: $(sha256sum .opencode-keystore/keystore.jks | cut -c1-16)…"
+
       - name: Build APK
         run: |
           set -o pipefail
