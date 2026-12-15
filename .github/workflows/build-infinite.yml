@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   apk:
@@ -16,33 +16,6 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
-      - name: Import pinned GitLab source
-        if: ${{ github.ref == 'refs/heads/infinite-source' && hashFiles('infinite/android/gradlew') == '' }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          export GIT_LFS_SKIP_SMUDGE=1
-          upstream="$RUNNER_TEMP/infinite-upstream"
-          git clone --depth 1 --branch v2.64.0-android.17 https://gitlab.com/raidtech/opencode-rune-infinite-android.git "$upstream"
-          test "$(git -C "$upstream" rev-parse HEAD)" = 260a14e9b036f9cb07db50dc92addd2c02cfb573
-          mkdir infinite
-          git -C "$upstream" archive HEAD -- . ':(exclude)dist' | tar -xf - -C infinite
-          python3 - <<'PYLFS'
-          from pathlib import Path
-          for path in Path("infinite").rglob("*"):
-              if path.is_file() and not path.is_symlink() and path.stat().st_size < 1024:
-                  if path.read_bytes().startswith(b"version https://git-lfs.github.com/spec/v1\n"):
-                      print(f"Skipping Git LFS payload: {path}")
-                      path.unlink()
-          PYLFS
-          test -f infinite/LICENSE
-          test -f infinite/android/gradlew
-          git add --force -- infinite
-          git config user.name 'github-actions[bot]'
-          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-          git commit --quiet -m "Import OpenCode Infinite Android v2.64.0-android.17" -m "Source: https://gitlab.com/raidtech/opencode-rune-infinite-android" -m "Upstream commit: 260a14e9b036f9cb07db50dc92addd2c02cfb573"
-          git push origin HEAD:refs/heads/infinite-source
-          git rev-parse HEAD
       - name: Fetch native components from pinned upstream APK
         shell: bash
         run: |
@@ -51,6 +24,7 @@ jobs:
           tag=v2.64.0-android.17
           apk=OpenCode-Infinite-2.64.0-android.17-arm64.apk
           test -f infinite/android/gradlew
+          test -f infinite/LICENSE
           curl --fail --location --retry 3 "$source_url/-/raw/$tag/dist/$apk" -o "$RUNNER_TEMP/upstream.apk"
           printf '%s  %s\n' 4ee9d5ca4eca06b8a80acb1186e07bc9481d2aab8abd57a0f50976434736cf14 "$RUNNER_TEMP/upstream.apk" | sha256sum --check
           native=infinite/android/app/src/main/jniLibs/arm64-v8a
