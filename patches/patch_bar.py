@@ -12,6 +12,30 @@ here = os.path.dirname(os.path.abspath(__file__))
 
 JAVA_METHOD = '''
     // OC_WARP_BAR: bottom-bar controls for the bundled WARP egress pool (oc-warp).
+    private volatile String ocWarpLast = "";
+
+    /** Long WARP actions run off-thread so the WebView JS thread never blocks. */
+    @JavascriptInterface
+    public void ocWarpAsync(final String action) {
+        if (!coreOriginActive) {
+            ocWarpLast = "origin blocked";
+            return;
+        }
+        final String a = action == null ? "status" : action;
+        ocWarpLast = "running";
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                ocWarpLast = ocWarp(a);
+            }
+        }, "oc-warp-" + a).start();
+    }
+
+    @JavascriptInterface
+    public String ocWarpPoll() {
+        return ocWarpLast == null ? "" : ocWarpLast;
+    }
+
     @JavascriptInterface
     public String ocWarp(final String action) {
         if (!coreOriginActive) {

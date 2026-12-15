@@ -21,7 +21,7 @@ mkdir -p "$DEST"
 
 py() { command -v python3 >/dev/null 2>&1 && python3 "$@" || /system/bin/sh -c 'exit 1'; }
 
-healthy() { curl -s --noproxy '*' -m 4 "$PROXY/health" 2>/dev/null | grep -q '"ok":[[:space:]]*true'; }
+healthy() { curl -s --noproxy '*' -m 2 "$PROXY/health" 2>/dev/null | grep -q '"ok":[[:space:]]*true'; }
 
 write_conf() {
   cat > "$CONF" <<JSON
@@ -36,7 +36,7 @@ start() {
   : > "$LOG"
   nohup "$BIN" -config "$CONF" >>"$LOG" 2>&1 &
   echo $! > "$PID"
-  for _ in $(seq 1 40); do healthy && { mark; echo "warp: up ($PROXY)"; return 0; }; sleep 1; done
+  for _ in $(seq 1 12); do healthy && { mark; echo "warp: up ($PROXY)"; return 0; }; sleep 1; done
   echo "warp: failed to start — see $LOG"; tail -3 "$LOG" 2>/dev/null; return 1
 }
 
@@ -54,7 +54,7 @@ ensure() { healthy || start >/dev/null 2>&1; healthy && mark; }
 
 net64() { case "$1" in *:*) printf '%s/64\n' "$(printf '%s' "$1" | cut -d: -f1-4):" ;; *) printf '%s/32\n' "$1" ;; esac; }
 
-ip() { curl -sS --noproxy '*' -m 12 -x "$PROXY" https://www.cloudflare.com/cdn-cgi/trace 2>/dev/null | sed -n 's/^ip=//p' | head -1; }
+ip() { curl -sS --noproxy '*' -m 6 -x "$PROXY" https://www.cloudflare.com/cdn-cgi/trace 2>/dev/null | sed -n 's/^ip=//p' | head -1; }
 
 hop() {
   healthy || { start >/dev/null 2>&1 || { echo "warp: not running"; return 1; }; }
@@ -62,7 +62,7 @@ hop() {
   before=$(ip); echo "warp: egress before = ${before:-?} ($(net64 "$before"))"
   curl -s --noproxy '*' -m 10 "$PROXY/recycle" >/dev/null 2>&1
   for i in $(seq 1 60); do
-    curl -s --noproxy '*' -m 4 "$PROXY/health" 2>/dev/null | grep -q '"recycling":[[:space:]]*false' && break
+    curl -s --noproxy '*' -m 2 "$PROXY/health" 2>/dev/null | grep -q '"recycling":[[:space:]]*false' && break
     sleep 1
   done
   after=$(ip)

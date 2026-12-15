@@ -115,6 +115,7 @@
     '<div class="note">ธีมクリスマス: ปุ่ม 🎄 มุมซ้ายล่าง · terminal: <b>oc-warp status | hop | stop</b></div>'
   ].join("");
 
+  var statusIv = 0;
   var toast = document.createElement("div"); toast.id = "ocb-toast";
   var modal = document.createElement("div"); modal.id = "ocb-modal";
 
@@ -123,6 +124,18 @@
     clearTimeout(say._t); say._t = setTimeout(function () { toast.classList.remove("show"); }, 9000);
   }
   var auto = true, hopping = false, lastHop = 0, forever = false;
+
+  /* ---- async bridge: never block the WebView thread (that was the app freeze) ---- */
+  function runAsync(action, done) {
+    if (!BR || !BR.ocWarpAsync) { var o = call(action); if (done) done(o); return; }
+    BR.ocWarpAsync(action);
+    var t0 = Date.now();
+    var iv = setInterval(function () {
+      var r = String(BR.ocWarpPoll ? BR.ocWarpPoll() : "");
+      if (r !== "running" && r !== "…") { clearInterval(iv); if (done) done(r); }
+      else if (Date.now() - t0 > 90000) { clearInterval(iv); if (done) done("timeout"); }
+    }, 700);
+  }
 
   /* ---------------- notifications ---------------- */
   var N = { fin: true, err: true };
@@ -163,24 +176,28 @@
   }
   setInterval(tickBusy, 2000);
 
-  function status() {
-    var s = call("status");
+  function render(s) {
     var up = /^up:/i.test(s);
     var d = document.getElementById("ocb-dot");
     if (d) d.className = "dot" + (up ? "" : " bad");
     var el = document.getElementById("ocb-st");
-    if (el) el.textContent = (up ? "WARP active\n" : "Direct / tunnel down\n") + s.replace(/^up:\s*/i, "");
+    if (el) el.textContent = (up ? "WARP active\n" : "Direct / tunnel down\n") + String(s).replace(/^up:\s*/i, "");
     return s;
+  }
+  function status() {
+    if (BR && BR.ocWarpAsync) runAsync("status", render);
+    else render(call("status"));
   }
   function hop(reason) {
     if (hopping) return say("Change IP: กำลังหมุนอยู่…");
     if (Date.now() - lastHop < 45000) return say("Change IP: รออีก " + Math.ceil((45000 - (Date.now() - lastHop)) / 1000) + "s");
     hopping = true; lastHop = Date.now();
     say("Change IP (" + reason + ") …");
-    setTimeout(function () {
-      var out = call("hop"); hopping = false;
-      say((out || "no output").trim() + "\n" + status());
-    }, 60);
+    runAsync("hop", function (out) {
+      hopping = false;
+      say(String(out || "no output").trim());
+      status();
+    });
   }
 
   document.addEventListener("click", function (ev) {
@@ -201,7 +218,7 @@
       Array.prototype.forEach.call(sheet.querySelectorAll("[data-mode]"), function (c) { c.classList.remove("act"); });
       el.classList.add("act");
       say("Connection mode: " + el.textContent + "\n(ใช้ WARP pool ในตัว: oc-warp ensure/hop)");
-      if (mode === "direct") call("stop"); else call("ensure");
+      runAsync(mode === "direct" ? "stop" : "ensure", function () { status(); });
     } else if (id === "ocb-fast") {
       forever = false; say("Fast rotation: ON\nChange IP จะหมุนทันทีเมื่อเจอลิมิต");
     } else if (id === "ocb-forever") {
@@ -218,7 +235,7 @@
       var ok = notify("OpenCode: ทดสอบการแจ้งเตือน", "ถ้าเห็นข้อความนี้ = ระบบแจ้งเตือนทำงาน (ดังแม้ปิดเสียง)", "ocb_test");
       say(ok ? "ส่งการแจ้งเตือนทดสอบแล้ว — ลากแถบแจ้งเตือนลงมาดู" : "bridge ไม่พร้อม: เปิดแอปค้างไว้แล้วลองใหม่");
     } else if (id === "ocb-fix") {
-      say((call("stop") + "\n" + call("ensure")).trim()); setTimeout(status, 1200);
+      runAsync("stop", function () { runAsync("ensure", function (o) { say(String(o || "").trim()); status(); }); });
     } else if (id === "ocb-prov") {
       say("Providers: ตั้งค่าใน Settings → Providers ของแอป\n(แอปนี้รองรับ 75+ provider ตาม upstream)");
     } else if (id === "ocb-diag") {
@@ -233,7 +250,7 @@
     } else if (id === "ocb-store") {
       say("Storage: /storage/emulated/0/Documents/OpenCode (ค่าเริ่มต้น)");
     } else if (id === "ocb-stop") {
-      call("stop"); say("หยุด tunnel แล้ว — กลับไปใช้เน็ตตรง"); status();
+      runAsync("stop", function () { say("หยุด tunnel แล้ว — กลับไปใช้เน็ตตรง"); status(); });
     }
   });
 
@@ -310,12 +327,22 @@
     if (fEl) fEl.classList.toggle("act", N.fin);
     if (eEl) eEl.classList.toggle("act", N.err);
     setTimeout(function () {
-      var out = call("ensure");
-      status();
-      if (!/ok|up/i.test(out)) say("oc-warp: " + (out || "").trim());
+      runAsync("ensure", function (out) {
+        status();
+        if (!/ok|up/i.test(String(out))) say("oc-warp: " + String(out || "").trim());
+      });
       setTimeout(function () { shizukuCard(false); }, 1500);
     }, 900);
-    setInterval(status, 30000);
+    statusIv = setInterval(status, 30000);
+    document.addEventListener("visibilitychange", function () {
+      if (document.hidden) {
+        clearInterval(statusIv);
+      } else {
+        clearInterval(statusIv);
+        statusIv = setInterval(status, 30000);
+        setTimeout(status, 400);   // one refresh after resume, no backlog
+      }
+    });
   }
   install();
 })();
