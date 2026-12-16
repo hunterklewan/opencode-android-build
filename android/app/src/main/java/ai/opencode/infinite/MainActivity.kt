@@ -372,6 +372,9 @@ private fun App(controller: InfiniteController) {
 
                 override fun onPageFinished(view: WebView, url: String) {
                     super.onPageFinished(view, url)
+                    if (WebRoutes.isServerPage(url, ServerManager.currentPort())) {
+                        view.evaluateJavascript(context.assets.open("chat-file-links.js").bufferedReader().use { it.readText() }, null)
+                    }
                     // This WebView resolves viewport units (100vh/100dvh) against a zero-height
                     // initial containing block, so the app's h-dvh root collapses to 2px and every
                     // popup sized with dvh collapses too. Pixel heights cover the root; the unit
@@ -388,6 +391,12 @@ private fun App(controller: InfiniteController) {
                     // browser breaks embedded sign-in and preview panes.
                     if (!request.isForMainFrame) return false
                     val url = request.url
+                    if (url.scheme == "opencode-file") {
+                        if (request.hasGesture() && WebRoutes.isServerPage(view.url.orEmpty(), ServerManager.currentPort())) {
+                            openChatFile(context, url.getQueryParameter("path").orEmpty())
+                        }
+                        return true
+                    }
                     if (WebRoutes.isServerPage(url.toString(), ServerManager.currentPort())) return false
                     openExternally(context, url)
                     return true
