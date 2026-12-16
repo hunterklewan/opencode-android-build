@@ -79,6 +79,7 @@ jobs:
           grep -F 'const MAX_PTY_RING_BYTES: usize = 2 * 1024 * 1024;' "$src/src/main.rs"
           sed -i 's/const MAX_PTY_RING_BYTES: usize = 2 \* 1024 \* 1024;/const MAX_PTY_RING_BYTES: usize = 512 * 1024;/' "$src/src/main.rs"
           grep -F 'MAX_PTY_RING_BYTES: usize = 512' "$src/src/main.rs"
+          sed -i '/^name = "opencode-pty"$/!b;n;s/2.4.2/2.4.6/' "$src/Cargo.lock"
           rustup target add aarch64-linux-android
           export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$ANDROID_HOME/ndk/27.3.13750724/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android26-clang"
           export CARGO_PROFILE_RELEASE_LTO=fat CARGO_PROFILE_RELEASE_CODEGEN_UNITS=1
