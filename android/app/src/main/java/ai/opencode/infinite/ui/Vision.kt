@@ -114,11 +114,21 @@ internal fun ProgressImage() {
                 previous = stamp
                 image = withContext(Dispatchers.IO) {
                     if (stamp == 0L) null else {
-                        val opts = BitmapFactory.Options().apply { inJustDecodeBounds=true }
-                        BitmapFactory.decodeFile(file.path,opts)
-                        while (maxOf(opts.outWidth,opts.outHeight)/opts.inSampleSize > 1440) opts.inSampleSize *= 2
-                        opts.inJustDecodeBounds=false
-                        BitmapFactory.decodeFile(file.path,opts)
+                        runCatching {
+                            val opts = BitmapFactory.Options().apply {
+                                inJustDecodeBounds = true
+                                inSampleSize = 1
+                            }
+                            BitmapFactory.decodeFile(file.path, opts)
+                            val largest = maxOf(opts.outWidth, opts.outHeight)
+                            if (largest <= 0) {
+                                null
+                            } else {
+                                while (largest / opts.inSampleSize > 1440) opts.inSampleSize *= 2
+                                opts.inJustDecodeBounds = false
+                                BitmapFactory.decodeFile(file.path, opts)
+                            }
+                        }.getOrNull()
                     }
                 }
             }
