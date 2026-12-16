@@ -43,7 +43,7 @@ internal object TerminalTools {
             if (!child.waitFor(60, TimeUnit.SECONDS)) {
                 child.destroyForcibly()
                 "Timed out\n" + log.readText().take(4000)
-            } else "oc-check exit=${child.exitValue()}\n" + log.readText().take(4000)
+            } else "${ToolRuntime.status}\noc-check exit=${child.exitValue()}\n" + log.readText().take(4000)
         } finally { log.delete() }
     }.getOrElse { "Tool test failed: ${it.message}" }.also { report ->
         report.lines().forEach { Diagnostics.log("tools", it) }

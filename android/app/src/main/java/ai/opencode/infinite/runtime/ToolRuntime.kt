@@ -7,13 +7,15 @@ import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
 
 internal object ToolRuntime {
+    @Volatile var status = "Native tools pending"
+        private set
+
     @Synchronized
     fun configure(ctx: Context, env: MutableMap<String, String>) {
         try {
-            val prefix = File("/data/data/com.oc.inf/files/usr")
-            check(prefix.parentFile!!.canonicalFile == ctx.filesDir.canonicalFile)
+            val prefix = File(ctx.filesDir, "usr")
             if (!prefix.exists()) install(ctx, prefix)
-            check(File(prefix, "bin/pkg").canExecute())
+            check(File(prefix, "bin/pkg").canExecute()) { "Existing usr missing executable pkg" }
             val shell = File(ctx.filesDir, "shell/bash")
             shell.parentFile!!.mkdirs()
             val next = File(shell.parentFile, "bash.next")
@@ -27,6 +29,7 @@ internal object ToolRuntime {
             for (key in listOf("SSL_CERT_FILE", "CURL_CA_BUNDLE", "GIT_SSL_CAINFO", "NODE_EXTRA_CA_CERTS")) {
                 env[key] = "$prefix/etc/tls/cert.pem"
             }
+            status = "Native prefix $prefix"
             val snapshot = env.filterKeys { it in setOf("PATH", "HOME", "SHELL", "PREFIX", "TMPDIR", "ANDROID_DATA", "ANDROID_ROOT") }
             thread(name = "pkg-check", isDaemon = true) {
                 try {
@@ -36,41 +39,69 @@ internal object ToolRuntime {
                     p.outputStream.close()
                     if (!p.waitFor(12, TimeUnit.SECONDS)) p.destroyForcibly()
                     val result = p.inputStream.bufferedReader().use { it.readText().take(600) }
+                    status = "Native pkg selftest exit=${p.exitValue()} $result"
                     Diagnostics.log("runtime", "pkg selftest exit=${p.exitValue()} $result")
                 } catch (e: Exception) {
                     Diagnostics.log("runtime", "pkg probe failed: ${e.message}")
                 }
             }
         } catch (e: Exception) {
-            Diagnostics.log("runtime", "Tool setup failed: ${e.message}")
+            status = "Native setup failed: ${e.javaClass.simpleName} ${e.message}"
+            Diagnostics.log("runtime", status)
         }
     }
 
     private fun install(ctx: Context, prefix: File) {
         val staging = File(ctx.filesDir, "usr.partial")
-        val archive = File(ctx.cacheDir, "tools.bin")
-        val log = File(ctx.cacheDir, "tools-unpack.log")
-        check(!staging.exists() || staging.deleteRecursively())
-        check(staging.mkdir())
+        // Never follow symlinks when cleaning up an interrupted install.
+        fun clean(f: File) {
+            if (!java.nio.file.Files.isSymbolicLink(f.toPath()) && f.isDirectory)
+                f.listFiles()?.forEach { clean(it) }
+            java.nio.file.Files.deleteIfExists(f.toPath())
+        }
+        clean(staging)
+        check(staging.mkdir()) { "cannot create staging directory" }
+        fun entry(name: String): File {
+            require(!name.startsWith("/") && ".." !in name.split("/"))
+            return File(staging, name)
+        }
         try {
-            ctx.assets.open("tools.bin").use { input ->
-                archive.outputStream().use { input.copyTo(it) }
+            val manifest = org.json.JSONObject(ctx.assets.open("tools.zip").use { raw ->
+                java.util.zip.ZipInputStream(raw.buffered()).use { zip ->
+                    var meta = ""
+                    while (true) {
+                        val item = zip.nextEntry ?: break
+                        val dest = entry(item.name)
+                        when {
+                            item.name == "tools-manifest.json" -> meta = zip.readBytes().decodeToString()
+                            item.isDirectory -> dest.mkdirs()
+                            else -> {
+                                dest.parentFile!!.mkdirs()
+                                dest.outputStream().use { zip.copyTo(it) }
+                            }
+                        }
+                        zip.closeEntry()
+                    }
+                    meta
+                }
+            })
+            val executables = manifest.getJSONArray("executables")
+            for (i in 0 until executables.length()) {
+                val file = entry(executables.getString(i))
+                android.system.Os.chmod(file.path, 448) // 0700
             }
-            val p = ProcessBuilder("/system/bin/toybox", "tar", "-xzf", archive.path)
-                .directory(staging).redirectErrorStream(true).redirectOutput(log).start()
-            if (!p.waitFor(90, TimeUnit.SECONDS)) {
-                p.destroyForcibly()
-                error("unpack timeout")
+            val links = manifest.getJSONObject("links")
+            for (name in links.keys()) {
+                val dest = entry(name)
+                dest.parentFile!!.mkdirs()
+                android.system.Os.symlink(links.getString(name), dest.path)
             }
-            check(p.exitValue() == 0) { log.readText().take(300) }
             for (name in listOf("bash", "sh", "pkg", "agy-box")) {
-                check(File(staging, "bin/$name").canExecute()) { "cannot execute $name" }
+                check(entry("bin/$name").canExecute()) { "cannot execute $name" }
             }
-            check(staging.renameTo(prefix))
+            check(staging.renameTo(prefix)) { "cannot activate native tools" }
         } finally {
-            archive.delete()
-            log.delete()
-            if (staging.exists()) staging.deleteRecursively()
+            clean(staging)
         }
     }
 }

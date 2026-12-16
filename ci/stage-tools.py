@@ -50,3 +50,24 @@ with tarfile.open(source) as src, tarfile.open(assets / "tools.bin", "w:gz", for
         info.mode = 0o700 if name.startswith("bin/") else 0o600
         info.size = len(data)
         out.addfile(info, io.BytesIO(data))
+
+# Android installs files before links, preserving executable bits without toybox tar.
+import zipfile
+import json
+archive = assets / "tools.bin"
+manifest = {"links": {}, "executables": []}
+with tarfile.open(archive) as src, zipfile.ZipFile(assets / "tools.zip", "w", zipfile.ZIP_DEFLATED) as z:
+    for m in src:
+        name = m.name.removeprefix("./")
+        if m.issym():
+            target = posixpath.normpath(posixpath.join(posixpath.dirname(name), m.linkname))
+            assert not target.startswith(("/", "../")) and target != ".."
+            manifest["links"][name] = m.linkname
+        elif m.isdir():
+            z.writestr(name + "/", b"")
+        else:
+            z.writestr(name, src.extractfile(m).read())
+            if m.mode & 0o111:
+                manifest["executables"].append(name)
+    z.writestr("tools-manifest.json", json.dumps(manifest))
+archive.unlink()
