@@ -48,6 +48,11 @@ android {
         }
     }
 
+    // Sideload-only shell build. Play distribution requires a newer target.
+    lint {
+        disable += "ExpiredTargetSdkVersion"
+    }
+
     buildFeatures {
         compose = true
         buildConfig = true
