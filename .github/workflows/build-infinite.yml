@@ -2,6 +2,11 @@ name: Build Infinite Android with Python
 
 on:
   workflow_dispatch:
+    inputs:
+      publish:
+        type: boolean
+        default: false
+        description: Publish signed APK as a prerelease
 
 permissions:
   contents: read
@@ -49,6 +54,17 @@ jobs:
             curl -fsSL --retry 3 "https://raw.githubusercontent.com/Yhoanes/opencode-android/1f8e3b55d75aaab28d03b175c9e8a53e19f4f598/env/$item" -o "env/$item"
           done
           python3 ci/stage-tools.py
+      - name: Include official Shizuku 13.6.0 shell
+        run: |
+          set -euo pipefail
+          src="$RUNNER_TEMP/shizuku.apk"
+          curl -fsSL --retry 3 'https://github.com/RikkaApps/Shizuku/releases/download/v13.6.0/shizuku-v13.6.0.r1086.2650830c-release.apk' -o "$src"
+          echo "6e273ab0e991c4e79bc8b1bbb9b9dd739ccac1a8712a541a214078886b7b790f  $src" | sha256sum -c -
+          dest=android/app/src/main/assets/device
+          mkdir -p "$dest"
+          unzip -p "$src" assets/rish_shizuku.dex > "$dest/rish_shizuku.dex"
+          unzip -p "$src" assets/rish | sed '1a # Modified for Infinite Tools. Use Android system libraries and app identity.\nunset LD_PRELOAD LD_LIBRARY_PATH\nexport PATH=/system/bin RISH_APPLICATION_ID=com.oc.inf' > "$dest/rish"
+          curl -fsSL --retry 3 https://raw.githubusercontent.com/RikkaApps/Shizuku/v13.6.0/LICENSE -o "$dest/Shizuku-LICENSE.txt"
       - name: Build APK
         working-directory: android
         run: bash gradlew :app:assembleRelease -Parm64Only --console=plain
@@ -75,8 +91,43 @@ jobs:
           unzip -tq "$RUNNER_TEMP/ocpython.zip"
           unzip -Z1 "$RUNNER_TEMP/ocpython.zip" > "$RUNNER_TEMP/python-entries.txt"
           grep -Fx lib/python3.14/encodings/__init__.py "$RUNNER_TEMP/python-entries.txt"
+      - name: Sign and verify Tools APK
+        env:
+          KS_B64: ${{ secrets.KEYSTORE_B64 }}
+          KS_PASS: ${{ secrets.KEYSTORE_PASS }}
+          KS_ALIAS: ${{ secrets.KEY_ALIAS }}
+        run: |
+          set -euo pipefail
+          ks="$RUNNER_TEMP/tools.jks"
+          trap 'rm -f "$ks"' EXIT
+          umask 077
+          printf '%s' "$KS_B64" | base64 -d > "$ks"
+          signer="$ANDROID_HOME/build-tools/34.0.0/apksigner"
+          out=OpenCode-Infinite-Tools-arm64.apk
+          "$signer" sign --ks "$ks" --ks-key-alias "${KS_ALIAS:-codex}" --ks-pass env:KS_PASS --key-pass env:KS_PASS --out "$out" android/app/build/outputs/apk/release/app-release.apk
+          "$signer" verify "$out"
+          unzip -tq "$out"
+          unzip -p "$out" assets/device/rish | grep -F RISH_APPLICATION_ID=com.oc.inf
+          unzip -p "$out" assets/device/rish_shizuku.dex | cmp - android/app/src/main/assets/device/rish_shizuku.dex
+          "$ANDROID_HOME/build-tools/34.0.0/aapt" dump permissions "$out" | grep MANAGE_EXTERNAL_STORAGE
+          sha256sum "$out" > "$out.sha256"
       - uses: actions/upload-artifact@v4
         with:
-          name: OpenCode-Infinite-pkg-arm64
-          path: android/app/build/outputs/apk/release/app-release.apk
+          name: OpenCode-Infinite-Tools-arm64
+          path: OpenCode-Infinite-Tools-arm64.apk*
           if-no-files-found: error
+  publish:
+    needs: apk
+    if: inputs.publish
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: OpenCode-Infinite-Tools-arm64
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sha256sum -c OpenCode-Infinite-Tools-arm64.apk.sha256
+          gh release create "tools-$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --title "Infinite Tools · Files + Shizuku" --notes "ARM64 sideload build. Settings now includes shared file read/write checks and an optional Shizuku rish permission test. Requires a running Shizuku service for rish. Back up private app data before switching from an older debug signature." OpenCode-Infinite-Tools-arm64.apk OpenCode-Infinite-Tools-arm64.apk.sha256

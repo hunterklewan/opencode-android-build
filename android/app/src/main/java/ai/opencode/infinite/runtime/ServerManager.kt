@@ -432,6 +432,11 @@ object ServerManager {
         }
         PythonRuntime.configure(ctx, env)
         ToolRuntime.configure(ctx, env)
+        runCatching {
+            val dir = DeviceAccess.prepare(ctx)
+            env["PATH"] = "$dir:${env["PATH"]}"
+            env["RISH_APPLICATION_ID"] = ctx.packageName
+        }.onFailure { ai.opencode.infinite.Diagnostics.log("access", "rish setup failed: ${it.message}") }
         return env
     }
 

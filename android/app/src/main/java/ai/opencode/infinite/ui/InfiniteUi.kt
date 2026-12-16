@@ -53,6 +53,10 @@ import ai.opencode.infinite.engine.Sheet
 import ai.opencode.infinite.runtime.ServerManager
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import org.json.JSONArray
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import ai.opencode.infinite.runtime.DeviceAccess
 import org.json.JSONObject
 
 /** Rune's palette, mapped onto Android's dark surfaces. */
@@ -490,6 +494,7 @@ private fun SettingsSheet(ui: InfiniteUi, controller: InfiniteController, onRequ
     var autoResumeGoal by remember(opts) { mutableStateOf(opts.optBoolean("autoResumeGoal")) }
     var warpEngine by remember(opts) { mutableStateOf(opts.optString("warpEngine", "auto")) }
 
+    DevicePanel(onRequestStorage)
     Text("Rotation", color = Pal.text, fontSize = 13.sp, fontWeight = FontWeight.Medium)
     Spacer(Modifier.height(8.dp))
     ToggleRow("Fast rotation", fast) { fast = it }
@@ -520,23 +525,6 @@ private fun SettingsSheet(ui: InfiniteUi, controller: InfiniteController, onRequ
     ToggleRow("Show every mode in the bar", ui.showAllModes) { controller.toggleShowAllModes() }
 
     Spacer(Modifier.height(12.dp))
-    Text("Device files", color = Pal.text, fontSize = 13.sp, fontWeight = FontWeight.Medium)
-    Spacer(Modifier.height(4.dp))
-    val granted = ServerManager.sharedStorageGranted(context)
-    Text(
-        if (granted) {
-            "Allowed. The workspace is /storage/emulated/0/OpenCode/workspace, so sessions can read and edit files beyond the app sandbox."
-        } else {
-            "Not allowed. The workspace stays in the app's private folder. Allow access to work on files from the rest of the device."
-        },
-        color = Pal.faint,
-        fontSize = 11.sp,
-        lineHeight = 15.sp,
-    )
-    Spacer(Modifier.height(8.dp))
-    ActionButton(if (granted) "Allowed" else "Allow device files", enabled = !granted) { onRequestStorage() }
-
-    Spacer(Modifier.height(14.dp))
     LaunchedEffect(ui.saved) {
         if (ui.saved == "settings") {
             kotlinx.coroutines.delay(1600)
@@ -802,3 +790,63 @@ internal fun DarkField(
         modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
     )
 }
+
+@Composable
+private fun DevicePanel(onRequestStorage: () -> Unit) {
+    val context = LocalContext.current
+    val app = context.applicationContext
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    var granted by remember { mutableStateOf(ServerManager.sharedStorageGranted(app)) }
+    var files by remember { mutableStateOf("") }
+    var shell by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+    LaunchedEffect(app) {
+        while (true) {
+            val current = ServerManager.sharedStorageGranted(app)
+            if (current != granted) files = ""
+            granted = current
+            kotlinx.coroutines.delay(1000)
+        }
+    }
+    Text("สิทธิ์ในเครื่อง", color = Pal.text, fontWeight = FontWeight.Medium)
+    Text(if (granted) "เปิดสิทธิ์แล้ว · /storage/emulated/0/OpenCode/workspace"
+        else "อนุญาตให้ OpenCode อ่านและแก้ไขไฟล์ในพื้นที่จัดเก็บที่ใช้ร่วมกัน",
+        color = Pal.muted, fontSize = 12.sp)
+    Spacer(Modifier.height(6.dp))
+    if (!granted || android.os.Build.VERSION.SDK_INT >= 30) {
+        ActionButton(if (granted) "จัดการสิทธิ์ไฟล์" else "อนุญาตเข้าถึงไฟล์") { onRequestStorage() }
+        Spacer(Modifier.height(6.dp))
+    }
+    ActionButton("ทดสอบอ่านและเขียนไฟล์", enabled = granted && !busy) {
+        busy = true
+        scope.launch {
+            try {
+                files = withContext(Dispatchers.IO) { DeviceAccess.checkFiles(app) }
+            } finally { busy = false }
+        }
+    }
+    if (files.isNotBlank()) Text(files, color = Pal.muted, fontSize = 12.sp)
+    Spacer(Modifier.height(12.dp))
+    Text("Shizuku", color = Pal.text, fontWeight = FontWeight.Medium)
+    Text("เริ่มบริการในแอป Shizuku ก่อน เมื่ออนุญาตแล้วคำสั่ง rish จาก OpenCode จะใช้สิทธิ์ของบริการได้ จนกว่าจะเพิกถอนใน Shizuku",
+        color = Pal.muted, fontSize = 12.sp)
+    Spacer(Modifier.height(6.dp))
+    ActionButton("เปิด Shizuku") {
+        val launch = app.packageManager.getLaunchIntentForPackage("moe.shizuku.privileged.api")
+        if (launch == null || runCatching { context.startActivity(launch) }.isFailure)
+            shell = "เปิด Shizuku ไม่ได้ โปรดตรวจว่าติดตั้งแล้ว"
+    }
+    Spacer(Modifier.height(6.dp))
+    ActionButton("ขอสิทธิ์และทดสอบ Shizuku", enabled = !busy) {
+        busy = true
+        shell = "กำลังตรวจสิทธิ์ด้วย rish -c 'id -u' …"
+        scope.launch {
+            try {
+                shell = withContext(Dispatchers.IO) { DeviceAccess.checkShell(app) }
+            } finally { busy = false }
+        }
+    }
+    if (shell.isNotBlank()) Text(shell, color = Pal.muted, fontSize = 12.sp)
+    Spacer(Modifier.height(14.dp))
+}
+
