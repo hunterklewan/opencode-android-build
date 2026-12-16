@@ -14,16 +14,21 @@ Run [Build Infinite Android with Python](https://github.com/hunterklewan/opencod
 
 The bundled interpreter is available as `python` and `python3` in the OpenCode server environment. The app records the Python startup check in **Connection → Copy diagnostics**.
 
-## Blender 4.5 headless
+## Blender 4.5 แบบ headless
 
-Blender is not part of the APK. Fetch the payload once and render with Cycles on the CPU:
+Blender ไม่ได้อยู่ใน APK — โหลด payload ครั้งเดียวแล้วเรนเดอร์ด้วย Cycles บน CPU:
 
 ```sh
 blender-install
 blender -b -t 3 scene.blend -P script.py
 ```
 
-`blender-install` downloads `blender-4.5-aarch64-android.tar.xz` from the `blender-runtime` release, checks its sha256 and unpacks it into `$HOME/blender/4.5`. `blender` is a wrapper that supplies the paths TUR compiled for the Termux prefix, so `blender-4.5` on its own will not find its data or Python. No GPU backend, Eevee or GUI is available. Details, sizes and troubleshooting: [`docs/BLENDER.md`](docs/BLENDER.md).
+`blender-install` จะดาวน์โหลด `blender-4.5-aarch64-android.tar.xz` จาก release `blender-runtime`
+ตรวจ sha256 แล้วแตกไว้ที่ `$HOME/blender/4.5`
+ส่วน `blender` เป็น wrapper ที่ตั้ง path ให้ตรงกับ prefix ที่ TUR คอมไพล์ไว้
+ถ้าเรียก `blender-4.5` ตรง ๆ จะหา data กับ Python ไม่เจอ
+ไม่มี GPU backend, Eevee หรือ GUI
+รายละเอียด ขนาด และวิธีแก้ปัญหา: [`docs/BLENDER.md`](docs/BLENDER.md)
 
 <details>
 <summary>Upstream documentation</summary>

@@ -1,55 +1,52 @@
-# Blender 4.5 headless
+# Blender 4.5 แบบ headless
 
-Blender runs from a payload that is downloaded on demand, not from the APK and
-not from `pkg`. The build is TUR `blender4` (Blender 4.5) for aarch64 Android
-bionic, repacked by CI as one relocatable tarball.
+Blender ทำงานจาก **payload ที่โหลดตอนใช้** ไม่ได้ฝังมาใน APK และไม่ได้ติดตั้งผ่าน `pkg`
+ตัว build คือ TUR `blender4` (Blender 4.5) สำหรับ aarch64 Android bionic
+ซึ่ง CI แพ็กใหม่เป็น tarball เดียวที่ย้ายที่ได้
 
-## Install
+## ติดตั้ง
 
 ```sh
 blender-install
 ```
 
-That single command:
+คำสั่งเดียวนี้จะ:
 
-1. reads the payload size with a `HEAD` request,
-2. requires 2.5x that size free under `$HOME/blender`,
-3. downloads `blender-4.5-aarch64-android.tar.xz` from the
-   [`blender-runtime` release][release],
-4. checks the sha256 from the `.sha256` asset **before** unpacking and deletes
-   the file on a mismatch,
-5. unpacks into `$HOME/blender/.install.<pid>`, then swaps the tree into
-   `$HOME/blender/4.5` with a rename and points `$HOME/blender/current` at it,
-6. runs `blender --version` and prints the result.
+1. อ่านขนาด payload ด้วย `HEAD` request
+2. ตรวจว่ามีที่ว่างอย่างน้อย 2.5 เท่าของขนาด ใต้ `$HOME/blender`
+3. ดาวน์โหลด `blender-4.5-aarch64-android.tar.xz` จาก release [`blender-runtime`][release]
+4. ตรวจ sha256 จากไฟล์ `.sha256` **ก่อน** แตกไฟล์ และลบทิ้งถ้าไม่ตรง
+5. แตกเข้า `$HOME/blender/.install.<pid>` แล้วสลับทั้งโฟลเดอร์ไปเป็น `$HOME/blender/4.5`
+   ด้วย rename และชี้ `$HOME/blender/current` มาที่โฟลเดอร์นั้น
+6. รัน `blender --version` แล้วพิมพ์ผลออกมา
 
-An interrupted install leaves the previous tree untouched, because the new one
-is only moved into place after it is complete.
+ถ้าติดตั้งค้างกลางทาง โฟลเดอร์เดิมจะไม่ถูกแตะ เพราะโฟลเดอร์ใหม่จะถูกย้ายเข้าที่ก็ต่อเมื่อครบแล้วเท่านั้น
 
 [release]: https://github.com/hunterklewan/opencode-android-build/releases/tag/blender-runtime
 
-Options:
+ตัวเลือกเพิ่มเติม:
 
 ```sh
-blender-install --url <tar.xz> --sha256 <hex>   # pin a specific build
-blender-install --remove                        # delete $HOME/blender
+blender-install --url <tar.xz> --sha256 <hex>   # ล็อกเวอร์ชันที่ต้องการ
+blender-install --remove                        # ลบ $HOME/blender
 ```
 
-## Size
+## ขนาด
 
 | | |
 |---|---|
-| Tarball | 236 MB (`blender-4.5-aarch64-android.tar.xz`) |
-| Unpacked | about 945 MB in `$HOME/blender/4.5` (6361 files) |
-| Peak during install | 2.5x the tarball, checked before downloading |
+| Tarball | 225 MB (`blender-4.5-aarch64-android.tar.xz`) |
+| แตกแล้ว | ประมาณ 945 MB ใน `$HOME/blender/4.5` (6,361 ไฟล์) |
+| พื้นที่สูงสุดตอนติดตั้ง | 2.5 เท่าของ tarball (ตรวจก่อนดาวน์โหลด) |
 
-For comparison, the raw TUR closure is 267 packages, 580 MB of `.debs` and
-2.65 GB unpacked. The payload drops everything a headless process never loads:
-the studio light HDRIs, and every library that `bin/blender-4.5` and the Python
-extension modules do not name in `DT_NEEDED`, plus the packages the GUI would
-need (GTK, Qt, WebKit). OpenImageDenoise is kept whole because Cycles dlopens
-its CPU device instead of linking it. The APK is unchanged.
+เทียบกับชุด TUR ดิบ: 267 แพ็กเกจ, `.deb` 580 MB, แตกแล้ว 2.65 GB
+payload ตัดทุกอย่างที่ process แบบ headless ไม่เคยโหลดทิ้ง — studio light HDRIs,
+ไลบรารีที่ `bin/blender-4.5` และ Python extension ไม่ได้ระบุใน `DT_NEEDED`,
+และแพ็กเกจที่ต้องใช้เฉพาะ GUI (GTK, Qt, WebKit)
+ส่วน OpenImageDenoise เก็บไว้ทั้งชุด เพราะ Cycles โหลด CPU device ด้วย `dlopen` ไม่ใช่ link ตรง
+**ขนาด APK ไม่เปลี่ยน**
 
-## Run
+## ใช้งาน
 
 ```sh
 blender -b -t 3 scene.blend -P script.py
@@ -57,8 +54,8 @@ blender -b --factory-startup -t 3 -P build.py
 blender -b -t 3 --python-expr "import bpy; print(bpy.app.version_string)"
 ```
 
-`bin/blender` sets the paths that TUR compiled for
-`/data/data/com.termux/files/usr`, then execs `$HOME/blender/current/bin/blender-4.5`:
+`bin/blender` เป็น wrapper ที่ตั้ง path ให้ตรงกับที่ TUR คอมไพล์ไว้สำหรับ
+`/data/data/com.termux/files/usr` แล้ว exec `$HOME/blender/current/bin/blender-4.5`:
 
 ```sh
 BLENDER_SYSTEM_RESOURCES=$ROOT/share/blender/4.5
@@ -69,10 +66,10 @@ PYTHONPATH=$ROOT/share/blender/4.5/scripts/modules
 LD_LIBRARY_PATH=$ROOT/lib
 ```
 
-Calling `blender-4.5` directly fails to find its Python standard library and
-its datafiles; always use the wrapper.
+ถ้าเรียก `blender-4.5` ตรง ๆ จะหา Python standard library กับ datafiles ไม่เจอ
+— ให้ใช้ `blender` (wrapper) เสมอ
 
-A CPU render:
+ตัวอย่างเรนเดอร์ด้วย CPU:
 
 ```python
 # render.py -- blender -b -t 3 scene.blend -P render.py
@@ -87,63 +84,61 @@ scene.render.filepath = "/storage/emulated/0/OpenCode/blender/frame.png"
 bpy.ops.render.render(write_still=True)
 ```
 
-Add `--python-exit-code 1` so a failing script fails the shell, and
-`--factory-startup` to ignore user preferences.
+ใส่ `--python-exit-code 1` เพื่อให้สคริปต์ที่พังทำให้ shell ออกด้วย error
+และใส่ `--factory-startup` เพื่อไม่โหลด preference ของผู้ใช้
 
-## Limits on Android
+## ข้อจำกัดบน Android
 
-- **Cycles on the CPU only.** There is no CUDA, OptiX, HIP, oneAPI or Metal on
-  a phone, and no EGL surface for Eevee.
-- **No Eevee, no GUI.** Eevee needs a GPU context; opening the interface needs
-  Termux:X11 or a native Android build, neither of which ships here.
-- **Workbench** renders work headless for quick previews.
-- **TMPDIR** is `$PREFIX/tmp`; large renders still need space in the output
-  directory, which is not the app's private storage.
-- **No USD plugin path.** The USD importer looks under the prefix the payload
-  was built for; if USD import fails, convert the file elsewhere.
+- **Cycles ใช้ CPU เท่านั้น** — บนมือถือไม่มี CUDA, OptiX, HIP, oneAPI หรือ Metal
+  และไม่มี EGL surface สำหรับ Eevee
+- **ไม่มี Eevee และไม่มี GUI** — Eevee ต้องมี GPU context ส่วนการเปิดหน้าจอต้องใช้
+  Termux:X11 หรือ build แบบ native ซึ่งไม่ได้รวมมา
+- **Workbench** เรนเดอร์แบบ headless ได้ ใช้พรีวิวเร็ว ๆ
+- **TMPDIR** คือ `$PREFIX/tmp` แต่ไฟล์เรนเดอร์ใหญ่ ๆ ยังต้องมีที่ว่างในโฟลเดอร์ปลายทาง
+  ซึ่งไม่ใช่ private storage ของแอป
+- **ไม่มี path ของ USD plugin** — USD importer จะมองหาใต้ prefix ที่ payload ถูก build ไว้
+  ถ้า import USD ไม่ได้ ให้แปลงไฟล์ที่อื่นก่อน
 
-## Update and remove
+## อัปเดตและถอน
 
 ```sh
-blender-install          # downloads the current asset again and replaces 4.5
+blender-install          # ดาวน์โหลด asset ล่าสุดแล้วแทนที่ 4.5
 blender-install --remove # rm -rf $HOME/blender
 ```
 
-The release asset name never changes, so the installer URL is stable across
-payload builds. Each build ships its own `.sha256` and the installer always
-verifies it.
+ชื่อ asset บน release ไม่เปลี่ยน URL ของตัวติดตั้งจึงคงที่ทุกครั้งที่ build payload
+ทุก build จะมี `.sha256` ของตัวเอง และตัวติดตั้งตรวจทุกครั้ง
 
-## How CI builds it
+## CI สร้าง payload อย่างไร
 
-The `blender` job in `.github/workflows/build-infinite.yml` is opt-in and
-independent of the `apk` job: it only runs when the dispatch sets the `blender`
-input, the APK job never waits for it, and the APK contains none of Blender.
+job `blender` ใน `.github/workflows/build-infinite.yml` เป็นแบบ opt-in
+และแยกจาก job `apk` โดยสิ้นเชิง: จะรันเมื่อ dispatch ตั้ง input `blender`
+job `apk` ไม่ต้องรอ และ APK ไม่มี Blender อยู่ข้างในเลย
 
-1. `ci/build-blender-payload.py` resolves `blender4` from termux-main,
-   termux-x11 and TUR `tur`/`tur-on-device`.
-2. It downloads every `.deb`, checks each `SHA256` from the index and unpacks
-   `data.tar.xz`, stripping `data/data/com.termux/files/usr/`.
-3. It follows `DT_NEEDED` from `bin/blender-4.5` and every `.so` in
-   `lib/python3.*/lib-dynload`, keeps the Python standard library,
-   `share/blender/4.5` and the OpenImageDenoise device libraries, and deletes
-   the rest. When a package name exists in several repositories it unpacks the
-   alternate that provides the soname the ELF closure asks for (python 3.14
-   from main, openvdb 14 from x11, and so on).
-4. It writes `blender-4.5-aarch64-android.tar.xz` and its `.sha256`, checks the
-   layout in CI, and uploads both as the `blender-4.5-aarch64-android` artifact.
-5. It then uploads the same files to the `blender-runtime` release with
-   `--clobber`, so the install URL stays the same.
+1. `ci/build-blender-payload.py` resolve `blender4` จาก termux-main,
+   termux-x11 และ TUR `tur`/`tur-on-device`
+2. ดาวน์โหลด `.deb` ทุกตัว ตรวจ `SHA256` จาก index แล้วแตก `data.tar.xz`
+   โดยตัด prefix `data/data/com.termux/files/usr/` ออก
+3. ไล่ `DT_NEEDED` จาก `bin/blender-4.5` และ `.so` ทุกตัวใน
+   `lib/python3.*/lib-dynload` เก็บ Python standard library,
+   `share/blender/4.5` และไลบรารีของ OpenImageDenoise แล้วลบที่เหลือ
+   ถ้าชื่อแพ็กเกจซ้ำกันหลาย repo จะเลือกตัวที่ให้ soname ตามที่ ELF ต้องการ
+   (python 3.14 จาก main, openvdb 14 จาก x11 และอื่น ๆ)
+4. เขียน `blender-4.5-aarch64-android.tar.xz` พร้อม `.sha256` ตรวจ layout ใน CI
+   แล้วอัปโหลดเป็น artifact ชื่อ `blender-4.5-aarch64-android`
+5. อัปโหลดไฟล์เดียวกันขึ้น release `blender-runtime` ด้วย `--clobber`
+   เพื่อให้ URL ของตัวติดตั้งคงที่
 
-Run it from **Actions → Build Infinite Android with Python → Run workflow**
-with `blender` checked.
+สั่งรันได้ที่ **Actions → Build Infinite Android with Python → Run workflow**
+แล้วติ๊ก `blender`
 
-## Troubleshooting
+## แก้ปัญหา
 
-| Symptom | Cause and fix |
+| อาการ | สาเหตุและวิธีแก้ |
 |---|---|
-| `blender: Blender 4.5 is not installed` | Run `blender-install`. |
-| `need about N MB free` | Free space under `$HOME`, then rerun. |
-| `sha256 mismatch, deleted ...` | The download was truncated or the asset changed; rerun. |
-| `payload has no bin/blender-4.5` | Corrupt or foreign archive; do not use `--url` with an unknown file. |
-| `ModuleNotFoundError` from a script | Always call `blender`, not `blender-4.5`; `PYTHONHOME` is set by the wrapper. |
-| Render is slow | Lower `scene.cycles.samples` and resolution, raise `-t` to the core count. |
+| `blender: Blender 4.5 is not installed` | รัน `blender-install` |
+| `need about N MB free` | เพิ่มที่ว่างใต้ `$HOME` แล้วรันใหม่ |
+| `sha256 mismatch, deleted ...` | ดาวน์โหลดไม่ครบหรือ asset ถูกเปลี่ยน — รันใหม่ |
+| `payload has no bin/blender-4.5` | ไฟล์เสียหรือไม่ใช่ของเรา — อย่าใช้ `--url` กับไฟล์ที่ไม่รู้จัก |
+| `ModuleNotFoundError` จากสคริปต์ | เรียก `blender` ไม่ใช่ `blender-4.5` เพราะ wrapper เป็นคนตั้ง `PYTHONHOME` |
+| เรนเดอร์ช้า | ลด `scene.cycles.samples` กับความละเอียด และเพิ่ม `-t` ตามจำนวนคอร์ |
