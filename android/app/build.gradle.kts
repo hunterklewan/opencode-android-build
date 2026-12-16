@@ -23,9 +23,9 @@ android {
     compileSdk = 34
 
     defaultConfig {
-        applicationId = "ai.opencode.infinite"
+        applicationId = "com.oc.inf"
         minSdk = 26
-        targetSdk = 34
+        targetSdk = 28 // Execute installed tools inside the private prefix.
         versionCode = releaseVersionCode
         versionName = releaseVersionName
         ndk {

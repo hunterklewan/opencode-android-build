@@ -431,6 +431,7 @@ object ServerManager {
             }
         }
         PythonRuntime.configure(ctx, env)
+        ToolRuntime.configure(ctx, env)
         return env
     }
 

@@ -41,6 +41,14 @@ jobs:
           printf '%s  %s\n' 7d4ee7897a964d7045a4f0938d19491583a5e747165d69ad25dfa038189e8ab4 "$python_archive" | sha256sum --check
           compiler="$ANDROID_HOME/ndk/27.3.13750724/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android26-clang"
           python3 ci/stage-python.py . "$python_archive" "$compiler"
+      - name: Stage Android package manager
+        run: |
+          set -euo pipefail
+          for item in bootstrap/bootstrap.tar.gz overlay/bin/agy-box overlay/etc/pkg/repo.conf; do
+            mkdir -p "env/$(dirname "$item")"
+            curl -fsSL --retry 3 "https://raw.githubusercontent.com/Yhoanes/opencode-android/1f8e3b55d75aaab28d03b175c9e8a53e19f4f598/env/$item" -o "env/$item"
+          done
+          python3 ci/stage-tools.py
       - name: Build APK
         working-directory: android
         run: bash gradlew :app:assembleRelease -Parm64Only --console=plain
@@ -50,6 +58,14 @@ jobs:
           set -euo pipefail
           apk=android/app/build/outputs/apk/release/app-release.apk
           unzip -tq "$apk"
+          unzip -p "$apk" assets/tools.tar.gz > "$RUNNER_TEMP/tools.tar.gz"
+          mkdir "$RUNNER_TEMP/tools"
+          tar -xzf "$RUNNER_TEMP/tools.tar.gz" -C "$RUNNER_TEMP/tools"
+          for tool in bash sh pkg agy-box; do test -x "$RUNNER_TEMP/tools/bin/$tool"; done
+          grep -F 'agy-box' "$RUNNER_TEMP/tools/bin/pkg"
+          grep -aFq /data/data/com.oc.inf/files/usr "$RUNNER_TEMP/tools/bin/bash"
+          grep -F packages.termux.dev "$RUNNER_TEMP/tools/etc/pkg/repo.conf"
+          test -s "$RUNNER_TEMP/tools/etc/tls/cert.pem"
           entries="$(unzip -Z1 "$apk")"
           for path in assets/ocpython.zip lib/arm64-v8a/libocpython.so lib/arm64-v8a/libpython3.14.so lib/arm64-v8a/libopencode.so; do
             grep -Fx "$path" <<< "$entries"
@@ -61,6 +77,6 @@ jobs:
           grep -Fx lib/python3.14/encodings/__init__.py "$RUNNER_TEMP/python-entries.txt"
       - uses: actions/upload-artifact@v4
         with:
-          name: OpenCode-Infinite-Python-arm64
+          name: OpenCode-Infinite-pkg-arm64
           path: android/app/build/outputs/apk/release/app-release.apk
           if-no-files-found: error

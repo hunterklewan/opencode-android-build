@@ -37,17 +37,12 @@ internal object PythonRuntime {
                 val link = File(bin, name)
                 val replacement = File(bin, "$name.next")
                 replacement.delete()
-                Os.symlink(launcher.absolutePath, replacement.absolutePath)
+                replacement.writeText("#!/system/bin/sh\nexport PYTHONHOME=$runtime\nexport LD_LIBRARY_PATH=${launcher.parent}\nexec $launcher \"\$@\"\n")
+                check(replacement.setExecutable(true))
                 Os.rename(replacement.absolutePath, link.absolutePath)
             }
 
-            environment["PYTHONHOME"] = runtime.absolutePath
             environment["PATH"] = bin.absolutePath + ":" + environment.getValue("PATH")
-            val libraryPaths = listOfNotNull(
-                launcher.parent,
-                environment["LD_LIBRARY_PATH"]?.takeIf { it.isNotBlank() },
-            )
-            environment["LD_LIBRARY_PATH"] = libraryPaths.joinToString(":")
             val probeEnvironment = environment.filterKeys {
                 it in setOf("HOME", "PATH", "TMPDIR", "PYTHONHOME", "LD_LIBRARY_PATH", "ANDROID_ROOT", "ANDROID_DATA")
             }
