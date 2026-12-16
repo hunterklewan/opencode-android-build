@@ -581,7 +581,6 @@ private fun App(controller: InfiniteController) {
             if (!server.running) EngineStarting(server)
             ErrorBanner(ui.error) { controller.clearError() }
         }
-        ai.opencode.infinite.ui.ProgressImage()
         InfiniteBar(ui, controller, reloadUi)
     }
     InfiniteSheet(ui, controller, requestStorage)

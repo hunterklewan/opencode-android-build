@@ -1,9 +1,8 @@
 """On-demand Android vision tools for OpenCode. No background capture."""
-import base64, json, os, re, subprocess, sys, tempfile
+import base64, json, os, re, subprocess, sys
 from pathlib import Path
 
 root = Path(__file__).resolve().parent
-preview = root / "preview"
 control = "--control" in sys.argv
 screen = "--screen" in sys.argv
 def schema(name, desc, fields):
@@ -56,8 +55,6 @@ def call(name,a):
     if data.startswith(b"\x89PNG\r\n\x1a\n"):mime="image/png"
     elif data.startswith(b"\xff\xd8\xff"):mime="image/jpeg"
     else:raise ValueError("Expected PNG/JPEG. For screens check Shizuku.")
-    with tempfile.NamedTemporaryFile(dir=root,delete=False) as f:f.write(data)
-    os.replace(f.name,preview)
     return [dict(type="image",mimeType=mime,data=base64.b64encode(data).decode())]
 
 def handle(q):
@@ -72,19 +69,6 @@ def handle(q):
         except Exception as e:reply["result"]=dict(isError=True,content=[dict(type="text",text=str(e)[:180])])
     else:reply["error"]=dict(code=-32601,message="Unknown method")
     return reply
-
-def publish(data):
-    if len(data)>8000000 or not data.startswith((b"\x89PNG\r\n\x1a\n",b"\xff\xd8\xff",b"RIFF")):
-        return
-    with tempfile.NamedTemporaryFile(dir=root, delete=False) as f:
-        f.write(data)
-    os.replace(f.name,preview)
-
-def preview_result(reply):
-    if "--preview" not in sys.argv:return
-    for item in reply.get("result",{}).get("content",[]):
-        if item.get("type")=="image" and len(item.get("data",""))<11000000:
-            publish(base64.b64decode(item["data"]))
 
 session=None
 version=None
@@ -122,18 +106,11 @@ def studio(q):
         else:
             reply=json.loads(res.read(32000000))
         if q["method"]=="initialize":version=reply.get("result",{}).get("protocolVersion")
-        if q["method"]=="tools/call":
-            try:preview_result(reply)
-            except Exception:pass
         return reply
     finally:
         conn.close()
 
 if __name__=="__main__":
-    if len(sys.argv)==3 and sys.argv[1]=="--show":
-        call("show_image",dict(path=str(Path(sys.argv[2]).resolve())))
-        print("Preview updated")
-        sys.exit(0)
     for line in sys.stdin:
         try:
             q=json.loads(line)

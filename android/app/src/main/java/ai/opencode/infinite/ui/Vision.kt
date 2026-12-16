@@ -3,19 +3,14 @@ package ai.opencode.infinite.ui
 import ai.opencode.infinite.Diagnostics
 import ai.opencode.infinite.runtime.ServerService
 import android.content.Context
-import android.graphics.BitmapFactory
-import androidx.compose.foundation.Image
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import java.io.File
-import kotlinx.coroutines.*
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -37,10 +32,6 @@ internal object Vision {
             val python = env.getValue("PATH").split(':').map { File(it, "python3") }
                 .firstOrNull { it.parentFile?.parentFile?.name?.startsWith("python-") == true && it.canExecute() }
             if (python != null && p.getBoolean("preview", true)) {
-                val show = File(folder,"oc-show")
-                show.writeText("#!/system/bin/sh\n[ \"\$#\" -eq 1 ] || exit 2\nexec $python -s -P $script --show \"\$1\"\n")
-                check(show.setExecutable(true))
-                env["PATH"] = "$folder:${env["PATH"]}"
                 val args = JSONArray().put(python.path).put("-s").put("-P").put(script.path)
                 if (p.getBoolean("screen", false)) args.put("--screen")
                 if (p.getBoolean("control", false)) args.put("--control")
@@ -54,7 +45,6 @@ internal object Vision {
                 tmp.writeText(JSONObject().put("url",url).put("token",token).toString())
                 check(tmp.renameTo(auth))
                 val args = JSONArray().put(python.path).put("-s").put("-P").put(script.path).put("--studio")
-                if (p.getBoolean("preview",true)) args.put("--preview")
                 mcp.put("rustudio",JSONObject().put("type","local").put("command",args)
                     .put("enabled",true).put("timeout",100000))
             } else auth.delete()
@@ -74,7 +64,7 @@ internal fun VisionSettings() {
     var control by remember { mutableStateOf(prefs.getBoolean("control", false)) }
     var url by remember { mutableStateOf(prefs.getString("studio","").orEmpty()) }
     var token by remember { mutableStateOf(prefs.getString("token","").orEmpty()) }
-    Text("ภาพระหว่างทำงาน · MCP", color = Pal.text)
+    Text("ภาพในแชต · MCP", color = Pal.text)
     ToggleRow("แสดงภาพจากเครื่องมือ", preview) { preview = it }
     if (preview) {
         ToggleRow("จับจอผ่าน Shizuku", screen) { screen = it }
@@ -94,55 +84,7 @@ internal fun VisionSettings() {
         if (url.isBlank()) token = ""
         prefs.edit().putString("token",token).putString("studio",url).putBoolean("preview",preview)
             .putBoolean("screen",preview && screen).putBoolean("control",preview && control).apply()
-        File(Vision.dir(ctx),"preview").delete()
         ServerService.restart(ctx)
     }
     Spacer(Modifier.height(12.dp))
-}
-
-@Composable
-internal fun ProgressImage() {
-    val ctx = LocalContext.current
-    val file = remember { File(Vision.dir(ctx),"preview") }
-    var image by remember { mutableStateOf<android.graphics.Bitmap?>(null) }
-    var large by remember { mutableStateOf(false) }
-    LaunchedEffect(file) {
-        var previous = 0L
-        while (kotlinx.coroutines.currentCoroutineContext().isActive) {
-            val stamp = file.lastModified()
-            if (previous != stamp) {
-                previous = stamp
-                image = withContext(Dispatchers.IO) {
-                    if (stamp == 0L) null else {
-                        runCatching {
-                            val opts = BitmapFactory.Options().apply {
-                                inJustDecodeBounds = true
-                                inSampleSize = 1
-                            }
-                            BitmapFactory.decodeFile(file.path, opts)
-                            val largest = maxOf(opts.outWidth, opts.outHeight)
-                            if (largest <= 0) {
-                                null
-                            } else {
-                                while (largest / opts.inSampleSize > 1440) opts.inSampleSize *= 2
-                                opts.inJustDecodeBounds = false
-                                BitmapFactory.decodeFile(file.path, opts)
-                            }
-                        }.getOrNull()
-                    }
-                }
-            }
-            delay(850)
-        }
-    }
-    image?.let { bitmap ->
-        Row(Modifier.fillMaxWidth(), verticalAlignment=androidx.compose.ui.Alignment.CenterVertically) {
-            Image(bitmap.asImageBitmap(), "ภาพล่าสุด", Modifier.weight(1f).height(100.dp).clickable { large=true })
-            TextButton(onClick={ large=true }) { Text("ขยาย") }
-            TextButton(onClick={ file.delete(); large=false; image=null }) { Text("ปิด") }
-        }
-        if (large) androidx.compose.ui.window.Dialog(onDismissRequest={large=false}) {
-            Image(bitmap.asImageBitmap(),"ภาพล่าสุด",Modifier.fillMaxWidth().clickable { large=false })
-        }
-    }
 }
