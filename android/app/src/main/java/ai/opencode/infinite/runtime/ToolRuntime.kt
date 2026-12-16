@@ -48,12 +48,12 @@ internal object ToolRuntime {
 
     private fun install(ctx: Context, prefix: File) {
         val staging = File(ctx.filesDir, "usr.partial")
-        val archive = File(ctx.cacheDir, "tools.tar.gz")
+        val archive = File(ctx.cacheDir, "tools.bin")
         val log = File(ctx.cacheDir, "tools-unpack.log")
         check(!staging.exists() || staging.deleteRecursively())
         check(staging.mkdir())
         try {
-            ctx.assets.open("tools.tar.gz").use { input ->
+            ctx.assets.open("tools.bin").use { input ->
                 archive.outputStream().use { input.copyTo(it) }
             }
             val p = ProcessBuilder("/system/bin/toybox", "tar", "-xzf", archive.path)

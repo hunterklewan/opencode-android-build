@@ -58,9 +58,9 @@ jobs:
           set -euo pipefail
           apk=android/app/build/outputs/apk/release/app-release.apk
           unzip -tq "$apk"
-          unzip -p "$apk" assets/tools.tar.gz > "$RUNNER_TEMP/tools.tar.gz"
+          unzip -p "$apk" assets/tools.bin > "$RUNNER_TEMP/tools.bin"
           mkdir "$RUNNER_TEMP/tools"
-          tar -xzf "$RUNNER_TEMP/tools.tar.gz" -C "$RUNNER_TEMP/tools"
+          tar -xzf "$RUNNER_TEMP/tools.bin" -C "$RUNNER_TEMP/tools"
           for tool in bash sh pkg agy-box; do test -x "$RUNNER_TEMP/tools/bin/$tool"; done
           grep -F 'agy-box' "$RUNNER_TEMP/tools/bin/pkg"
           grep -aFq /data/data/com.oc.inf/files/usr "$RUNNER_TEMP/tools/bin/bash"

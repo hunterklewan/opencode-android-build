@@ -28,7 +28,7 @@ def relocate(data):
         data = data.replace(old, new)
     return data
 
-with tarfile.open(source) as src, tarfile.open(assets / "tools.tar.gz", "w:gz", format=tarfile.GNU_FORMAT) as out:
+with tarfile.open(source) as src, tarfile.open(assets / "tools.bin", "w:gz", format=tarfile.GNU_FORMAT) as out:
     for member in src:
         name = member.name.removeprefix("./")
         # pkg replaces the Termux app's interactive first-login installer.
