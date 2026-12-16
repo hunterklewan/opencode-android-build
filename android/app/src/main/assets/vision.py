@@ -1,5 +1,5 @@
 """On-demand Android vision tools for OpenCode. No background capture."""
-import base64, json, os, subprocess, sys, tempfile
+import base64, json, os, re, subprocess, sys, tempfile
 from pathlib import Path
 
 root = Path(__file__).resolve().parent
@@ -13,13 +13,32 @@ tools=[schema("show_image","Show a local PNG or JPEG to the user during processi
 if screen:
     tools.append(schema("screen","Capture the Android screen once via Shizuku and display it. Avoid sensitive screens.",{}))
 if control:
-    tools.extend([schema("tap","Tap an authorized Android screen at pixel coordinates.",dict(x="integer",y="integer")),
+    tools.extend([schema("launch_app", "Bring an installed Android app to the foreground by package ID via Shizuku. After launch, use vision.screen for the device display or rustudio.screenshot for the Studio viewport.", {"package":"string"}),
+        schema("tap","Tap an authorized Android screen at pixel coordinates.",dict(x="integer",y="integer")),
         schema("swipe","Swipe on an authorized screen in pixels.",dict(x="integer",y="integer",endX="integer",endY="integer",ms="integer")),
         schema("back","Android back button.",{})])
 
 def call(name,a):
     spec=next((t for t in tools if t["name"]==name),None)
     if not spec or set(a)!=set(spec["inputSchema"]["required"]):raise ValueError("Tool disabled or invalid parameters")
+    if name == "launch_app":
+        package = a["package"]
+        if not isinstance(package, str) or len(package) > 255 or not re.fullmatch(
+            r"[A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z][A-Za-z0-9_]*)+", package
+        ):
+            raise ValueError("Expected an Android package ID, such as com.example.app")
+        result = subprocess.run(
+            [str(root.parent / "device-bin/rish"), "-c",
+             f"/system/bin/am start -W -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -p {package}"],
+            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+            text=True, timeout=18,
+        )
+        output = result.stdout
+        if result.returncode or re.search(r"(?im)^\s*(?:error\b|exception\b|status:\s*timeout\b)", output):
+            raise ValueError("Could not open app. Check the package ID, launcher activity and Shizuku permission.")
+        if not re.search(r"(?im)^\s*(?:status:\s*ok\b|warning: activity not started)", output):
+            raise ValueError("Android did not confirm the app launch. Check Shizuku permission.")
+        return [dict(type="text", text=f"Android accepted the launch of {package}.")]
     if name=="show_image":
         p=Path(a["path"])
         if not p.is_absolute() or not p.is_file() or p.stat().st_size>8000000:raise ValueError("Expected a local image under 8 MB")
@@ -71,7 +90,7 @@ session=None
 version=None
 def studio(q):
     global session,version
-    import ssl, http.client, re
+    import ssl, http.client
     cfg=json.loads((root/"studio.json").read_text())
     url=cfg["url"]
     if not re.fullmatch(r"https://web\.rustudio\.org/__mcp/[a-zA-Z0-9_-]{6,128}",url):

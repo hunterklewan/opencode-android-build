@@ -78,7 +78,7 @@ internal fun VisionSettings() {
     ToggleRow("แสดงภาพจากเครื่องมือ", preview) { preview = it }
     if (preview) {
         ToggleRow("จับจอผ่าน Shizuku", screen) { screen = it }
-        ToggleRow("แตะ ปัด และย้อนกลับ", control) { control = it }
+        ToggleRow("เปิดแอป แตะ ปัด และย้อนกลับ", control) { control = it }
     }
     Text("ภาพที่เรียกใช้จะส่งให้โมเดลและอาจอยู่ในประวัติแชต หลีกเลี่ยงหน้าที่มีข้อมูลส่วนตัว สวิตช์นี้ควบคุมเฉพาะ MCP ไม่ได้เพิกถอนสิทธิ์ rish", color = Pal.muted)
     OutlinedTextField(value=url, onValueChange={url=it.trim()}, singleLine=true,
