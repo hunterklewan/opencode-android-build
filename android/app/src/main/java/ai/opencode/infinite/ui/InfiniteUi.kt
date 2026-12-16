@@ -484,20 +484,21 @@ private fun compact(value: Long): String = when {
 private fun SettingsSheet(ui: InfiniteUi, controller: InfiniteController, onRequestStorage: () -> Unit) {
     val opts = ui.options
     val context = LocalContext.current
-    var country by remember(opts) { mutableStateOf(opts.optString("country")) }
-    var attempts by remember(opts) { mutableStateOf(opts.optInt("attempts", 20).toString()) }
-    var rotateUrl by remember(opts) { mutableStateOf(opts.optString("rotateUrl")) }
-    var socks by remember(opts) { mutableStateOf(opts.optString("socks")) }
-    var vpnLocations by remember(opts) { mutableStateOf(opts.optString("vpnLocations")) }
-    var fast by remember(opts) { mutableStateOf(opts.optBoolean("fast")) }
-    var rotateForever by remember(opts) { mutableStateOf(opts.optBoolean("rotateForever")) }
-    var autoResumeGoal by remember(opts) { mutableStateOf(opts.optBoolean("autoResumeGoal")) }
-    var warpEngine by remember(opts) { mutableStateOf(opts.optString("warpEngine", "auto")) }
+    var country by remember(ui.settingsSaveRevision) { mutableStateOf(opts.optString("country")) }
+    var attempts by remember(ui.settingsSaveRevision) { mutableStateOf(opts.optInt("attempts", 20).toString()) }
+    var rotateUrl by remember(ui.settingsSaveRevision) { mutableStateOf(opts.optString("rotateUrl")) }
+    var socks by remember(ui.settingsSaveRevision) { mutableStateOf(opts.optString("socks")) }
+    var vpnLocations by remember(ui.settingsSaveRevision) { mutableStateOf(opts.optString("vpnLocations")) }
+    var fast by remember(ui.settingsSaveRevision) { mutableStateOf(opts.optBoolean("fast")) }
+    var rotateForever by remember(ui.settingsSaveRevision) { mutableStateOf(opts.optBoolean("rotateForever")) }
+    var autoResumeGoal by remember(ui.settingsSaveRevision) { mutableStateOf(opts.optBoolean("autoResumeGoal")) }
+    var warpEngine by remember(ui.settingsSaveRevision) { mutableStateOf(opts.optString("warpEngine", "auto")) }
 
     VisionSettings()
     DevicePanel(onRequestStorage)
     Text("Rotation", color = Pal.text, fontSize = 13.sp, fontWeight = FontWeight.Medium)
     Spacer(Modifier.height(8.dp))
+    Text("Changes in Rotation, WARP engine and Advanced fields apply after Save.", color = Pal.muted, fontSize = 11.sp)
     ToggleRow("Fast rotation", fast) { fast = it }
     ToggleRow("Rotate forever", rotateForever) { rotateForever = it }
     ToggleRow("Resume the session after a limit", autoResumeGoal) { autoResumeGoal = it }

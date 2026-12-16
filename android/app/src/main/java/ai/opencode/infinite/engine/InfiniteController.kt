@@ -54,6 +54,7 @@ data class InfiniteUi(
     val saving: String? = null,
     /** "settings" or "providers" after the engine accepted the save; cleared by the sheet. */
     val saved: String? = null,
+    val settingsSaveRevision: Int = 0,
     /** A save failure that belongs inside the sheet, not only in the banner behind it. */
     val saveError: String? = null,
     /** Absolute URL the WebView must open; cleared by the activity once it navigates there. */
@@ -407,7 +408,7 @@ class InfiniteController {
             update.keys().forEach { key -> options.put(key, update.get(key)) }
             val saved = saveOptions(options)
             if (saved != null) {
-                publish { it.copy(saving = null, saved = "settings", saveError = null) }
+                publish { it.copy(saving = null, saved = "settings", saveError = null, settingsSaveRevision = it.settingsSaveRevision + 1) }
             } else {
                 // The sheet edits are local, but the bar reflects controller state. Put it back so
                 // the app does not claim a rotation setting that the engine never accepted.
