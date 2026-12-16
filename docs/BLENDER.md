@@ -115,23 +115,27 @@ verifies it.
 
 ## How CI builds it
 
-`.github/workflows/blender-payload.yml` is separate from the APK workflow and
-never triggered by it:
+The `blender` job in `.github/workflows/build-infinite.yml` is opt-in and
+independent of the `apk` job: it only runs when the dispatch sets the `blender`
+input, the APK job never waits for it, and the APK contains none of Blender.
 
 1. `ci/build-blender-payload.py` resolves `blender4` from termux-main,
    termux-x11 and TUR `tur`/`tur-on-device`.
 2. It downloads every `.deb`, checks each `SHA256` from the index and unpacks
    `data.tar.xz`, stripping `data/data/com.termux/files/usr/`.
 3. It follows `DT_NEEDED` from `bin/blender-4.5` and every `.so` in
-   `lib/python3.*/lib-dynload`, keeps the Python standard library and
-   `share/blender/4.5`, and deletes the rest.
+   `lib/python3.*/lib-dynload`, keeps the Python standard library,
+   `share/blender/4.5` and the OpenImageDenoise device libraries, and deletes
+   the rest. When a package name exists in several repositories it unpacks the
+   alternate that provides the soname the ELF closure asks for (python 3.14
+   from main, openvdb 14 from x11, and so on).
 4. It writes `blender-4.5-aarch64-android.tar.xz` and its `.sha256`, checks the
-   layout in CI, and uploads both as an artifact.
-5. With `publish` enabled it uploads the same files to the `blender-runtime`
-   release with `--clobber`, so the install URL stays the same.
+   layout in CI, and uploads both as the `blender-4.5-aarch64-android` artifact.
+5. It then uploads the same files to the `blender-runtime` release with
+   `--clobber`, so the install URL stays the same.
 
-Run it from **Actions → Build Blender runtime payload → Run workflow** and set
-`publish` when the asset should reach devices.
+Run it from **Actions → Build Infinite Android with Python → Run workflow**
+with `blender` checked.
 
 ## Troubleshooting
 

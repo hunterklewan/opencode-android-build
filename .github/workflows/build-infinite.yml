@@ -7,6 +7,10 @@ on:
         type: boolean
         default: false
         description: Publish signed APK as a prerelease
+      blender:
+        type: boolean
+        default: false
+        description: Rebuild the Blender 4.5 payload and upload it to the blender-runtime release
 
 permissions:
   contents: read
@@ -187,3 +191,51 @@ jobs:
         run: |
           sha256sum -c OpenCode-Infinite-Tools-arm64.apk.sha256
           gh release create "tools-$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --title "Infinite Tools · Vision tools.10" --notes "Adds vision.launch_app through Shizuku when Android controls are enabled. Use vision.screen to capture the display after launching an app. MCP image results remain visible in chat tool cards and the processing preview is safe for invalid images. ARM64 sideload build. Native Android, optimized Rust PTY with 512 KiB replay. Android runtime and PTY by [Yhoanes](https://github.com/Yhoanes/opencode-android) for noncommercial use. Requires a running Shizuku service for screen capture and rish. Blender 4.5 is not bundled: run blender-install to download the payload from the blender-runtime release, then use the blender wrapper for headless jobs. See docs/BLENDER.md." OpenCode-Infinite-Tools-arm64.apk OpenCode-Infinite-Tools-arm64.apk.sha256
+  blender:
+    if: inputs.blender
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: Resolve and pack TUR blender4
+        run: python3 ci/build-blender-payload.py --out dist --cache "$RUNNER_TEMP/debs" --work "$RUNNER_TEMP/payload"
+      - name: Inspect Blender payload
+        shell: bash
+        run: |
+          set -euo pipefail
+          archive=dist/blender-4.5-aarch64-android.tar.xz
+          test -s "$archive"
+          ( cd dist && sha256sum -c blender-4.5-aarch64-android.tar.xz.sha256 )
+          tar -tJf "$archive" > "$RUNNER_TEMP/entries.txt"
+          grep -Fx bin/blender-4.5 "$RUNNER_TEMP/entries.txt"
+          grep -Ex 'lib/python3\.[0-9]+/encodings/__init__\.py' "$RUNNER_TEMP/entries.txt"
+          grep -Fx share/blender/4.5/scripts/modules/bpy/__init__.py "$RUNNER_TEMP/entries.txt"
+          if grep -q '^share/blender/4.5/datafiles/studiolights/' "$RUNNER_TEMP/entries.txt"; then
+            echo "studiolights must be pruned" >&2
+            exit 1
+          fi
+          size=$(stat -c %s "$archive")
+          echo "Blender payload $((size / 1048576)) MB"
+          test "$size" -lt 838860800
+          ls -lh dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: blender-4.5-aarch64-android
+          path: dist/blender-4.5-aarch64-android.tar.xz*
+          if-no-files-found: error
+          retention-days: 30
+      - name: Publish Blender payload to the blender-runtime release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag=blender-runtime
+          if ! gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release create "$tag" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease \
+              --title "Blender 4.5 runtime payload" \
+              --notes "On-demand Blender 4.5 for OpenCode Infinite arm64. The asset name is stable: blender-install always fetches blender-4.5-aarch64-android.tar.xz from this tag."
+          fi
+          gh release upload "$tag" dist/blender-4.5-aarch64-android.tar.xz dist/blender-4.5-aarch64-android.tar.xz.sha256 --clobber --repo "$GITHUB_REPOSITORY"
+          gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[] | "\(.name) \(.size)"'
