@@ -129,7 +129,11 @@ class MainActivity : ComponentActivity() {
                     onSurface = Pal.text,
                 ),
             ) {
-                App(controller)
+                androidx.compose.runtime.CompositionLocalProvider(
+                    LocalLifecycleOwner provides this@MainActivity
+                ) {
+                    App(controller)
+                }
             }
         }
     }

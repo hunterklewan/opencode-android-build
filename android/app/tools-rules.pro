@@ -4,3 +4,7 @@
 -keepclassmembers class * {
     @android.webkit.JavascriptInterface <methods>;
 }
+
+# Lifecycle 2.8 compatibility with Compose UI 1.6 uses reflection.
+-keep class androidx.compose.ui.platform.AndroidCompositionLocals_androidKt { *; }
+-keep class androidx.lifecycle.compose.LocalLifecycleOwnerKt { *; }
