@@ -17,13 +17,6 @@ def main():
     args = parser.parse_args()
 
     app = args.source / "android/app/src/main"
-    server = app / "java/ai/opencode/infinite/runtime/ServerManager.kt"
-    original = server.read_text()
-    anchor = '        env["SHELL"] = "/system/bin/sh"'
-    insertion = anchor + '\n        PythonRuntime.configure(ctx, env)'
-    if original.count(anchor) != 1:
-        raise ValueError("Expected one shell environment assignment in ServerManager.kt")
-
     with tempfile.TemporaryDirectory() as work:
         with tarfile.open(args.python_archive) as archive:
             archive.extractall(work, filter="data")
@@ -50,10 +43,6 @@ def main():
             for file in sorted(standard_library.rglob("*")):
                 if file.is_file():
                     payload.write(file, file.relative_to(prefix).as_posix())
-
-    shutil.copyfile(Path(__file__).with_name("PythonRuntime.kt"), server.with_name("PythonRuntime.kt"))
-    if insertion not in original:
-        server.write_text(original.replace(anchor, insertion))
 
 
 if __name__ == "__main__":

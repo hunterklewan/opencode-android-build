@@ -1,3 +1,14 @@
+# OpenCode Infinite Android with Python
+
+This repository is based on [OpenCode Rune Infinite Android v2.64.0-android.17](https://gitlab.com/raidtech/opencode-rune-infinite-android/-/tree/v2.64.0-android.17) (commit `260a14e9b036f9cb07db50dc92addd2c02cfb573`). The Android application, web and Rust sources are in this repository.
+
+Run [Build Infinite Android with Python](https://github.com/hunterklewan/opencode-android-build/actions/workflows/build-infinite.yml) to obtain the ARM64 APK. CI uses the original pinned native engine binaries and bundles CPython 3.14.11 from Python.org. [Yhoanes OpenCode Android](https://github.com/Yhoanes/opencode-android) installs Python through its own package environment, which targets a different Android execution model.
+
+The bundled interpreter is available as `python` and `python3` in the OpenCode server environment. The app records the Python startup check in **Connection → Copy diagnostics**.
+
+<details>
+<summary>Upstream documentation</summary>
+
 <img src="assets/logo.png" width="72" height="72" alt="OpenCode Source">
 
 # OpenCode Source
@@ -217,3 +228,5 @@ This port builds on two projects:
 ## License
 
 MIT. See [`LICENSE`](LICENSE).
+
+</details>

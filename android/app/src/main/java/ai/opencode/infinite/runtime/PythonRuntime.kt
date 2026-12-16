@@ -2,16 +2,21 @@ package ai.opencode.infinite.runtime
 
 import android.content.Context
 import android.system.Os
-import android.util.Log
+import ai.opencode.infinite.Diagnostics
 import java.io.File
 import java.security.MessageDigest
+import java.util.concurrent.TimeUnit
 import java.util.zip.ZipInputStream
+import kotlin.concurrent.thread
 
 internal object PythonRuntime {
     @Synchronized
     fun configure(context: Context, environment: MutableMap<String, String>) {
         val launcher = File(context.applicationInfo.nativeLibraryDir, "libocpython.so")
-        if (!launcher.canExecute()) return
+        if (!launcher.canExecute()) {
+            Diagnostics.log("runtime", "Bundled Python launcher is missing or not executable")
+            return
+        }
         try {
             val digest = MessageDigest.getInstance("SHA-256")
             context.assets.open("ocpython.zip").use { input ->
@@ -43,8 +48,41 @@ internal object PythonRuntime {
                 environment["LD_LIBRARY_PATH"]?.takeIf { it.isNotBlank() },
             )
             environment["LD_LIBRARY_PATH"] = libraryPaths.joinToString(":")
+            val probeEnvironment = environment.filterKeys {
+                it in setOf("HOME", "PATH", "TMPDIR", "PYTHONHOME", "LD_LIBRARY_PATH", "ANDROID_ROOT", "ANDROID_DATA")
+            }
+            thread(name = "check-python", isDaemon = true) { verify(probeEnvironment) }
         } catch (error: Exception) {
-            Log.e("PythonRuntime", "Cannot initialize bundled Python", error)
+            Diagnostics.log("runtime", "Cannot initialize bundled Python (${error.javaClass.simpleName})")
+        }
+    }
+
+    private fun verify(environment: Map<String, String>) {
+        try {
+            val builder = ProcessBuilder(
+                "/system/bin/sh", "-c",
+                "exec python3 -c 'import sqlite3, ssl, sys; print(sys.version.split()[0])'",
+            ).redirectErrorStream(true)
+            builder.environment().apply {
+                clear()
+                putAll(environment)
+            }
+            val process = builder.start()
+            process.outputStream.close()
+            if (!process.waitFor(8, TimeUnit.SECONDS)) {
+                process.destroyForcibly()
+                process.inputStream.close()
+                Diagnostics.log("runtime", "Python startup check timed out")
+                return
+            }
+            val version = process.inputStream.bufferedReader().use { it.readLine().orEmpty().take(40) }
+            if (process.exitValue() == 0 && version.matches(Regex("""[0-9]+\.[0-9]+\.[0-9]+"""))) {
+                Diagnostics.log("runtime", "Python $version OK (SQLite and SSL)")
+            } else {
+                Diagnostics.log("runtime", "Python startup check failed (exit ${process.exitValue()})")
+            }
+        } catch (error: Exception) {
+            Diagnostics.log("runtime", "Python startup check failed (${error.javaClass.simpleName})")
         }
     }
 

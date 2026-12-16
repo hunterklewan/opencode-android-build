@@ -430,6 +430,7 @@ object ServerManager {
                 if (value != null && value != JSONObject.NULL) env[key] = value.toString()
             }
         }
+        PythonRuntime.configure(ctx, env)
         return env
     }
 
