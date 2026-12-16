@@ -1,5 +1,14 @@
 # Infinite Tools สำหรับ Android
 
+## ⬇ ดาวน์โหลด APK
+
+**[โหลด APK เวอร์ชันล่าสุด](https://github.com/hunterklewan/opencode-android-build/releases/latest)**
+→ เปิดหน้า release แล้วกด `OpenCode-Infinite-Tools-arm64.apk` ที่หัวข้อ **Assets**
+
+- ARM64 sideload build (~168 MB)
+- เซ็นด้วยคีย์เดิม → **ติดตั้งทับได้เลย ไม่ต้องถอน**
+- ต้องมี Shizuku สำหรับ screencap และ `rish`
+
 บิลด์แบบ Lite ใช้ Rust PTY ของ Yhoanes โดยปรับลิมิต replay เป็น 512 KiB ต่อหนึ่ง terminal
 ส่วน OpenCode server ยังรันบน Bun เหมือนเดิม
 ตรวจ diagnóstico ได้จาก Settings เมื่อต้องการ
