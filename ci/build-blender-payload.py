@@ -422,13 +422,15 @@ def main():
                         shutil.rmtree(path)
     total = 0
     for path in sorted(root.rglob("*"), key=lambda item: len(item.parts), reverse=True):
-        if path.is_dir():
+        if path.is_dir() and not path.is_symlink():
             continue
         if path not in keep:
             path.unlink()
             continue
         total += path.lstat().st_size
     for path in sorted(root.rglob("*"), key=lambda item: len(item.parts), reverse=True):
+        if path.is_symlink():
+            continue
         if path.is_dir() and not any(path.iterdir()):
             path.rmdir()
 

@@ -152,12 +152,11 @@ jobs:
           "$signer" verify "$out"
           fingerprint="$("$signer" verify --print-certs "$out" | grep -m1 'SHA-256 digest' | awk '{ print $NF }')"
           echo "Signing certificate SHA-256: $fingerprint"
-          case "$fingerprint" in
-            d512125a*) ;;
-            *)
-              echo "::error::signing key changed: expected d512125a..., got ${fingerprint:-nothing}"
-              exit 1 ;;
-          esac
+          expected=cc2614511732ff9b464e75b90459bbd539eaaefdfc9f848e9d2e63a101506f79
+          if [ "$fingerprint" != "$expected" ]; then
+            echo "::error::signing key changed: expected $expected, got ${fingerprint:-nothing}"
+            exit 1
+          fi
           unzip -tq "$out"
           unzip -p "$out" assets/device/rish | grep -F RISH_APPLICATION_ID=com.oc.inf
           unzip -p "$out" assets/device/rish_shizuku.dex | cmp - android/app/src/main/assets/device/rish_shizuku.dex
