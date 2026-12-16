@@ -37,14 +37,27 @@ internal object Vision {
             val python = env.getValue("PATH").split(':').map { File(it, "python3") }
                 .firstOrNull { it.parentFile?.parentFile?.name?.startsWith("python-") == true && it.canExecute() }
             if (python != null && p.getBoolean("preview", true)) {
+                val show = File(folder,"oc-show")
+                show.writeText("#!/system/bin/sh\n[ \"\$#\" -eq 1 ] || exit 2\nexec $python -s -P $script --show \"\$1\"\n")
+                check(show.setExecutable(true))
+                env["PATH"] = "$folder:${env["PATH"]}"
                 val args = JSONArray().put(python.path).put("-s").put("-P").put(script.path)
                 if (p.getBoolean("screen", false)) args.put("--screen")
                 if (p.getBoolean("control", false)) args.put("--control")
                 mcp.put("vision", JSONObject().put("type","local").put("command",args).put("enabled",true).put("timeout",30000))
             }
             val url = p.getString("studio","").orEmpty()
-            if (valid(url)) mcp.put("rustudio", JSONObject().put("type","remote").put("url",url)
-                .put("enabled",true).put("oauth",false).put("timeout",30000))
+            val token = p.getString("token","").orEmpty()
+            val auth = File(folder,"studio.json")
+            if (python != null && valid(url) && token.isNotEmpty()) {
+                val tmp = File(folder,"studio.next")
+                tmp.writeText(JSONObject().put("url",url).put("token",token).toString())
+                check(tmp.renameTo(auth))
+                val args = JSONArray().put(python.path).put("-s").put("-P").put(script.path).put("--studio")
+                if (p.getBoolean("preview",true)) args.put("--preview")
+                mcp.put("rustudio",JSONObject().put("type","local").put("command",args)
+                    .put("enabled",true).put("timeout",100000))
+            } else auth.delete()
             config.put("mcp", mcp)
             env["OPENCODE_CONFIG_CONTENT"] = config.toString()
             Diagnostics.log("vision","MCP configured: vision=${mcp.has("vision")} studio=${mcp.has("rustudio")}")
@@ -60,6 +73,7 @@ internal fun VisionSettings() {
     var screen by remember { mutableStateOf(prefs.getBoolean("screen", false)) }
     var control by remember { mutableStateOf(prefs.getBoolean("control", false)) }
     var url by remember { mutableStateOf(prefs.getString("studio","").orEmpty()) }
+    var token by remember { mutableStateOf(prefs.getString("token","").orEmpty()) }
     Text("ภาพระหว่างทำงาน · MCP", color = Pal.text)
     ToggleRow("แสดงภาพจากเครื่องมือ", preview) { preview = it }
     if (preview) {
@@ -70,10 +84,15 @@ internal fun VisionSettings() {
     OutlinedTextField(value=url, onValueChange={url=it.trim()}, singleLine=true,
         label={ Text("RuStudio MCP URL") }, visualTransformation=PasswordVisualTransformation(),
         modifier=Modifier.fillMaxWidth())
+    OutlinedTextField(value=token, onValueChange={token=it.trim().removePrefix("Bearer ").trim()}, singleLine=true,
+        label={ Text("RuStudio Bearer Token") }, visualTransformation=PasswordVisualTransformation(),
+        modifier=Modifier.fillMaxWidth())
+    Text("ใช้ค่า MCP จาก RuStudio เก็บในพื้นที่แอปเท่านั้น เครื่องมือ Shell ของแอปเข้าถึงได้",color=Pal.muted)
     if (url.isNotBlank() && !Vision.valid(url)) Text("ใช้ลิงก์ https://web.rustudio.org/__mcp/…", color=Pal.muted)
     Text("เว้นว่างเพื่อยกเลิกการเชื่อมต่อ บันทึกเมื่อไม่มีงานค้าง",color=Pal.muted)
-    ActionButton("บันทึกและเริ่มเซิร์ฟเวอร์ใหม่", enabled=url.isBlank() || Vision.valid(url)) {
-        prefs.edit().putString("studio",url).putBoolean("preview",preview)
+    ActionButton("บันทึกและเริ่มเซิร์ฟเวอร์ใหม่", enabled=url.isBlank() || (Vision.valid(url) && token.isNotBlank() && token.none { it.isWhitespace() })) {
+        if (url.isBlank()) token = ""
+        prefs.edit().putString("token",token).putString("studio",url).putBoolean("preview",preview)
             .putBoolean("screen",preview && screen).putBoolean("control",preview && control).apply()
         File(Vision.dir(ctx),"preview").delete()
         ServerService.restart(ctx)
@@ -89,7 +108,7 @@ internal fun ProgressImage() {
     var large by remember { mutableStateOf(false) }
     LaunchedEffect(file) {
         var previous = 0L
-        while (isActive) {
+        while (kotlinx.coroutines.currentCoroutineContext().isActive) {
             val stamp = file.lastModified()
             if (previous != stamp) {
                 previous = stamp

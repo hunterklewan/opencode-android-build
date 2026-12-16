@@ -53,9 +53,75 @@ def handle(q):
         except Exception as e:reply["result"]=dict(isError=True,content=[dict(type="text",text=str(e)[:180])])
     else:reply["error"]=dict(code=-32601,message="Unknown method")
     return reply
+
+def publish(data):
+    if len(data)>8000000 or not data.startswith((b"\x89PNG\r\n\x1a\n",b"\xff\xd8\xff",b"RIFF")):
+        return
+    with tempfile.NamedTemporaryFile(dir=root, delete=False) as f:
+        f.write(data)
+    os.replace(f.name,preview)
+
+def preview_result(reply):
+    if "--preview" not in sys.argv:return
+    for item in reply.get("result",{}).get("content",[]):
+        if item.get("type")=="image" and len(item.get("data",""))<11000000:
+            publish(base64.b64decode(item["data"]))
+
+session=None
+version=None
+def studio(q):
+    global session,version
+    import ssl, http.client, re
+    cfg=json.loads((root/"studio.json").read_text())
+    url=cfg["url"]
+    if not re.fullmatch(r"https://web\.rustudio\.org/__mcp/[a-zA-Z0-9_-]{6,128}",url):
+        raise ValueError("Invalid RuStudio address")
+    headers={"Accept":"application/json, text/event-stream","Content-Type":"application/json",
+             "Authorization":"Bearer "+cfg["token"]}
+    if session:headers["Mcp-Session-Id"]=session
+    if version:headers["MCP-Protocol-Version"]=version
+    ctx=ssl.create_default_context(cafile=os.environ.get("SSL_CERT_FILE"))
+    conn=http.client.HTTPSConnection("web.rustudio.org",timeout=90,context=ctx)
+    try:
+        conn.request("POST",url[len("https://web.rustudio.org"):],json.dumps(q).encode(),headers)
+        res=conn.getresponse()
+        if res.status not in (200,202,204):raise ValueError("MCP HTTP "+str(res.status))
+        session=res.getheader("Mcp-Session-Id",session)
+        if "id" not in q:return
+        if "text/event-stream" in res.getheader("Content-Type",""):
+            data=[]
+            while True:
+                line=res.readline(32000000)
+                if not line:raise ValueError("RuStudio stream ended")
+                if line.startswith(b"data:"):data.append(line[5:].strip())
+                if not line.strip() and data:
+                    reply=json.loads(b"\n".join(data))
+                    data=[]
+                    if reply.get("id")==q["id"]:break
+                    if "id" not in reply and reply.get("method")=="notifications/progress":
+                        print(json.dumps(reply),flush=True)
+        else:
+            reply=json.loads(res.read(32000000))
+        if q["method"]=="initialize":version=reply.get("result",{}).get("protocolVersion")
+        if q["method"]=="tools/call":
+            try:preview_result(reply)
+            except Exception:pass
+        return reply
+    finally:
+        conn.close()
+
 if __name__=="__main__":
+    if len(sys.argv)==3 and sys.argv[1]=="--show":
+        call("show_image",dict(path=str(Path(sys.argv[2]).resolve())))
+        print("Preview updated")
+        sys.exit(0)
     for line in sys.stdin:
         try:
-            reply=handle(json.loads(line))
+            q=json.loads(line)
+            try:reply=studio(q) if "--studio" in sys.argv else handle(q)
+            except Exception as e:
+                if "id" not in q:continue
+                msg=str(e) if str(e).startswith("MCP HTTP ") else type(e).__name__
+                reply=dict(jsonrpc="2.0",id=q["id"],error=dict(code=-32000,message="RuStudio "+msg+"; check URL, token and connection"))
             if reply:print(json.dumps(reply),flush=True)
         except Exception:continue
