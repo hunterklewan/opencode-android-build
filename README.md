@@ -1,18 +1,29 @@
-# Infinite Tools for Android
+# Infinite Tools สำหรับ Android
 
-Lite builds use the Yhoanes Rust PTY with a modified 512 KiB replay limit per terminal. Run diagnostics from Settings on demand. The OpenCode server still runs Bun.
+บิลด์แบบ Lite ใช้ Rust PTY ของ Yhoanes โดยปรับลิมิต replay เป็น 512 KiB ต่อหนึ่ง terminal
+ส่วน OpenCode server ยังรันบน Bun เหมือนเดิม
+ตรวจ diagnóstico ได้จาก Settings เมื่อต้องการ
 
-Android Bionic host tools, native runtime and PTY from [OpenCode for Android by Yhoanes](https://github.com/Yhoanes/opencode-android). See the original LICENSE and NOTICE in android/app/src/main/assets/yhoanes for these noncommercial components.
+เครื่องมือ host, runtime เนทีฟ และ PTY สำหรับ Android Bionic มาจาก
+[OpenCode for Android by Yhoanes](https://github.com/Yhoanes/opencode-android)
+ดู LICENSE และ NOTICE ต้นฉบับได้ที่ `android/app/src/main/assets/yhoanes`
+(คอมโพเนนต์เหล่านี้ใช้แบบไม่ใช่เชิงพาณิชย์)
 
-Run `oc-check` for offline diagnostics or `oc-check --catalog` to refresh pkg metadata and search for packages. Neither installs packages. A version check does not confirm an interactive session. Test that by opening Terminal and running `tty`.
+รัน `oc-check` เพื่อตรวจแบบออฟไลน์ หรือ `oc-check --catalog` เพื่อรีเฟรช metadata ของ pkg
+แล้วค้นหาแพ็กเกจ — ทั้งสองคำสั่ง **ไม่ติดตั้ง** อะไรลงเครื่อง
+การเช็กเวอร์ชันไม่ยืนยันว่าได้ session แบบอินเทอร์แอคทีฟ ให้เปิด Terminal แล้วรัน `tty` เพื่อทดสอบ
 
 # OpenCode Infinite Android with Python
 
-This repository is based on [OpenCode Rune Infinite Android v2.64.0-android.17](https://gitlab.com/raidtech/opencode-rune-infinite-android/-/tree/v2.64.0-android.17) (commit `260a14e9b036f9cb07db50dc92addd2c02cfb573`). The Android application, web and Rust sources are in this repository.
+repo นี้ต่อยอดจาก [OpenCode Rune Infinite Android v2.64.0-android.17](https://gitlab.com/raidtech/opencode-rune-infinite-android/-/tree/v2.64.0-android.17)
+(commit `260a14e9b036f9cb07db50dc92addd2c02cfb573`) โดยมีซอร์ส Android, เว็บ และ Rust อยู่ใน repo นี้
 
-Run [Build Infinite Android with Python](https://github.com/hunterklewan/opencode-android-build/actions/workflows/build-infinite.yml) to obtain the ARM64 APK. CI uses the original pinned native engine binaries and bundles CPython 3.14.11 from Python.org. [Yhoanes OpenCode Android](https://github.com/Yhoanes/opencode-android) installs Python through its own package environment, which targets a different Android execution model.
+รัน workflow [บิลด์ OpenCode Infinite Android (Python)](https://github.com/hunterklewan/opencode-android-build/actions/workflows/build-infinite.yml)
+เพื่อรับ APK ARM64 — CI ใช้ไบนารีเอนจินเนทีฟตัวเดิมที่ปักเวอร์ชันไว้ และรวม CPython 3.14.11 จาก Python.org
+([Yhoanes OpenCode Android](https://github.com/Yhoanes/opencode-android) ติดตั้ง Python ผ่าน package environment ของตัวเองซึ่งใช้โมเดลการรันบน Android คนละแบบ)
 
-The bundled interpreter is available as `python` and `python3` in the OpenCode server environment. The app records the Python startup check in **Connection → Copy diagnostics**.
+interpreter ที่ฝังมาพร้อมใช้ในชื่อ `python` และ `python3` ในสภาพแวดล้อมของ OpenCode server
+แอปจะบันทึกผลตรวจ Python ตอนเริ่มทำงานไว้ที่ **Connection → Copy diagnostics**
 
 ## Blender 4.5 แบบ headless
 
