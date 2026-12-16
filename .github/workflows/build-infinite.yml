@@ -192,6 +192,14 @@ jobs:
           sha256sum -c OpenCode-Infinite-Tools-arm64.apk.sha256
           notes="$RUNNER_TEMP/notes.md"
           cat > "$notes" <<'EOF'
+          ## ดาวน์โหลด
+
+          **[⬇ กดที่นี่เพื่อโหลด APK](@APK_URL@)** — `OpenCode-Infinite-Tools-arm64.apk` (167.7 MB)
+
+          ติดตั้งทับแอปเดิมได้เลย **ไม่ต้องถอน** เพราะเซ็นด้วยคีย์เดิม
+
+          ---
+
           ## อัปเดตนี้มีอะไร
 
           - เพิ่ม **Blender 4.5 แบบโหลดตอนใช้** ไม่ฝังใน APK: รัน `blender-install` ครั้งเดียว (225 MB) แล้วใช้ `blender -b` ได้ทันที
@@ -219,7 +227,9 @@ jobs:
 
           Android runtime และ PTY โดย [Yhoanes](https://github.com/Yhoanes/opencode-android) สำหรับการใช้งานที่ไม่ใช่เชิงพาณิชย์
           EOF
-          gh release create "tools-$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --title "Infinite Tools · Blender 4.5 (โหลดตอนใช้)" --notes-file "$notes" OpenCode-Infinite-Tools-arm64.apk OpenCode-Infinite-Tools-arm64.apk.sha256
+          apk_url="https://github.com/$GITHUB_REPOSITORY/releases/download/tools-$GITHUB_RUN_ID/OpenCode-Infinite-Tools-arm64.apk"
+          sed -i "s|@APK_URL@|$apk_url|g" "$notes"
+          gh release create "tools-$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest --title "Infinite Tools · Blender 4.5 (โหลดตอนใช้)" --notes-file "$notes" OpenCode-Infinite-Tools-arm64.apk OpenCode-Infinite-Tools-arm64.apk.sha256
   blender:
     if: inputs.blender
     runs-on: ubuntu-latest
