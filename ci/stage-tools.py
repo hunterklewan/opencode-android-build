@@ -1,6 +1,7 @@
 """Prepare Yhoanes/opencode-android's arm64 bootstrap for Infinite."""
 import hashlib
 import io
+import posixpath
 import tarfile
 from pathlib import Path
 
@@ -30,11 +31,18 @@ def relocate(data):
 with tarfile.open(source) as src, tarfile.open(assets / "tools.tar.gz", "w:gz", format=tarfile.GNU_FORMAT) as out:
     for member in src:
         name = member.name.removeprefix("./")
+        # pkg replaces the Termux app's interactive first-login installer.
+        if name == "etc/profile.d/01-termux-bootstrap-second-stage-fallback.sh":
+            continue
         if name in extras or name in ("", "."):
             continue
         assert not name.startswith("/") and ".." not in name.split("/")
         assert member.isfile() or member.isdir() or member.issym()
         member.linkname = relocate(member.linkname.encode()).decode()
+        if member.issym() and member.linkname.startswith("/"):
+            root = "/data/data/com.oc.inf/files/usr/"
+            assert member.linkname.startswith(root)
+            member.linkname = posixpath.relpath(member.linkname[len(root):], posixpath.dirname(name))
         data = relocate(src.extractfile(member).read()) if member.isfile() else b""
         out.addfile(member, io.BytesIO(data))
     for name, data in extras.items():
