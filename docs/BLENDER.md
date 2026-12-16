@@ -1,68 +1,55 @@
 # Blender 4.5 headless
 
-The app runs Blender 4.5 from TUR (`blender4`, binary `blender-4.5`) inside its
-own prefix, `/data/data/com.oc.inf/files/usr`. It is a normal aarch64 Android
-build with a Termux prefix, so it needs no proot and no second app.
-
-## Why it is not in the APK
-
-| | Size |
-|---|---|
-| `blender4` package | 66 MB (235 MB unpacked) |
-| Full dependency closure | 580 MB download, 2.65 GB unpacked |
-
-The closure is 267 packages: 206 from `termux-main`, 31 from `termux-x11`,
-21 from TUR `tur` and 9 from TUR `tur-on-device`. Bundling it would turn a
-136 MB APK into a ~700 MB APK and still need 2.65 GB of internal storage on
-first launch, so the package is installed on demand instead.
+Blender runs from a payload that is downloaded on demand, not from the APK and
+not from `pkg`. The build is TUR `blender4` (Blender 4.5) for aarch64 Android
+bionic, repacked by CI as one relocatable tarball.
 
 ## Install
 
-In Terminal, or through the Bash tool of a session:
-
 ```sh
-blender-install          # asks for confirmation
-blender-install --yes    # unattended
+blender-install
 ```
 
-It needs about 3.4 GB free while it runs (download plus unpacked tree).
-`blender-install`:
+That single command:
 
-1. writes `$PREFIX/etc/apt/sources.list.d/blender.list` with three lines, one
-   repository component each:
+1. reads the payload size with a `HEAD` request,
+2. requires 2.5x that size free under `$HOME/blender`,
+3. downloads `blender-4.5-aarch64-android.tar.xz` from the
+   [`blender-runtime` release][release],
+4. checks the sha256 from the `.sha256` asset **before** unpacking and deletes
+   the file on a mismatch,
+5. unpacks into `$HOME/blender/.install.<pid>`, then swaps the tree into
+   `$HOME/blender/4.5` with a rename and points `$HOME/blender/current` at it,
+6. runs `blender --version` and prints the result.
 
-   ```sh
-   deb https://tur.kcubeterm.com tur-packages tur-on-device
-   deb https://tur.kcubeterm.com tur-packages tur
-   deb https://packages.termux.dev/apt/termux-x11 x11 main
-   ```
+An interrupted install leaves the previous tree untouched, because the new one
+is only moved into place after it is complete.
 
-2. runs `pkg update`,
-3. runs `pkg install blender4`,
-4. runs `pkg clean` to drop the .deb cache,
-5. checks the install with `blender --version`.
+[release]: https://github.com/hunterklewan/opencode-android-build/releases/tag/blender-runtime
 
-### Why a private sources.list.d file
-
-`agy-box` (the Rust `pkg` behind `bin/pkg`) reads only the **first** component
-of a `deb` line. The `tur.list` shipped by `tur-repo` is
+Options:
 
 ```sh
-deb https://tur.kcubeterm.com tur-packages tur tur-on-device tur-nightly
+blender-install --url <tar.xz> --sha256 <hex>   # pin a specific build
+blender-install --remove                        # delete $HOME/blender
 ```
 
-so `blender4` stays invisible even after `pkg install tur-repo`. One component
-per line is the only form that resolves. `blender.list` is separate from
-apt's files, so removing it undoes the extra repositories:
+## Size
 
-```sh
-rm $PREFIX/etc/apt/sources.list.d/blender.list && pkg update
-```
+| | |
+|---|---|
+| Tarball | 236 MB (`blender-4.5-aarch64-android.tar.xz`) |
+| Unpacked | about 945 MB in `$HOME/blender/4.5` (6361 files) |
+| Peak during install | 2.5x the tarball, checked before downloading |
+
+For comparison, the raw TUR closure is 267 packages, 580 MB of `.debs` and
+2.65 GB unpacked. The payload drops everything a headless process never loads:
+the studio light HDRIs, and every library that `bin/blender-4.5` and the Python
+extension modules do not name in `DT_NEEDED`, plus the packages the GUI would
+need (GTK, Qt, WebKit). OpenImageDenoise is kept whole because Cycles dlopens
+its CPU device instead of linking it. The APK is unchanged.
 
 ## Run
-
-`bin/blender` is a wrapper that fills in the paths TUR compiled for
-`/data/data/com.termux/files/usr`:
 
 ```sh
 blender -b -t 3 scene.blend -P script.py
@@ -70,13 +57,22 @@ blender -b --factory-startup -t 3 -P build.py
 blender -b -t 3 --python-expr "import bpy; print(bpy.app.version_string)"
 ```
 
-It exports `BLENDER_SYSTEM_RESOURCES`, `BLENDER_SYSTEM_SCRIPTS`,
-`BLENDER_SYSTEM_DATAFILES`, `PYTHONHOME`, `PYTHONPATH`, `LD_LIBRARY_PATH`,
-`TMPDIR` and `HOME`, then execs `blender-4.5 --python-use-system-env` with the
-arguments it was given. Calling `blender-4.5` directly fails or loads the wrong
-Python because the compiled-in prefix belongs to Termux.
+`bin/blender` sets the paths that TUR compiled for
+`/data/data/com.termux/files/usr`, then execs `$HOME/blender/current/bin/blender-4.5`:
 
-A script that renders on the CPU:
+```sh
+BLENDER_SYSTEM_RESOURCES=$ROOT/share/blender/4.5
+BLENDER_SYSTEM_SCRIPTS=$ROOT/share/blender/4.5/scripts
+BLENDER_SYSTEM_DATAFILES=$ROOT/share/blender/4.5/datafiles
+PYTHONHOME=$ROOT
+PYTHONPATH=$ROOT/share/blender/4.5/scripts/modules
+LD_LIBRARY_PATH=$ROOT/lib
+```
+
+Calling `blender-4.5` directly fails to find its Python standard library and
+its datafiles; always use the wrapper.
+
+A CPU render:
 
 ```python
 # render.py -- blender -b -t 3 scene.blend -P render.py
@@ -91,58 +87,59 @@ scene.render.filepath = "/storage/emulated/0/OpenCode/blender/frame.png"
 bpy.ops.render.render(write_still=True)
 ```
 
-Use `--python-exit-code 1` when a script must fail the shell, and
+Add `--python-exit-code 1` so a failing script fails the shell, and
 `--factory-startup` to ignore user preferences.
 
 ## Limits on Android
 
-- **No GPU and no Eevee.** The app ships no X11 server or EGL surface, so
-  Eevee cannot create a GPU context. Use Cycles on the CPU (`-t` sets threads);
-  `--gpu-backend` is irrelevant here.
-- **Headless only.** `-b` works; opening the UI needs Termux:X11 or a native
-  Android build, neither of which is part of this app.
-- **Cycles CPU is the only renderer** that is usable for final frames. Workbench
-  renders also work headless for previews.
-- **Python comes from the package.** `blender4` depends on Termux `python`,
-  so `pkg install blender4` puts a second interpreter in `$PREFIX/bin/python3`.
-  It takes priority over the embedded CPython payload, as
-  [`android-tools.md`](android-tools.md) already notes.
-- **TUR moves.** A `pkg upgrade` can bump a library Blender links against
-  (`libopenvdb` did this once). If `blender` stops with
-  `CANNOT LINK EXECUTABLE`, rerun `blender-install`.
-- **Storage.** 2.65 GB unpacked, more while installing. `pkg clean` removes the
-  cached .debs.
+- **Cycles on the CPU only.** There is no CUDA, OptiX, HIP, oneAPI or Metal on
+  a phone, and no EGL surface for Eevee.
+- **No Eevee, no GUI.** Eevee needs a GPU context; opening the interface needs
+  Termux:X11 or a native Android build, neither of which ships here.
+- **Workbench** renders work headless for quick previews.
+- **TMPDIR** is `$PREFIX/tmp`; large renders still need space in the output
+  directory, which is not the app's private storage.
+- **No USD plugin path.** The USD importer looks under the prefix the payload
+  was built for; if USD import fails, convert the file elsewhere.
 
-## Uninstall
+## Update and remove
 
 ```sh
-pkg remove blender4
-rm $PREFIX/etc/apt/sources.list.d/blender.list
-pkg update
+blender-install          # downloads the current asset again and replaces 4.5
+blender-install --remove # rm -rf $HOME/blender
 ```
 
-Dependencies stay installed; remove them with `pkg remove <name>` if the space
-is needed.
+The release asset name never changes, so the installer URL is stable across
+payload builds. Each build ships its own `.sha256` and the installer always
+verifies it.
 
-## CI check
+## How CI builds it
 
-CI does not download Blender. `ci/check-blender.py` reads the three repository
-indexes, resolves the `blender4` closure and fails the build when the package
-is renamed, leaves `tur-on-device`, stops being `aarch64`, drops below 4.5, or
-gains a dependency the repositories cannot satisfy:
+`.github/workflows/blender-payload.yml` is separate from the APK workflow and
+never triggered by it:
 
-```
-blender4 4.5.14-3 from tur-on-device: 267 packages
-  repositories: tur-on-device 9, tur 21, x11 31, main 206
-  download 580 MB, installed 2653 MB
-```
+1. `ci/build-blender-payload.py` resolves `blender4` from termux-main,
+   termux-x11 and TUR `tur`/`tur-on-device`.
+2. It downloads every `.deb`, checks each `SHA256` from the index and unpacks
+   `data.tar.xz`, stripping `data/data/com.termux/files/usr/`.
+3. It follows `DT_NEEDED` from `bin/blender-4.5` and every `.so` in
+   `lib/python3.*/lib-dynload`, keeps the Python standard library and
+   `share/blender/4.5`, and deletes the rest.
+4. It writes `blender-4.5-aarch64-android.tar.xz` and its `.sha256`, checks the
+   layout in CI, and uploads both as an artifact.
+5. With `publish` enabled it uploads the same files to the `blender-runtime`
+   release with `--clobber`, so the install URL stays the same.
+
+Run it from **Actions → Build Blender runtime payload → Run workflow** and set
+`publish` when the asset should reach devices.
 
 ## Troubleshooting
 
 | Symptom | Cause and fix |
 |---|---|
-| `blender: TUR blender4 is not installed` | Run `blender-install`. |
-| `pkg: error: unknown package: blender4` | `blender.list` is missing or `pkg update` was not run. Run `blender-install`. |
-| `CANNOT LINK EXECUTABLE "blender-4.5"` | A dependency moved. Run `blender-install` again, then `pkg upgrade`. |
-| `ModuleNotFoundError` from a script | Run through `blender`, not `blender-4.5`; `PYTHONHOME` is not set otherwise. |
-| `pkg install` stops on space | Free space, then rerun; `pkg clean` first. |
+| `blender: Blender 4.5 is not installed` | Run `blender-install`. |
+| `need about N MB free` | Free space under `$HOME`, then rerun. |
+| `sha256 mismatch, deleted ...` | The download was truncated or the asset changed; rerun. |
+| `payload has no bin/blender-4.5` | Corrupt or foreign archive; do not use `--url` with an unknown file. |
+| `ModuleNotFoundError` from a script | Always call `blender`, not `blender-4.5`; `PYTHONHOME` is set by the wrapper. |
+| Render is slow | Lower `scene.cycles.samples` and resolution, raise `-t` to the core count. |

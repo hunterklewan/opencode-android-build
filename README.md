@@ -16,14 +16,14 @@ The bundled interpreter is available as `python` and `python3` in the OpenCode s
 
 ## Blender 4.5 headless
 
-Blender is not part of the APK. Install TUR `blender4` on the device (about 600 MB download, 2.7 GB unpacked) and render with Cycles on the CPU:
+Blender is not part of the APK. Fetch the payload once and render with Cycles on the CPU:
 
 ```sh
-blender-install --yes
+blender-install
 blender -b -t 3 scene.blend -P script.py
 ```
 
-`blender` is a wrapper that supplies the paths TUR compiled for the Termux prefix, so `blender-4.5` on its own will not find its data or Python. No GPU backend, Eevee or GUI is available. Details, limits and troubleshooting: [`docs/BLENDER.md`](docs/BLENDER.md).
+`blender-install` downloads `blender-4.5-aarch64-android.tar.xz` from the `blender-runtime` release, checks its sha256 and unpacks it into `$HOME/blender/4.5`. `blender` is a wrapper that supplies the paths TUR compiled for the Termux prefix, so `blender-4.5` on its own will not find its data or Python. No GPU backend, Eevee or GUI is available. Details, sizes and troubleshooting: [`docs/BLENDER.md`](docs/BLENDER.md).
 
 <details>
 <summary>Upstream documentation</summary>

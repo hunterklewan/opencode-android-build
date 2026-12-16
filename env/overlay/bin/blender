@@ -1,29 +1,29 @@
 #!/system/bin/sh
-# Run Blender 4.5 (TUR blender4) from this prefix.
+# Run the on-demand Blender 4.5 payload installed by blender-install.
 #
-# TUR compiles Blender for /data/data/com.termux/files/usr. This app uses a
-# prefix of the same length with a different name, so every system path has to
-# come from the environment instead of the compiled-in defaults.
+# The payload is a plain prefix tree under $HOME/blender/<version>. The
+# compiled-in paths still point at /data/data/com.termux/files/usr, so every
+# system path comes from the environment, exactly like the Codex app does.
 
 PREFIX=${PREFIX:-/data/data/com.oc.inf/files/usr}
-BIN="$PREFIX/bin/blender-4.5"
+APP_FILES=${PREFIX%/usr}
+ROOT=${BLENDER_ROOT:-${HOME:-$APP_FILES/home}/blender/current}
 
-if [ ! -x "$BIN" ]; then
-  echo "blender: TUR blender4 is not installed in $PREFIX" >&2
-  echo "blender: run 'blender-install' first (about 600 MB download, 2.7 GB unpacked)" >&2
+if [ ! -x "$ROOT/bin/blender-4.5" ]; then
+  echo "blender: Blender 4.5 is not installed in $ROOT" >&2
+  echo "blender: run 'blender-install' first (about 300 MB download, 600 MB unpacked)" >&2
   exit 1
 fi
 
-DATA="$PREFIX/share/blender/4.5"
-APP_HOME=${HOME:-${PREFIX%/files/usr}/files/home}
-TMPDIR=${TMPDIR:-$PREFIX/tmp}
+DATA="$ROOT/share/blender/4.5"
+TMPDIR=${TMPDIR:-$APP_FILES/tmp}
+mkdir -p "$TMPDIR" 2>/dev/null
 
 BLENDER_SYSTEM_RESOURCES="$DATA" \
 BLENDER_SYSTEM_SCRIPTS="$DATA/scripts" \
 BLENDER_SYSTEM_DATAFILES="$DATA/datafiles" \
-PYTHONHOME="$PREFIX" \
+PYTHONHOME="$ROOT" \
 PYTHONPATH="$DATA/scripts/modules" \
-LD_LIBRARY_PATH="$PREFIX/lib" \
+LD_LIBRARY_PATH="$ROOT/lib" \
 TMPDIR="$TMPDIR" \
-HOME="$APP_HOME" \
-exec "$BIN" --python-use-system-env "$@"
+exec "$ROOT/bin/blender-4.5" --python-use-system-env "$@"

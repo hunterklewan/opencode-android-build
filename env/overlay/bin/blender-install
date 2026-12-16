@@ -1,70 +1,95 @@
 #!/system/bin/sh
-# Install Blender 4.5 (TUR blender4) into this prefix.
-#
-# agy-box reads only the first component of a deb line, so the tur.list that
-# tur-repo ships never exposes tur-on-device, where blender4 lives. Write our
-# own list with one component per line instead of relying on the *-repo
-# packages, and keep it separate from apt's files so it is easy to remove.
+# Download the Blender 4.5 payload built by .github/workflows/blender-payload.yml
+# and unpack it into $HOME/blender/4.5. No root, no Termux, no package manager.
 
 set -u
 PREFIX=${PREFIX:-/data/data/com.oc.inf/files/usr}
-PKG="$PREFIX/bin/pkg"
-LIST="$PREFIX/etc/apt/sources.list.d/blender.list"
-ASSUME_YES=0
+APP_FILES=${PREFIX%/usr}
+HOME_DIR=${HOME:-$APP_FILES/home}
+VERSION=4.5
+NAME="blender-$VERSION-aarch64-android.tar.xz"
+URL=${BLENDER_URL:-https://github.com/hunterklewan/opencode-android-build/releases/download/blender-runtime/$NAME}
+EXPECTED=${BLENDER_SHA256:-}
+ROOT="$HOME_DIR/blender"
+DEST="$ROOT/$VERSION"
 
-for arg in "$@"; do
-  case "$arg" in
-    -y|--yes) ASSUME_YES=1 ;;
-    -h|--help)
-      echo "usage: blender-install [--yes]"
-      echo "installs TUR blender4 (Blender 4.5) and enables the TUR and X11 repositories"
+usage() {
+  echo "usage: blender-install [--url URL] [--sha256 HEX] [--remove]"
+  echo "  downloads $NAME, verifies it and unpacks it into $DEST"
+}
+
+fail() {
+  echo "blender-install: $*" >&2
+  exit 1
+}
+
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --url) [ $# -ge 2 ] || fail "--url needs a value"; URL=$2; shift 2 ;;
+    --sha256) [ $# -ge 2 ] || fail "--sha256 needs a value"; EXPECTED=$2; shift 2 ;;
+    --remove)
+      [ -d "$ROOT" ] || fail "nothing installed in $ROOT"
+      rm -rf "$ROOT" || fail "cannot remove $ROOT"
+      echo "blender-install: removed $ROOT"
       exit 0 ;;
-    *)
-      echo "blender-install: unknown argument: $arg" >&2
-      echo "usage: blender-install [--yes]" >&2
-      exit 2 ;;
+    -h|--help) usage; exit 0 ;;
+    *) usage >&2; fail "unknown argument: $1" ;;
   esac
 done
 
-if [ ! -x "$PKG" ]; then
-  echo "blender-install: no package manager at $PKG" >&2
-  exit 1
-fi
+command -v curl >/dev/null 2>&1 || fail "curl is missing from the prefix"
+command -v sha256sum >/dev/null 2>&1 || fail "sha256sum is missing from the prefix"
+command -v tar >/dev/null 2>&1 || fail "tar is missing from the prefix"
 
-free_kb=$(df -k "$PREFIX" 2>/dev/null | awk 'NR == 2 { print $4 }')
-if [ -n "${free_kb:-}" ] && [ "$free_kb" -lt 3400000 ]; then
-  echo "blender-install: need about 3.4 GB free in $PREFIX, found $((free_kb / 1024)) MB" >&2
-  exit 1
-fi
+mkdir -p "$ROOT" || fail "cannot create $ROOT"
 
-if [ "$ASSUME_YES" = 0 ]; then
-  printf 'Install TUR blender4 into %s?\nAbout 600 MB download and 2.7 GB unpacked. [y/N] ' "$PREFIX"
-  read -r answer || answer=n
-  case "$answer" in
-    y|Y|yes|YES) ;;
-    *) echo "blender-install: cancelled"; exit 1 ;;
-  esac
-fi
+# Header first, so a 300 MB download does not start on a full device.
+size=$(curl -fsSIL --retry 3 "$URL" 2>/dev/null | awk 'tolower($1) == "content-length:" { value = $2 } END { print value + 0 }')
+[ "$size" -gt 0 ] || size=400000000
+need_kb=$((size / 1024 * 5 / 2))
+free=$(df -k "$ROOT" 2>/dev/null | awk 'NR == 2 { print $4 }')
+[ -n "$free" ] || fail "cannot read free space for $ROOT"
+# Compare in KiB: byte counts overflow 32-bit shell arithmetic on some devices.
+[ "$free" -ge "$need_kb" ] ||
+  fail "need about $((need_kb / 1024)) MB free in $ROOT, found $((free / 1024)) MB"
 
-mkdir -p "$PREFIX/etc/apt/sources.list.d"
-cat > "$LIST" <<'EOF'
-deb https://tur.kcubeterm.com tur-packages tur-on-device
-deb https://tur.kcubeterm.com tur-packages tur
-deb https://packages.termux.dev/apt/termux-x11 x11 main
-EOF
+tmp="$ROOT/.download.$$"
+mkdir -p "$tmp" || fail "cannot create $tmp"
+trap 'rm -rf "$tmp"' EXIT HUP INT TERM
 
-echo "blender-install: refreshing indexes from termux-main, termux-x11 and TUR"
-"$PKG" update || exit 1
+echo "blender-install: downloading $NAME ($((size / 1000000)) MB)"
+curl -fL --retry 3 --retry-delay 3 -o "$tmp/$NAME" "$URL" || fail "download failed: $URL"
 
-echo "blender-install: installing blender4, this downloads about 600 MB"
-"$PKG" install blender4 || exit 1
-
-# The .deb cache duplicates most of the download; the packages are installed now.
-"$PKG" clean >/dev/null 2>&1 || true
-
-if "$PREFIX/bin/blender" --version; then
-  echo "blender-install: done. Try: blender -b -t 3 scene.blend -P script.py"
+if [ -n "$EXPECTED" ]; then
+  actual=$(sha256sum "$tmp/$NAME" | awk '{ print $1 }')
+  [ "$actual" = "$EXPECTED" ] ||
+    { rm -f "$tmp/$NAME"; fail "sha256 mismatch: expected $EXPECTED, got $actual"; }
 else
-  echo "blender-install: blender-4.5 was installed but did not start. Run 'blender --version' to see the error." >&2
-  exit 1
+  curl -fsSL --retry 3 -o "$tmp/$NAME.sha256" "$URL.sha256" ||
+    fail "download failed: $URL.sha256"
+  ( cd "$tmp" && sha256sum -c "$NAME.sha256" >/dev/null ) ||
+    { rm -f "$tmp/$NAME"; fail "sha256 mismatch, deleted $NAME"; }
 fi
+echo "blender-install: checksum verified"
+
+stage="$ROOT/.install.$$"
+mkdir -p "$stage" || fail "cannot create $stage"
+echo "blender-install: unpacking into $DEST"
+tar -xJf "$tmp/$NAME" -C "$stage" || fail "cannot unpack $NAME"
+[ -x "$stage/bin/blender-4.5" ] || fail "payload has no bin/blender-4.5"
+[ -f "$stage/share/blender/$VERSION/scripts/modules/bpy/__init__.py" ] ||
+  fail "payload has no share/blender/$VERSION/scripts"
+
+# Swap the tree in one rename, so an interrupted install never leaves half a
+# Blender behind: the old version stays until the new one is complete.
+rm -rf "$DEST" || fail "cannot replace $DEST"
+mv "$stage" "$DEST" || fail "cannot move $stage to $DEST"
+ln -sfn "$VERSION" "$ROOT/current" || fail "cannot link $ROOT/current"
+
+saved=$(du -sk "$DEST" 2>/dev/null | awk '{ print int($1 / 1024) }')
+echo "blender-install: installed ${saved:-?} MB in $DEST"
+version=$("$PREFIX/bin/blender" --version 2>/dev/null | head -1)
+[ -n "$version" ] ||
+  fail "blender did not start; run 'blender --version' to see the error"
+echo "blender-install: $version"
+echo "blender-install: try 'blender -b -t 3 scene.blend -P script.py'"

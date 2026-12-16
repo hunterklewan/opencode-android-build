@@ -12,8 +12,8 @@ assets.mkdir(parents=True, exist_ok=True)
 extras = {}
 for name, digest in {
     "bin/agy-box": "9761e56421b3f73f41fed66269d0c3e4508b3ab8",
-    "bin/blender": "08d197cd7d364a6a44c1b22251235f8544974a6d",
-    "bin/blender-install": "fe31a9badc4fa17c5aed804fef63d604389bbc59",
+    "bin/blender": "3a6867235ea65f0fb4b7b3451169d3c68c784230",
+    "bin/blender-install": "992d8b82880be888210d585687fb5da0cecfdf67",
     "etc/pkg/repo.conf": "d467a555dd70b7ff8e71aab866f8eda680b18db7",
 }.items():
     data = (Path("env/overlay") / name).read_bytes()

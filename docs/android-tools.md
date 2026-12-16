@@ -15,8 +15,8 @@ git --version && node --version
 
 Install Rust separately with `pkg install rust`. Use `pkg search godot`
 to check availability. Shizuku requires its own service and integration.
-Blender 4.5 is installed the same way through `blender-install`, which adds
-the TUR and X11 repositories; see [`BLENDER.md`](BLENDER.md).
+Blender 4.5 is not a pkg package here: `blender-install` downloads a prepared
+payload from the `blender-runtime` release; see [`BLENDER.md`](BLENDER.md).
 The embedded Python is a fallback. A pkg-installed interpreter takes priority.
 Connection > Copy diagnostics includes startup checks for Python and pkg.
 The offline pkg test does not verify network downloads or package execution.

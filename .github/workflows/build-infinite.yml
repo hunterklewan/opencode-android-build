@@ -56,10 +56,6 @@ jobs:
             curl -fsSL --retry 3 "https://raw.githubusercontent.com/Yhoanes/opencode-android/1f8e3b55d75aaab28d03b175c9e8a53e19f4f598/env/$item" -o "env/$item"
           done
           python3 ci/stage-tools.py
-      - name: Verify Blender 4.5 is installable
-        run: |
-          python3 ci/check-blender.py
-          python3 -m py_compile ci/stage-tools.py
       - name: Include official Shizuku 13.6.0 shell
         run: |
           set -euo pipefail
@@ -119,7 +115,8 @@ jobs:
           PY
           for tool in bash sh pkg agy-box blender blender-install; do test -x "$RUNNER_TEMP/tools/bin/$tool"; done
           grep -F 'agy-box' "$RUNNER_TEMP/tools/bin/pkg"
-          grep -F 'tur-on-device' "$RUNNER_TEMP/tools/bin/blender-install"
+          grep -F 'blender-runtime' "$RUNNER_TEMP/tools/bin/blender-install"
+          grep -F 'sha256sum -c' "$RUNNER_TEMP/tools/bin/blender-install"
           grep -F 'BLENDER_SYSTEM_RESOURCES' "$RUNNER_TEMP/tools/bin/blender"
           grep -aFq /data/data/com.oc.inf/files/usr "$RUNNER_TEMP/tools/bin/bash"
           grep -F packages.termux.dev "$RUNNER_TEMP/tools/etc/pkg/repo.conf"
@@ -149,6 +146,14 @@ jobs:
           out=OpenCode-Infinite-Tools-arm64.apk
           "$signer" sign --ks "$ks" --ks-key-alias "${KS_ALIAS:-codex}" --ks-pass env:KS_PASS --key-pass env:KS_PASS --out "$out" android/app/build/outputs/apk/release/app-release.apk
           "$signer" verify "$out"
+          fingerprint="$("$signer" verify --print-certs "$out" | grep -m1 'SHA-256 digest' | awk '{ print $NF }')"
+          echo "Signing certificate SHA-256: $fingerprint"
+          case "$fingerprint" in
+            d512125a*) ;;
+            *)
+              echo "::error::signing key changed: expected d512125a..., got ${fingerprint:-nothing}"
+              exit 1 ;;
+          esac
           unzip -tq "$out"
           unzip -p "$out" assets/device/rish | grep -F RISH_APPLICATION_ID=com.oc.inf
           unzip -p "$out" assets/device/rish_shizuku.dex | cmp - android/app/src/main/assets/device/rish_shizuku.dex
@@ -181,4 +186,4 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           sha256sum -c OpenCode-Infinite-Tools-arm64.apk.sha256
-          gh release create "tools-$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --title "Infinite Tools · Vision tools.10" --notes "Adds vision.launch_app through Shizuku when Android controls are enabled. Use vision.screen to capture the display after launching an app. MCP image results remain visible in chat tool cards and the processing preview is safe for invalid images. ARM64 sideload build. Native Android, optimized Rust PTY with 512 KiB replay. Android runtime and PTY by [Yhoanes](https://github.com/Yhoanes/opencode-android) for noncommercial use. Requires a running Shizuku service for screen capture and rish. Blender 4.5 is not bundled: run blender-install to fetch TUR blender4 on the device, then use the blender wrapper for headless jobs. See docs/BLENDER.md." OpenCode-Infinite-Tools-arm64.apk OpenCode-Infinite-Tools-arm64.apk.sha256
+          gh release create "tools-$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --title "Infinite Tools · Vision tools.10" --notes "Adds vision.launch_app through Shizuku when Android controls are enabled. Use vision.screen to capture the display after launching an app. MCP image results remain visible in chat tool cards and the processing preview is safe for invalid images. ARM64 sideload build. Native Android, optimized Rust PTY with 512 KiB replay. Android runtime and PTY by [Yhoanes](https://github.com/Yhoanes/opencode-android) for noncommercial use. Requires a running Shizuku service for screen capture and rish. Blender 4.5 is not bundled: run blender-install to download the payload from the blender-runtime release, then use the blender wrapper for headless jobs. See docs/BLENDER.md." OpenCode-Infinite-Tools-arm64.apk OpenCode-Infinite-Tools-arm64.apk.sha256
