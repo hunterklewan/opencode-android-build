@@ -1,5 +1,13 @@
 # Infinite Tools for Android
 
+## ⬇ ดาวน์โหลด APK
+
+**[โหลด APK เวอร์ชันล่าสุด](https://github.com/hunterklewan/opencode-android-build/releases/latest)** → เปิดหน้า release แล้วกด `OpenCode-Infinite-Tools-arm64.apk` ที่หัวข้อ **Assets**
+
+- ARM64 sideload build (~168 MB)
+- เซ็นด้วยคีย์เดิม → **ติดตั้งทับได้เลย ไม่ต้องถอน**
+- ต้องมี Shizuku สำหรับ screencap และ `rish`
+
 Lite builds use the Yhoanes Rust PTY with a modified 512 KiB replay limit per terminal. Run diagnostics from Settings on demand. The OpenCode server still runs Bun.
 
 Android Bionic host tools, native runtime and PTY from [OpenCode for Android by Yhoanes](https://github.com/Yhoanes/opencode-android). See the original LICENSE and NOTICE in android/app/src/main/assets/yhoanes for these noncommercial components.
