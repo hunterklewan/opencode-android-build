@@ -494,6 +494,7 @@ private fun SettingsSheet(ui: InfiniteUi, controller: InfiniteController, onRequ
     var autoResumeGoal by remember(opts) { mutableStateOf(opts.optBoolean("autoResumeGoal")) }
     var warpEngine by remember(opts) { mutableStateOf(opts.optString("warpEngine", "auto")) }
 
+    VisionSettings()
     DevicePanel(onRequestStorage)
     Text("Rotation", color = Pal.text, fontSize = 13.sp, fontWeight = FontWeight.Medium)
     Spacer(Modifier.height(8.dp))
