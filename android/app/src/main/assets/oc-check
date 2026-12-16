@@ -1,0 +1,36 @@
+#!/system/bin/sh
+# Offline unless the caller explicitly asks to refresh package metadata.
+case "${1:-}" in ""|--catalog) ;; *) echo "usage: oc-check [--catalog]"; exit 2;; esac
+probe() {
+    tool="$1"
+    shift
+    if ! command -v "$tool" >/dev/null 2>&1; then
+        printf 'MISSING %s\n' "$tool"
+        return
+    fi
+    result=$(/system/bin/toybox timeout 6 "$tool" "$@" 2>&1)
+    rc=$?
+    printf '%s exit=%s %.140s\n' "$tool" "$rc" "$result"
+}
+printf 'SHELL=%s\nPREFIX=%s\n' "$SHELL" "$PREFIX"
+probe opencode-pty --version
+probe sh -c 'echo SH_OK'
+probe bash -c 'echo BASH_OK'
+probe pkg selftest
+probe python3 -c 'import sys,ssl,sqlite3; print(sys.version.split()[0], "SSL SQLite OK")'
+probe python3 -m pip --version
+for t in git node npm rustc cargo clang make cmake curl wget unzip jq rg godot godot4; do
+    probe "$t" --version
+done
+if command -v rish >/dev/null; then
+    echo 'rish present; permission not tested'
+else
+    echo 'MISSING rish'
+fi
+if [ "${1:-}" = --catalog ]; then
+    pkg update || exit $?
+    for package in python python-pip git nodejs npm rust clang make cmake curl wget unzip jq ripgrep godot; do
+        printf '\n--- %s ---\n' "$package"
+        pkg search "$package" 2>&1 | /system/bin/head -n 6
+    done
+fi

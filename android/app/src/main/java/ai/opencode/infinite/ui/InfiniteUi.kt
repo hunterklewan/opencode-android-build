@@ -800,6 +800,31 @@ private fun DevicePanel(onRequestStorage: () -> Unit) {
     var files by remember { mutableStateOf("") }
     var shell by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
+    var tools by remember { mutableStateOf("") }
+    ActionButton("ตรวจ Terminal และเครื่องมือ", enabled = !busy) {
+        busy = true
+        tools = "กำลังตรวจ …"
+        scope.launch {
+            try {
+                tools = withContext(Dispatchers.IO) {
+                    ai.opencode.infinite.runtime.TerminalTools.check(app)
+                }
+            } finally { busy = false }
+        }
+    }
+    if (tools.isNotBlank()) {
+        androidx.compose.foundation.text.selection.SelectionContainer {
+            Text(tools, color = Pal.muted, fontSize = 12.sp)
+        }
+    }
+    Spacer(Modifier.height(6.dp))
+    ActionButton("OpenCode for Android by Yhoanes") {
+        runCatching {
+            context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW,
+                android.net.Uri.parse("https://github.com/Yhoanes/opencode-android")))
+        }
+    }
+    Spacer(Modifier.height(8.dp))
     LaunchedEffect(app) {
         while (true) {
             val current = ServerManager.sharedStorageGranted(app)

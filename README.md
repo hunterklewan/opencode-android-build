@@ -1,3 +1,9 @@
+# Infinite Tools for Android
+
+Android Bionic host tools, native runtime and PTY from [OpenCode for Android by Yhoanes](https://github.com/Yhoanes/opencode-android). See the original LICENSE and NOTICE in android/app/src/main/assets/yhoanes for these noncommercial components.
+
+Run `oc-check` for offline diagnostics or `oc-check --catalog` to refresh pkg metadata and search for packages. Neither installs packages. A version check does not confirm an interactive session. Test that by opening Terminal and running `tty`.
+
 # OpenCode Infinite Android with Python
 
 This repository is based on [OpenCode Rune Infinite Android v2.64.0-android.17](https://gitlab.com/raidtech/opencode-rune-infinite-android/-/tree/v2.64.0-android.17) (commit `260a14e9b036f9cb07db50dc92addd2c02cfb573`). The Android application, web and Rust sources are in this repository.

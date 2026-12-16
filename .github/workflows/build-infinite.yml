@@ -65,6 +65,15 @@ jobs:
           unzip -p "$src" assets/rish_shizuku.dex > "$dest/rish_shizuku.dex"
           unzip -p "$src" assets/rish | sed '1a # Modified for Infinite Tools. Use Android system libraries and app identity.\nunset LD_PRELOAD LD_LIBRARY_PATH\nexport PATH=/system/bin RISH_APPLICATION_ID=com.oc.inf' > "$dest/rish"
           curl -fsSL --retry 3 https://raw.githubusercontent.com/RikkaApps/Shizuku/v13.6.0/LICENSE -o "$dest/Shizuku-LICENSE.txt"
+      - name: Bundle Yhoanes ARM64 PTY protocol 9
+        run: |
+          set -euo pipefail
+          pty=android/app/src/main/jniLibs/arm64-v8a/libocpty.so
+          curl -fsSL --retry 3 https://raw.githubusercontent.com/Yhoanes/opencode-android/1f8e3b55d75aaab28d03b175c9e8a53e19f4f598/core/tools/opencode-pty -o "$pty"
+          echo "d9489d6f13abfb683695ababab233a63d909a6834eed24cb1a4e2c690e5eb550  $pty" | sha256sum -c -
+          readelf -h "$pty" | grep AArch64
+          grep -F 'PROTOCOL_VERSION: u32 = 9' web/packages/process-daemon/src/protocol.rs
+          bash -n android/app/src/main/assets/oc-check
       - name: Build APK
         working-directory: android
         run: bash gradlew :app:assembleRelease -Parm64Only --console=plain
@@ -110,6 +119,8 @@ jobs:
           unzip -p "$out" assets/device/rish | grep -F RISH_APPLICATION_ID=com.oc.inf
           unzip -p "$out" assets/device/rish_shizuku.dex | cmp - android/app/src/main/assets/device/rish_shizuku.dex
           "$ANDROID_HOME/build-tools/34.0.0/aapt" dump permissions "$out" | grep MANAGE_EXTERNAL_STORAGE
+          unzip -p "$out" lib/arm64-v8a/libocpty.so | cmp - android/app/src/main/jniLibs/arm64-v8a/libocpty.so
+          unzip -p "$out" assets/oc-check | grep -F 'probe opencode-pty --version'
           sha256sum "$out" > "$out.sha256"
       - uses: actions/upload-artifact@v4
         with:
@@ -130,4 +141,4 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           sha256sum -c OpenCode-Infinite-Tools-arm64.apk.sha256
-          gh release create "tools-$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --title "Infinite Tools · Files + Shizuku" --notes "ARM64 sideload build. Settings now includes shared file read/write checks and an optional Shizuku rish permission test. Requires a running Shizuku service for rish. Back up private app data before switching from an older debug signature." OpenCode-Infinite-Tools-arm64.apk OpenCode-Infinite-Tools-arm64.apk.sha256
+          gh release create "tools-$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --title "Infinite Tools · Terminal + Shell diagnostics" --notes "ARM64 sideload build. Includes protocol 9 PTY and oc-check. Android runtime and PTY by [Yhoanes](https://github.com/Yhoanes/opencode-android) for noncommercial use. Requires a running Shizuku service for rish. Back up private app data before switching from an older debug signature." OpenCode-Infinite-Tools-arm64.apk OpenCode-Infinite-Tools-arm64.apk.sha256

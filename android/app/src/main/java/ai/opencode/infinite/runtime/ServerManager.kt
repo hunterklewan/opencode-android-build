@@ -437,6 +437,7 @@ object ServerManager {
             env["PATH"] = "$dir:${env["PATH"]}"
             env["RISH_APPLICATION_ID"] = ctx.packageName
         }.onFailure { ai.opencode.infinite.Diagnostics.log("access", "rish setup failed: ${it.message}") }
+        TerminalTools.configure(ctx, env)
         return env
     }
 
