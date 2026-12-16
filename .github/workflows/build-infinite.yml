@@ -149,6 +149,11 @@ jobs:
           "$ANDROID_HOME/build-tools/34.0.0/aapt" dump permissions "$out" | grep MANAGE_EXTERNAL_STORAGE
           unzip -p "$out" lib/arm64-v8a/libocpty.so | cmp - android/app/src/main/jniLibs/arm64-v8a/libocpty.so
           unzip -p "$out" assets/oc-check | grep -F 'probe opencode-pty --version'
+          unzip -p "$out" assets/oc-check | grep -F 'probe unzip -p'
+          unzip -p "$out" 'classes*.dex' > "$RUNNER_TEMP/code.dex"
+          for key in OPENSSL_CONF GIT_EXEC_PATH GIT_CONFIG_NOSYSTEM OPENCODE_CHECK_ZIP; do
+            grep -aFq "$key" "$RUNNER_TEMP/code.dex"
+          done
           sha256sum "$out" > "$out.sha256"
       - uses: actions/upload-artifact@v4
         with:
@@ -169,4 +174,4 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           sha256sum -c OpenCode-Infinite-Tools-arm64.apk.sha256
-          gh release create "tools-$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --title "Infinite Tools · Native Lite tools.5" --notes "Fixes the tools.4 LocalLifecycleOwner startup crash. ARM64 sideload build. Native Android, optimized Rust PTY with 512 KiB replay, on-demand checks and oc-check. Android runtime and PTY by [Yhoanes](https://github.com/Yhoanes/opencode-android) for noncommercial use. Requires a running Shizuku service for rish. Back up private app data before switching from an older debug signature." OpenCode-Infinite-Tools-arm64.apk OpenCode-Infinite-Tools-arm64.apk.sha256
+          gh release create "tools-$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --title "Infinite Tools · Native Lite tools.6" --notes "Sets OpenSSL and Git paths on startup and checks real ZIP reads. Does not upgrade installed packages. ARM64 sideload build. Native Android, optimized Rust PTY with 512 KiB replay, on-demand checks and oc-check. Android runtime and PTY by [Yhoanes](https://github.com/Yhoanes/opencode-android) for noncommercial use. Requires a running Shizuku service for rish. Back up private app data before switching from an older debug signature." OpenCode-Infinite-Tools-arm64.apk OpenCode-Infinite-Tools-arm64.apk.sha256

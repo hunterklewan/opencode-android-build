@@ -21,6 +21,9 @@ internal object ToolRuntime {
             check(next.setExecutable(true) && next.renameTo(shell))
             File(prefix, "tmp").mkdirs()
             env["PREFIX"] = prefix.path
+            env["OPENSSL_CONF"] = "$prefix/etc/tls/openssl.cnf"
+            env["GIT_EXEC_PATH"] = "$prefix/libexec/git-core"
+            env["GIT_CONFIG_NOSYSTEM"] = "1"
             env["SHELL"] = shell.path
             env["TMPDIR"] = "$prefix/tmp"
             env["PATH"] = "$prefix/bin:${env["HOME"]}/.local/bin:${env["PATH"]}"

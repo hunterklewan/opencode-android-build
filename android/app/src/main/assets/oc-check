@@ -19,9 +19,26 @@ probe bash -c 'echo BASH_OK'
 probe pkg selftest
 probe python3 -c 'import sys,ssl,sqlite3; print(sys.version.split()[0], "SSL SQLite OK")'
 probe python3 -m pip --version
-for t in git node npm rustc cargo clang make cmake curl wget unzip jq rg godot godot4; do
+for t in git node npm rustc cargo clang make cmake curl wget jq rg godot godot4; do
     probe "$t" --version
 done
+if [ -r "$PREFIX/lib/libcrypto.so.4" ]; then
+    echo "libcrypto.so.4 present"
+else
+    echo "libcrypto.so.4 absent; if required by git/node, check openssl. pkg upgrade may upgrade ALL packages."
+fi
+if [ -x "$GIT_EXEC_PATH/git-remote-https" ]; then
+    echo "Git HTTPS helper present"
+else
+    echo "Git HTTPS helper unavailable"
+fi
+if [ -r "$OPENCODE_CHECK_ZIP" ]; then
+    probe unzip -p "$OPENCODE_CHECK_ZIP" test.txt
+elif command -v unzip >/dev/null; then
+    echo "unzip present; no test archive"
+else
+    echo "MISSING unzip"
+fi
 if command -v rish >/dev/null; then
     echo 'rish present; permission not tested'
 else
@@ -29,7 +46,7 @@ else
 fi
 if [ "${1:-}" = --catalog ]; then
     pkg update || exit $?
-    for package in python python-pip git nodejs npm rust clang make cmake curl wget unzip jq ripgrep godot; do
+    for package in python python-pip git nodejs npm rust clang make cmake curl wget jq ripgrep godot; do
         printf '\n--- %s ---\n' "$package"
         pkg search "$package" 2>&1 | /system/bin/head -n 6
     done

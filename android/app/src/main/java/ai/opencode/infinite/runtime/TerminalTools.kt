@@ -25,8 +25,17 @@ internal object TerminalTools {
             ctx.assets.open("oc-check").use { input -> probe.outputStream().use { input.copyTo(it) } }
             check(probe.setExecutable(true) && probe.renameTo(File(dir, "oc-check")))
             env["PATH"] = "$dir:${env["PATH"]}"
+            val archive = File(dir, "test.zip")
+            java.util.zip.ZipOutputStream(archive.outputStream()).use { out ->
+                out.putNextEntry(java.util.zip.ZipEntry("test.txt"))
+                out.write("UNZIP_OK".toByteArray())
+                out.closeEntry()
+            }
+            env["OPENCODE_CHECK_ZIP"] = archive.path
             snapshot = env.filterKeys { it in setOf("PATH", "SHELL", "HOME", "PREFIX", "TMPDIR",
-                "OPENCODE_PTY_BIN", "ANDROID_ROOT", "ANDROID_DATA", "LANG", "TERM", "SSL_CERT_FILE") }
+                "OPENCODE_CHECK_ZIP", "OPENCODE_PTY_BIN", "ANDROID_ROOT", "ANDROID_DATA", "LANG", "TERM", "SSL_CERT_FILE",
+                "OPENSSL_CONF", "GIT_EXEC_PATH", "GIT_CONFIG_NOSYSTEM", "GIT_SSL_CAINFO",
+                "CURL_CA_BUNDLE", "NODE_EXTRA_CA_CERTS") }
             Diagnostics.log("pty", "configured executable=${pty.canExecute()}")
         }.onFailure { Diagnostics.log("pty", "setup failed: ${it.message}") }
     }
