@@ -1,0 +1,70 @@
+#!/system/bin/sh
+# Install Blender 4.5 (TUR blender4) into this prefix.
+#
+# agy-box reads only the first component of a deb line, so the tur.list that
+# tur-repo ships never exposes tur-on-device, where blender4 lives. Write our
+# own list with one component per line instead of relying on the *-repo
+# packages, and keep it separate from apt's files so it is easy to remove.
+
+set -u
+PREFIX=${PREFIX:-/data/data/com.oc.inf/files/usr}
+PKG="$PREFIX/bin/pkg"
+LIST="$PREFIX/etc/apt/sources.list.d/blender.list"
+ASSUME_YES=0
+
+for arg in "$@"; do
+  case "$arg" in
+    -y|--yes) ASSUME_YES=1 ;;
+    -h|--help)
+      echo "usage: blender-install [--yes]"
+      echo "installs TUR blender4 (Blender 4.5) and enables the TUR and X11 repositories"
+      exit 0 ;;
+    *)
+      echo "blender-install: unknown argument: $arg" >&2
+      echo "usage: blender-install [--yes]" >&2
+      exit 2 ;;
+  esac
+done
+
+if [ ! -x "$PKG" ]; then
+  echo "blender-install: no package manager at $PKG" >&2
+  exit 1
+fi
+
+free_kb=$(df -k "$PREFIX" 2>/dev/null | awk 'NR == 2 { print $4 }')
+if [ -n "${free_kb:-}" ] && [ "$free_kb" -lt 3400000 ]; then
+  echo "blender-install: need about 3.4 GB free in $PREFIX, found $((free_kb / 1024)) MB" >&2
+  exit 1
+fi
+
+if [ "$ASSUME_YES" = 0 ]; then
+  printf 'Install TUR blender4 into %s?\nAbout 600 MB download and 2.7 GB unpacked. [y/N] ' "$PREFIX"
+  read -r answer || answer=n
+  case "$answer" in
+    y|Y|yes|YES) ;;
+    *) echo "blender-install: cancelled"; exit 1 ;;
+  esac
+fi
+
+mkdir -p "$PREFIX/etc/apt/sources.list.d"
+cat > "$LIST" <<'EOF'
+deb https://tur.kcubeterm.com tur-packages tur-on-device
+deb https://tur.kcubeterm.com tur-packages tur
+deb https://packages.termux.dev/apt/termux-x11 x11 main
+EOF
+
+echo "blender-install: refreshing indexes from termux-main, termux-x11 and TUR"
+"$PKG" update || exit 1
+
+echo "blender-install: installing blender4, this downloads about 600 MB"
+"$PKG" install blender4 || exit 1
+
+# The .deb cache duplicates most of the download; the packages are installed now.
+"$PKG" clean >/dev/null 2>&1 || true
+
+if "$PREFIX/bin/blender" --version; then
+  echo "blender-install: done. Try: blender -b -t 3 scene.blend -P script.py"
+else
+  echo "blender-install: blender-4.5 was installed but did not start. Run 'blender --version' to see the error." >&2
+  exit 1
+fi

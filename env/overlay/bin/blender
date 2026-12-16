@@ -1,0 +1,29 @@
+#!/system/bin/sh
+# Run Blender 4.5 (TUR blender4) from this prefix.
+#
+# TUR compiles Blender for /data/data/com.termux/files/usr. This app uses a
+# prefix of the same length with a different name, so every system path has to
+# come from the environment instead of the compiled-in defaults.
+
+PREFIX=${PREFIX:-/data/data/com.oc.inf/files/usr}
+BIN="$PREFIX/bin/blender-4.5"
+
+if [ ! -x "$BIN" ]; then
+  echo "blender: TUR blender4 is not installed in $PREFIX" >&2
+  echo "blender: run 'blender-install' first (about 600 MB download, 2.7 GB unpacked)" >&2
+  exit 1
+fi
+
+DATA="$PREFIX/share/blender/4.5"
+APP_HOME=${HOME:-${PREFIX%/files/usr}/files/home}
+TMPDIR=${TMPDIR:-$PREFIX/tmp}
+
+BLENDER_SYSTEM_RESOURCES="$DATA" \
+BLENDER_SYSTEM_SCRIPTS="$DATA/scripts" \
+BLENDER_SYSTEM_DATAFILES="$DATA/datafiles" \
+PYTHONHOME="$PREFIX" \
+PYTHONPATH="$DATA/scripts/modules" \
+LD_LIBRARY_PATH="$PREFIX/lib" \
+TMPDIR="$TMPDIR" \
+HOME="$APP_HOME" \
+exec "$BIN" --python-use-system-env "$@"

@@ -56,6 +56,10 @@ jobs:
             curl -fsSL --retry 3 "https://raw.githubusercontent.com/Yhoanes/opencode-android/1f8e3b55d75aaab28d03b175c9e8a53e19f4f598/env/$item" -o "env/$item"
           done
           python3 ci/stage-tools.py
+      - name: Verify Blender 4.5 is installable
+        run: |
+          python3 ci/check-blender.py
+          python3 -m py_compile ci/stage-tools.py
       - name: Include official Shizuku 13.6.0 shell
         run: |
           set -euo pipefail
@@ -113,8 +117,10 @@ jobs:
               dest.symlink_to(target)
           assert not (root/"bin/proot").exists()
           PY
-          for tool in bash sh pkg agy-box; do test -x "$RUNNER_TEMP/tools/bin/$tool"; done
+          for tool in bash sh pkg agy-box blender blender-install; do test -x "$RUNNER_TEMP/tools/bin/$tool"; done
           grep -F 'agy-box' "$RUNNER_TEMP/tools/bin/pkg"
+          grep -F 'tur-on-device' "$RUNNER_TEMP/tools/bin/blender-install"
+          grep -F 'BLENDER_SYSTEM_RESOURCES' "$RUNNER_TEMP/tools/bin/blender"
           grep -aFq /data/data/com.oc.inf/files/usr "$RUNNER_TEMP/tools/bin/bash"
           grep -F packages.termux.dev "$RUNNER_TEMP/tools/etc/pkg/repo.conf"
           test -s "$RUNNER_TEMP/tools/etc/tls/cert.pem"
@@ -175,4 +181,4 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           sha256sum -c OpenCode-Infinite-Tools-arm64.apk.sha256
-          gh release create "tools-$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --title "Infinite Tools · Vision tools.10" --notes "Adds vision.launch_app through Shizuku when Android controls are enabled. Use vision.screen to capture the display after launching an app. MCP image results remain visible in chat tool cards and the processing preview is safe for invalid images. ARM64 sideload build. Native Android, optimized Rust PTY with 512 KiB replay. Android runtime and PTY by [Yhoanes](https://github.com/Yhoanes/opencode-android) for noncommercial use. Requires a running Shizuku service for screen capture and rish." OpenCode-Infinite-Tools-arm64.apk OpenCode-Infinite-Tools-arm64.apk.sha256
+          gh release create "tools-$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --title "Infinite Tools · Vision tools.10" --notes "Adds vision.launch_app through Shizuku when Android controls are enabled. Use vision.screen to capture the display after launching an app. MCP image results remain visible in chat tool cards and the processing preview is safe for invalid images. ARM64 sideload build. Native Android, optimized Rust PTY with 512 KiB replay. Android runtime and PTY by [Yhoanes](https://github.com/Yhoanes/opencode-android) for noncommercial use. Requires a running Shizuku service for screen capture and rish. Blender 4.5 is not bundled: run blender-install to fetch TUR blender4 on the device, then use the blender wrapper for headless jobs. See docs/BLENDER.md." OpenCode-Infinite-Tools-arm64.apk OpenCode-Infinite-Tools-arm64.apk.sha256

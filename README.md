@@ -14,6 +14,17 @@ Run [Build Infinite Android with Python](https://github.com/hunterklewan/opencod
 
 The bundled interpreter is available as `python` and `python3` in the OpenCode server environment. The app records the Python startup check in **Connection → Copy diagnostics**.
 
+## Blender 4.5 headless
+
+Blender is not part of the APK. Install TUR `blender4` on the device (about 600 MB download, 2.7 GB unpacked) and render with Cycles on the CPU:
+
+```sh
+blender-install --yes
+blender -b -t 3 scene.blend -P script.py
+```
+
+`blender` is a wrapper that supplies the paths TUR compiled for the Termux prefix, so `blender-4.5` on its own will not find its data or Python. No GPU backend, Eevee or GUI is available. Details, limits and troubleshooting: [`docs/BLENDER.md`](docs/BLENDER.md).
+
 <details>
 <summary>Upstream documentation</summary>
 
