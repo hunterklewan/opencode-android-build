@@ -46,6 +46,8 @@ jobs:
           printf '%s  %s\n' 7d4ee7897a964d7045a4f0938d19491583a5e747165d69ad25dfa038189e8ab4 "$python_archive" | sha256sum --check
           compiler="$ANDROID_HOME/ndk/27.3.13750724/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android26-clang"
           python3 ci/stage-python.py . "$python_archive" "$compiler"
+          assets=android/app/src/main/assets
+          sha256sum "$assets/ocpython.zip" | cut -d ' ' -f 1 > "$assets/ocpython.sha256"
       - name: Stage Android package manager
         run: |
           set -euo pipefail
@@ -69,8 +71,20 @@ jobs:
         run: |
           set -euo pipefail
           pty=android/app/src/main/jniLibs/arm64-v8a/libocpty.so
-          curl -fsSL --retry 3 https://raw.githubusercontent.com/Yhoanes/opencode-android/1f8e3b55d75aaab28d03b175c9e8a53e19f4f598/core/tools/opencode-pty -o "$pty"
-          echo "d9489d6f13abfb683695ababab233a63d909a6834eed24cb1a4e2c690e5eb550  $pty" | sha256sum -c -
+          src="$RUNNER_TEMP/pty"
+          mkdir -p "$src/src"
+          for file in Cargo.toml Cargo.lock src/main.rs; do
+            curl -fsSL --retry 3 "https://raw.githubusercontent.com/Yhoanes/opencode-android/1f8e3b55d75aaab28d03b175c9e8a53e19f4f598/env/rust/opencode-pty/$file" -o "$src/$file"
+          done
+          grep -F 'const MAX_PTY_RING_BYTES: usize = 2 * 1024 * 1024;' "$src/src/main.rs"
+          sed -i 's/const MAX_PTY_RING_BYTES: usize = 2 \* 1024 \* 1024;/const MAX_PTY_RING_BYTES: usize = 512 * 1024;/' "$src/src/main.rs"
+          grep -F 'MAX_PTY_RING_BYTES: usize = 512' "$src/src/main.rs"
+          rustup target add aarch64-linux-android
+          export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$ANDROID_HOME/ndk/27.3.13750724/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android26-clang"
+          export CARGO_PROFILE_RELEASE_LTO=fat CARGO_PROFILE_RELEASE_CODEGEN_UNITS=1
+          export RUSTFLAGS="-C link-arg=-Wl,-z,max-page-size=16384"
+          cargo build --locked --release --target aarch64-linux-android --manifest-path "$src/Cargo.toml" --target-dir "$src/target"
+          cp "$src/target/aarch64-linux-android/release/opencode-pty" "$pty"
           readelf -h "$pty" | grep AArch64
           grep -F 'PROTOCOL_VERSION: u32 = 9' web/packages/process-daemon/src/protocol.rs
           bash -n android/app/src/main/assets/oc-check
@@ -110,6 +124,7 @@ jobs:
           "$ANDROID_HOME/build-tools/34.0.0/apksigner" verify "$apk"
           unzip -p "$apk" assets/ocpython.zip > "$RUNNER_TEMP/ocpython.zip"
           unzip -tq "$RUNNER_TEMP/ocpython.zip"
+          test "$(unzip -p "$apk" assets/ocpython.sha256)" = "$(sha256sum "$RUNNER_TEMP/ocpython.zip" | cut -d ' ' -f 1)"
           unzip -Z1 "$RUNNER_TEMP/ocpython.zip" > "$RUNNER_TEMP/python-entries.txt"
           grep -Fx lib/python3.14/encodings/__init__.py "$RUNNER_TEMP/python-entries.txt"
       - name: Sign and verify Tools APK
@@ -153,4 +168,4 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           sha256sum -c OpenCode-Infinite-Tools-arm64.apk.sha256
-          gh release create "tools-$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --title "Infinite Tools · Native Android tools.3" --notes "ARM64 sideload build. Native Bionic ZIP installer, protocol 9 PTY and oc-check. Android runtime and PTY by [Yhoanes](https://github.com/Yhoanes/opencode-android) for noncommercial use. Requires a running Shizuku service for rish. Back up private app data before switching from an older debug signature." OpenCode-Infinite-Tools-arm64.apk OpenCode-Infinite-Tools-arm64.apk.sha256
+          gh release create "tools-$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --title "Infinite Tools · Native Lite tools.4" --notes "ARM64 sideload build. Native Android, optimized Rust PTY with 512 KiB replay, on-demand checks and oc-check. Android runtime and PTY by [Yhoanes](https://github.com/Yhoanes/opencode-android) for noncommercial use. Requires a running Shizuku service for rish. Back up private app data before switching from an older debug signature." OpenCode-Infinite-Tools-arm64.apk OpenCode-Infinite-Tools-arm64.apk.sha256

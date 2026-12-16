@@ -1,5 +1,7 @@
 # Infinite Tools for Android
 
+Lite builds use the Yhoanes Rust PTY with a modified 512 KiB replay limit per terminal. Run diagnostics from Settings on demand. The OpenCode server still runs Bun.
+
 Android Bionic host tools, native runtime and PTY from [OpenCode for Android by Yhoanes](https://github.com/Yhoanes/opencode-android). See the original LICENSE and NOTICE in android/app/src/main/assets/yhoanes for these noncommercial components.
 
 Run `oc-check` for offline diagnostics or `oc-check --catalog` to refresh pkg metadata and search for packages. Neither installs packages. A version check does not confirm an interactive session. Test that by opening Terminal and running `tty`.

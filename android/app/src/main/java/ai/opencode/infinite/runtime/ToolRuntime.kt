@@ -3,8 +3,6 @@ package ai.opencode.infinite.runtime
 import ai.opencode.infinite.Diagnostics
 import android.content.Context
 import java.io.File
-import java.util.concurrent.TimeUnit
-import kotlin.concurrent.thread
 
 internal object ToolRuntime {
     @Volatile var status = "Native tools pending"
@@ -30,21 +28,6 @@ internal object ToolRuntime {
                 env[key] = "$prefix/etc/tls/cert.pem"
             }
             status = "Native prefix $prefix"
-            val snapshot = env.filterKeys { it in setOf("PATH", "HOME", "SHELL", "PREFIX", "TMPDIR", "ANDROID_DATA", "ANDROID_ROOT") }
-            thread(name = "pkg-check", isDaemon = true) {
-                try {
-                    val pb = ProcessBuilder(shell.path, "-c", "exec pkg selftest").redirectErrorStream(true)
-                    pb.environment().apply { clear(); putAll(snapshot) }
-                    val p = pb.start()
-                    p.outputStream.close()
-                    if (!p.waitFor(12, TimeUnit.SECONDS)) p.destroyForcibly()
-                    val result = p.inputStream.bufferedReader().use { it.readText().take(600) }
-                    status = "Native pkg selftest exit=${p.exitValue()} $result"
-                    Diagnostics.log("runtime", "pkg selftest exit=${p.exitValue()} $result")
-                } catch (e: Exception) {
-                    Diagnostics.log("runtime", "pkg probe failed: ${e.message}")
-                }
-            }
         } catch (e: Exception) {
             status = "Native setup failed: ${e.javaClass.simpleName} ${e.message}"
             Diagnostics.log("runtime", status)
