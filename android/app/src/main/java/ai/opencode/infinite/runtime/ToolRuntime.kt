@@ -14,6 +14,19 @@ internal object ToolRuntime {
             val prefix = File(ctx.filesDir, "usr")
             if (!prefix.exists()) install(ctx, prefix)
             check(File(prefix, "bin/pkg").canExecute()) { "Existing usr missing executable pkg" }
+            // Existing installations keep their packages and any custom Blender commands.
+            for (name in listOf("blender", "blender-install")) {
+                val dest = File(prefix, "bin/$name")
+                if (!java.nio.file.Files.exists(dest.toPath(), java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
+                    runCatching {
+                        val tmp = File.createTempFile("wrapper", null, dest.parentFile)
+                        try {
+                            ctx.assets.open(name).use { input -> tmp.outputStream().use { input.copyTo(it) } }
+                            check(tmp.setExecutable(true) && tmp.renameTo(dest))
+                        } finally { tmp.delete() }
+                    }.onFailure { Diagnostics.log("runtime", "Cannot install $name") }
+                }
+            }
             val shell = File(ctx.filesDir, "shell/bash")
             shell.parentFile!!.mkdirs()
             val next = File(shell.parentFile, "bash.next")

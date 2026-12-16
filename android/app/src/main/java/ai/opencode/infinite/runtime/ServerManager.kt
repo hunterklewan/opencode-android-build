@@ -248,6 +248,7 @@ object ServerManager {
                 logTail = "",
                 generation = generation,
             )
+            if (java.io.File(ctx.filesDir, "vision/studio.json").isFile) monitorStudio(child, port)
             activeWorkspace = dirs.workspace.absolutePath
             return _state.value
         }

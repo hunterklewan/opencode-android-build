@@ -1,26 +1,56 @@
-# Infinite Tools for Android
+# Infinite Tools สำหรับ Android
+
+รุ่น tools.11.3 เพิ่ม Settings → Extensions สำหรับพาธ Skills, ปลั๊กอิน npm และ MCP ผ่าน HTTPS เว้นช่องว่างเพื่อลบรายการที่เพิ่มเอง บันทึกตอนงานว่างเพราะเซิร์ฟเวอร์จะเริ่มใหม่ ติดตั้งเฉพาะปลั๊กอินที่ไว้ใจได้
 
 ## ⬇ ดาวน์โหลด APK
 
-**[โหลด APK เวอร์ชันล่าสุด](https://github.com/hunterklewan/opencode-android-build/releases/latest)** → เปิดหน้า release แล้วกด `OpenCode-Infinite-Tools-arm64.apk` ที่หัวข้อ **Assets**
+**[โหลด APK เวอร์ชันล่าสุด](https://github.com/hunterklewan/opencode-android-build/releases/latest)**
+→ เปิดหน้า release แล้วกด `OpenCode-Infinite-Tools-arm64.apk` ที่หัวข้อ **Assets**
 
 - ARM64 sideload build (~168 MB)
 - เซ็นด้วยคีย์เดิม → **ติดตั้งทับได้เลย ไม่ต้องถอน**
 - ต้องมี Shizuku สำหรับ screencap และ `rish`
 
-Lite builds use the Yhoanes Rust PTY with a modified 512 KiB replay limit per terminal. Run diagnostics from Settings on demand. The OpenCode server still runs Bun.
+บิลด์แบบ Lite ใช้ Rust PTY ของ Yhoanes โดยปรับลิมิต replay เป็น 512 KiB ต่อหนึ่ง terminal
+ส่วน OpenCode server ยังรันบน Bun เหมือนเดิม
+ตรวจ diagnostics ได้จาก Settings เมื่อต้องการ
 
-Android Bionic host tools, native runtime and PTY from [OpenCode for Android by Yhoanes](https://github.com/Yhoanes/opencode-android). See the original LICENSE and NOTICE in android/app/src/main/assets/yhoanes for these noncommercial components.
+เครื่องมือ host, runtime เนทีฟ และ PTY สำหรับ Android Bionic มาจาก
+[OpenCode for Android by Yhoanes](https://github.com/Yhoanes/opencode-android)
+ดู LICENSE และ NOTICE ต้นฉบับได้ที่ `android/app/src/main/assets/yhoanes`
+(คอมโพเนนต์เหล่านี้ใช้แบบไม่ใช่เชิงพาณิชย์)
 
-Run `oc-check` for offline diagnostics or `oc-check --catalog` to refresh pkg metadata and search for packages. Neither installs packages. A version check does not confirm an interactive session. Test that by opening Terminal and running `tty`.
+รัน `oc-check` เพื่อตรวจแบบออฟไลน์ หรือ `oc-check --catalog` เพื่อรีเฟรช metadata ของ pkg
+แล้วค้นหาแพ็กเกจ — ทั้งสองคำสั่ง **ไม่ติดตั้ง** อะไรลงเครื่อง
+การเช็กเวอร์ชันไม่ยืนยันว่าได้ session แบบอินเทอร์แอคทีฟ ให้เปิด Terminal แล้วรัน `tty` เพื่อทดสอบ
 
 # OpenCode Infinite Android with Python
 
-This repository is based on [OpenCode Rune Infinite Android v2.64.0-android.17](https://gitlab.com/raidtech/opencode-rune-infinite-android/-/tree/v2.64.0-android.17) (commit `260a14e9b036f9cb07db50dc92addd2c02cfb573`). The Android application, web and Rust sources are in this repository.
+repo นี้ต่อยอดจาก [OpenCode Rune Infinite Android v2.64.0-android.17](https://gitlab.com/raidtech/opencode-rune-infinite-android/-/tree/v2.64.0-android.17)
+(commit `260a14e9b036f9cb07db50dc92addd2c02cfb573`) โดยมีซอร์ส Android, เว็บ และ Rust อยู่ใน repo นี้
 
-Run [Build Infinite Android with Python](https://github.com/hunterklewan/opencode-android-build/actions/workflows/build-infinite.yml) to obtain the ARM64 APK. CI uses the original pinned native engine binaries and bundles CPython 3.14.11 from Python.org. [Yhoanes OpenCode Android](https://github.com/Yhoanes/opencode-android) installs Python through its own package environment, which targets a different Android execution model.
+รัน workflow [บิลด์ OpenCode Infinite Android (Python)](https://github.com/hunterklewan/opencode-android-build/actions/workflows/build-infinite.yml)
+เพื่อรับ APK ARM64 — CI ใช้ไบนารีเอนจินเนทีฟตัวเดิมที่ปักเวอร์ชันไว้ และรวม CPython 3.14.11 จาก Python.org
+([Yhoanes OpenCode Android](https://github.com/Yhoanes/opencode-android) ติดตั้ง Python ผ่าน package environment ของตัวเองซึ่งใช้โมเดลการรันบน Android คนละแบบ)
 
-The bundled interpreter is available as `python` and `python3` in the OpenCode server environment. The app records the Python startup check in **Connection → Copy diagnostics**.
+interpreter ที่ฝังมาพร้อมใช้ในชื่อ `python` และ `python3` ในสภาพแวดล้อมของ OpenCode server
+แอปจะบันทึกผลตรวจ Python ตอนเริ่มทำงานไว้ที่ **Connection → Copy diagnostics**
+
+## Blender 4.5 แบบ headless
+
+Blender ไม่ได้อยู่ใน APK — โหลด payload ครั้งเดียวแล้วเรนเดอร์ด้วย Cycles บน CPU:
+
+```sh
+blender-install
+blender -b -t 3 scene.blend -P script.py
+```
+
+`blender-install` จะดาวน์โหลด `blender-4.5-aarch64-android.tar.xz` จาก release `blender-runtime`
+ตรวจ sha256 แล้วแตกไว้ที่ `$HOME/blender/4.5`
+ส่วน `blender` เป็น wrapper ที่ตั้ง path ให้ตรงกับ prefix ที่ TUR คอมไพล์ไว้
+ถ้าเรียก `blender-4.5` ตรง ๆ จะหา data กับ Python ไม่เจอ
+ไม่มี GPU backend, Eevee หรือ GUI
+รายละเอียด ขนาด และวิธีแก้ปัญหา: [`docs/BLENDER.md`](docs/BLENDER.md)
 
 <details>
 <summary>Upstream documentation</summary>

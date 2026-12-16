@@ -48,6 +48,7 @@ internal object Vision {
                 mcp.put("rustudio",JSONObject().put("type","local").put("command",args)
                     .put("enabled",true).put("timeout",100000))
             } else auth.delete()
+            applyExtensions(p, config, mcp)
             config.put("mcp", mcp)
             env["OPENCODE_CONFIG_CONTENT"] = config.toString()
             Diagnostics.log("vision","MCP configured: vision=${mcp.has("vision")} studio=${mcp.has("rustudio")}")

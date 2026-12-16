@@ -3,6 +3,15 @@
   const style = document.createElement("style");
   style.id = "oc-chat-file-links";
   style.textContent = '[data-component="markdown"] [data-oc-file] { color: #62a7f8 !important; text-decoration: underline; cursor: pointer; } [data-oc-file] code { color: inherit !important; }';
+  style.textContent += `
+    [data-component="tool-result-images"] { display:flex; overflow-x:auto; gap:10px; padding:8px 0; }
+    [data-component="tool-result-images"] [data-slot="tool-result-image"] {
+      width:min(42vw,168px) !important; height:auto !important; max-height:240px;
+      flex:none; border-radius:12px; overflow:hidden; cursor:zoom-in;
+    }
+    [data-slot="tool-result-image"] img {
+      display:block; width:100% !important; height:auto !important; max-height:240px; object-fit:contain !important;
+    }`;
   document.head.append(style);
 
   const markdown = '[data-component="text-part"] [data-component="markdown"]';

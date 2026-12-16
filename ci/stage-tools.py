@@ -12,11 +12,15 @@ assets.mkdir(parents=True, exist_ok=True)
 extras = {}
 for name, digest in {
     "bin/agy-box": "9761e56421b3f73f41fed66269d0c3e4508b3ab8",
+    "bin/blender": "3a6867235ea65f0fb4b7b3451169d3c68c784230",
+    "bin/blender-install": "992d8b82880be888210d585687fb5da0cecfdf67",
     "etc/pkg/repo.conf": "d467a555dd70b7ff8e71aab866f8eda680b18db7",
 }.items():
     data = (Path("env/overlay") / name).read_bytes()
     assert hashlib.sha1(f"blob {len(data)}\0".encode() + data).hexdigest() == digest
     extras[name] = data
+    if name.startswith("bin/blender"):
+        (assets / Path(name).name).write_bytes(data)
 extras["bin/pkg"] = b"""#!/system/bin/sh
 export LD_LIBRARY_PATH="$PREFIX/lib"
 exec "$PREFIX/bin/agy-box" pkg "$@"

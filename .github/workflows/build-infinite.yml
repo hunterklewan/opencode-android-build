@@ -1,4 +1,4 @@
-name: Build Infinite Android with Python
+name: บิลด์ OpenCode Infinite Android (Python)
 
 on:
   workflow_dispatch:
@@ -6,7 +6,11 @@ on:
       publish:
         type: boolean
         default: false
-        description: Publish signed APK as a prerelease
+        description: สร้าง release แบบ prerelease พร้อม APK ที่เซ็นแล้ว
+      blender:
+        type: boolean
+        default: false
+        description: สร้าง Blender 4.5 payload ใหม่แล้วอัปโหลดขึ้น release blender-runtime
 
 permissions:
   contents: read
@@ -21,7 +25,7 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
-      - name: Fetch native components from pinned upstream APK
+      - name: ดึงไบนารีเนทีฟจาก APK ต้นทางเวอร์ชันที่ปักไว้
         shell: bash
         run: |
           set -euo pipefail
@@ -36,7 +40,7 @@ jobs:
           mkdir -p "$native"
           unzip -j "$RUNNER_TEMP/upstream.apk" 'lib/arm64-v8a/*.so' -d "$native"
       - uses: android-actions/setup-android@v4
-      - name: Add CPython for Android
+      - name: เพิ่ม CPython สำหรับ Android
         shell: bash
         run: |
           set -euo pipefail
@@ -48,7 +52,7 @@ jobs:
           python3 ci/stage-python.py . "$python_archive" "$compiler"
           assets=android/app/src/main/assets
           sha256sum "$assets/ocpython.zip" | cut -d ' ' -f 1 > "$assets/ocpython.sha256"
-      - name: Stage Android package manager
+      - name: เตรียมตัวจัดการแพ็กเกจ Android
         run: |
           set -euo pipefail
           for item in bootstrap/bootstrap.tar.gz overlay/bin/agy-box overlay/etc/pkg/repo.conf; do
@@ -56,7 +60,7 @@ jobs:
             curl -fsSL --retry 3 "https://raw.githubusercontent.com/Yhoanes/opencode-android/1f8e3b55d75aaab28d03b175c9e8a53e19f4f598/env/$item" -o "env/$item"
           done
           python3 ci/stage-tools.py
-      - name: Include official Shizuku 13.6.0 shell
+      - name: ใส่ shell Shizuku 13.6.0 ตัวทางการ
         run: |
           set -euo pipefail
           src="$RUNNER_TEMP/shizuku.apk"
@@ -67,7 +71,7 @@ jobs:
           unzip -p "$src" assets/rish_shizuku.dex > "$dest/rish_shizuku.dex"
           unzip -p "$src" assets/rish | sed '1a # Modified for Infinite Tools. Use Android system libraries and app identity.\nunset LD_PRELOAD LD_LIBRARY_PATH\nexport PATH=/system/bin RISH_APPLICATION_ID=com.oc.inf' > "$dest/rish"
           curl -fsSL --retry 3 https://raw.githubusercontent.com/RikkaApps/Shizuku/v13.6.0/LICENSE -o "$dest/Shizuku-LICENSE.txt"
-      - name: Bundle Yhoanes ARM64 PTY protocol 9
+      - name: รวม PTY ARM64 ของ Yhoanes โปรโตคอล 9
         run: |
           set -euo pipefail
           pty=android/app/src/main/jniLibs/arm64-v8a/libocpty.so
@@ -89,10 +93,10 @@ jobs:
           readelf -h "$pty" | grep AArch64
           grep -F 'PROTOCOL_VERSION: u32 = 9' web/packages/process-daemon/src/protocol.rs
           bash -n android/app/src/main/assets/oc-check
-      - name: Build APK
+      - name: บิลด์ APK
         working-directory: android
         run: bash gradlew :app:assembleRelease -Parm64Only --console=plain
-      - name: Inspect APK
+      - name: ตรวจ APK
         shell: bash
         run: |
           set -euo pipefail
@@ -113,8 +117,11 @@ jobs:
               dest.symlink_to(target)
           assert not (root/"bin/proot").exists()
           PY
-          for tool in bash sh pkg agy-box; do test -x "$RUNNER_TEMP/tools/bin/$tool"; done
+          for tool in bash sh pkg agy-box blender blender-install; do test -x "$RUNNER_TEMP/tools/bin/$tool"; done
           grep -F 'agy-box' "$RUNNER_TEMP/tools/bin/pkg"
+          grep -F 'blender-runtime' "$RUNNER_TEMP/tools/bin/blender-install"
+          grep -F 'sha256sum -c' "$RUNNER_TEMP/tools/bin/blender-install"
+          grep -F 'BLENDER_SYSTEM_RESOURCES' "$RUNNER_TEMP/tools/bin/blender"
           grep -aFq /data/data/com.oc.inf/files/usr "$RUNNER_TEMP/tools/bin/bash"
           grep -F packages.termux.dev "$RUNNER_TEMP/tools/etc/pkg/repo.conf"
           test -s "$RUNNER_TEMP/tools/etc/tls/cert.pem"
@@ -128,7 +135,7 @@ jobs:
           test "$(unzip -p "$apk" assets/ocpython.sha256)" = "$(sha256sum "$RUNNER_TEMP/ocpython.zip" | cut -d ' ' -f 1)"
           unzip -Z1 "$RUNNER_TEMP/ocpython.zip" > "$RUNNER_TEMP/python-entries.txt"
           grep -Fx lib/python3.14/encodings/__init__.py "$RUNNER_TEMP/python-entries.txt"
-      - name: Sign and verify Tools APK
+      - name: เซ็นและตรวจสอบ APK
         env:
           KS_B64: ${{ secrets.KEYSTORE_B64 }}
           KS_PASS: ${{ secrets.KEYSTORE_PASS }}
@@ -143,6 +150,13 @@ jobs:
           out=OpenCode-Infinite-Tools-arm64.apk
           "$signer" sign --ks "$ks" --ks-key-alias "${KS_ALIAS:-codex}" --ks-pass env:KS_PASS --key-pass env:KS_PASS --out "$out" android/app/build/outputs/apk/release/app-release.apk
           "$signer" verify "$out"
+          fingerprint="$("$signer" verify --print-certs "$out" | grep -m1 'SHA-256 digest' | awk '{ print $NF }')"
+          echo "Signing certificate SHA-256: $fingerprint"
+          expected=cc2614511732ff9b464e75b90459bbd539eaaefdfc9f848e9d2e63a101506f79
+          if [ "$fingerprint" != "$expected" ]; then
+            echo "::error::signing key changed: expected $expected, got ${fingerprint:-nothing}"
+            exit 1
+          fi
           unzip -tq "$out"
           unzip -p "$out" assets/device/rish | grep -F RISH_APPLICATION_ID=com.oc.inf
           unzip -p "$out" assets/device/rish_shizuku.dex | cmp - android/app/src/main/assets/device/rish_shizuku.dex
@@ -174,5 +188,97 @@ jobs:
       - env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          set -euo pipefail
           sha256sum -c OpenCode-Infinite-Tools-arm64.apk.sha256
-          gh release create "tools-$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --title "Infinite Tools · Vision tools.11.2" --notes "Keeps settings edits until Save succeeds. Adds tappable local file links in chat. Includes vision.launch_app through Shizuku when Android controls are enabled. Use vision.screen to capture the display after launching an app. MCP image results remain visible in chat tool cards and the separate preview below the chat has been removed. ARM64 sideload build. Native Android, optimized Rust PTY with 512 KiB replay. Android runtime and PTY by [Yhoanes](https://github.com/Yhoanes/opencode-android) for noncommercial use. Requires a running Shizuku service for screen capture and rish." OpenCode-Infinite-Tools-arm64.apk OpenCode-Infinite-Tools-arm64.apk.sha256
+          notes="$RUNNER_TEMP/notes.md"
+          cat > "$notes" <<'EOF'
+          ## ดาวน์โหลด
+
+          **[⬇ กดที่นี่เพื่อโหลด APK](@APK_URL@)** — `OpenCode-Infinite-Tools-arm64.apk`
+
+          ติดตั้งทับแอปเดิมได้เลย **ไม่ต้องถอน** เพราะเซ็นด้วยคีย์เดิม
+
+          ---
+
+          ## tools.11.3
+
+          - Settings → Extensions สำหรับ Skills, npm plugins และ MCP
+          - เชื่อมต่อ RuStudio ใหม่เมื่อสถานะ failed และปรับภาพย่อในแชต
+          - เก็บการแก้ไข Settings จาก tools.11.2
+
+          - เพิ่ม **Blender 4.5 แบบโหลดตอนใช้** ไม่ฝังใน APK: รัน `blender-install` ครั้งเดียว (225 MB) แล้วใช้ `blender -b` ได้ทันที
+          - เพิ่ม wrapper `blender` ที่ตั้ง path ให้เอง (ห้ามเรียก `blender-4.5` ตรง ๆ)
+          - เพิ่ม `docs/BLENDER.md` ภาษาไทย: ขนาด, ข้อจำกัด Android, วิธีอัปเดต/ถอน, วิธีแก้ปัญหา
+          - CI เพิ่มด่านตรวจลายเซ็น APK ต้องเป็นคีย์เดิม `cc261451…` ทุกครั้ง
+          - CI แยก job `blender` (opt-in) ออกจาก job `apk` โดยสิ้นเชิง
+          - แก้บั๊ก `path.rmdir()` บน symlink ตอนแพ็ก payload
+          - payload ปล่อยที่ release `blender-runtime` พร้อม `.sha256` (URL คงที่)
+
+          ## ไฟล์ในชุดนี้
+
+          - `OpenCode-Infinite-Tools-arm64.apk` — ARM64 sideload build
+          - `OpenCode-Infinite-Tools-arm64.apk.sha256`
+
+          ## ต้องมี
+
+          - Shizuku สำหรับ screencap และ `rish`
+          - พื้นที่ว่างอย่างน้อย 2.5 เท่าของ 225 MB ก่อนติดตั้ง Blender
+
+          ## ตรวจสอบแล้ว
+
+          - ลายเซ็น APK: `cc2614511732ff9b464e75b90459bbd539eaaefdfc9f848e9d2e63a101506f79` (คีย์เดิม ติดตั้งทับได้ ไม่ต้องถอน)
+          - `sha256sum -c` ผ่านก่อนสร้าง release ทุกครั้ง
+
+          Android runtime และ PTY โดย [Yhoanes](https://github.com/Yhoanes/opencode-android) สำหรับการใช้งานที่ไม่ใช่เชิงพาณิชย์
+          EOF
+          apk_url="https://github.com/$GITHUB_REPOSITORY/releases/download/tools-$GITHUB_RUN_ID/OpenCode-Infinite-Tools-arm64.apk"
+          sed -i "s|@APK_URL@|$apk_url|g" "$notes"
+          gh release create "tools-$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest --title "OpenCode Infinite tools.11.3 · Extensions + Blender" --notes-file "$notes" OpenCode-Infinite-Tools-arm64.apk OpenCode-Infinite-Tools-arm64.apk.sha256
+  blender:
+    if: inputs.blender
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: ดึงและแพ็ก TUR blender4
+        run: python3 ci/build-blender-payload.py --out dist --cache "$RUNNER_TEMP/debs" --work "$RUNNER_TEMP/payload"
+      - name: ตรวจ payload ของ Blender
+        shell: bash
+        run: |
+          set -euo pipefail
+          archive=dist/blender-4.5-aarch64-android.tar.xz
+          test -s "$archive"
+          ( cd dist && sha256sum -c blender-4.5-aarch64-android.tar.xz.sha256 )
+          tar -tJf "$archive" > "$RUNNER_TEMP/entries.txt"
+          grep -Fx bin/blender-4.5 "$RUNNER_TEMP/entries.txt"
+          grep -Ex 'lib/python3\.[0-9]+/encodings/__init__\.py' "$RUNNER_TEMP/entries.txt"
+          grep -Fx share/blender/4.5/scripts/modules/bpy/__init__.py "$RUNNER_TEMP/entries.txt"
+          if grep -q '^share/blender/4.5/datafiles/studiolights/' "$RUNNER_TEMP/entries.txt"; then
+            echo "studiolights must be pruned" >&2
+            exit 1
+          fi
+          size=$(stat -c %s "$archive")
+          echo "Blender payload $((size / 1048576)) MB"
+          test "$size" -lt 838860800
+          ls -lh dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: blender-4.5-aarch64-android
+          path: dist/blender-4.5-aarch64-android.tar.xz*
+          if-no-files-found: error
+          retention-days: 30
+      - name: อัปโหลด payload ขึ้น release blender-runtime
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag=blender-runtime
+          if ! gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release create "$tag" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease \
+              --title "Blender 4.5 runtime payload" \
+              --notes "On-demand Blender 4.5 for OpenCode Infinite arm64. The asset name is stable: blender-install always fetches blender-4.5-aarch64-android.tar.xz from this tag."
+          fi
+          gh release upload "$tag" dist/blender-4.5-aarch64-android.tar.xz dist/blender-4.5-aarch64-android.tar.xz.sha256 --clobber --repo "$GITHUB_REPOSITORY"
+          gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[] | "\(.name) \(.size)"'

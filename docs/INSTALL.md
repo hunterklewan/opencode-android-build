@@ -4,6 +4,8 @@
 
 - Android 8.0 or newer, arm64 (Pixel 7a used for the shipped build)
 - About 400 MB of free space: the APK plus the extracted native payloads
+- Optional: free space under the app's home for the Blender 4.5 payload
+  (`blender-install`), see [`BLENDER.md`](BLENDER.md)
 
 ## USB
 
