@@ -66,7 +66,7 @@ window.ocWinter = (() => {
     const tempo=[0,20,12,7][t.tempo]||12
     const spacing=[0,220,150,96][t.density]||150
     const animated=t.motion!==false
-    const dust=art(511,617,Array.from({length:Math.round(2600/spacing)},(_,i)=>'<circle cx="'+((i*131+i*i*19)%511)+'" cy="'+((i*79+i*i*37)%617)+'" r="'+(0.55+i%4*.23)+'" fill="white" opacity=".36"/>').join(''))
+    const dust=art(511,617,Array.from({length:Math.round(2600/spacing)},(_,i)=>'<circle cx="'+((i*131+i*i*19)%511)+'" cy="'+((i*79+i*i*37)%617)+'" r="'+(0.55+i%4*.23)+'" fill="white" opacity=".14"/>').join(''))
 
     const live=scope==='body'
     const prefix=live?'body:not(:has(.settings-screen))':scope
@@ -78,14 +78,18 @@ window.ocWinter = (() => {
          (t.bulbs===false&&s.includes('titlebar-tab-item')&&s.endsWith('::after')))return ''
       return prefix+' '+s+'{'+v+'}'
     }
-    const scene=t.scene===false?'':'background:#03101d url("/__oc_winter.webp") center 52% / cover no-repeat!important;color:white!important;'
+    // Fade only the artwork. A mask on the whole title bar would dim the controls too.
+    const scene=t.scene===false?'':'background-color:#010a13!important;background-image:linear-gradient(to bottom,transparent 46%,#010a1326 61%,#010a1399 82%,#010a13 100%),linear-gradient(to right,#010a13,transparent 16%,transparent 88%,#010a13),url("/__oc_winter.webp")!important;background-size:100% 100%,cover,cover!important;background-position:center,center 51%,center 51%!important;background-repeat:no-repeat!important;color:white!important;'
+    const pines=art(84,180,[[0,68,1],[23,8,1.35],[46,95,.77],[67,125,.48]].map(([x,y,k])=>
+      `<path transform="translate(${x} ${y}) scale(${k})" fill="#78acca" opacity=".042" d="M0 0L-10 24L-5 22L-17 43L-8 40L-24 66L-12 61L-29 88L-3 84V103H3V84L29 88L12 61L24 66L8 40L17 43L5 22L10 24Z"/>`).join(''))
+    const trees=t.scene===false?'none':pines
     const edge=t.glow===false?'':'border:1px solid #ff9779!important;box-shadow:inset 0 2px 5px #fff8,inset 0 -3px 6px #ff492344,0 0 13px #f43f3366!important;color:#fff!important;'
-    const night='background:radial-gradient(ellipse at 75% 15%,#061728,transparent 65%),#010a13!important;color:#f4f7ff!important;'
+    const night='background:#010a13!important;color:#f4f7ff!important;'
     const red='background:linear-gradient(#b70615,#520110 75%,#a31114)!important;border:1px solid #dd8046!important;border-radius:12px!important;color:white!important;'
     const field=live?prefix+' [data-slot="session-timeline-scroll"]':scope
     const snowfall=animated&&t.snowfall!==false?
       field+'{isolation:isolate;'+(live?'':'overflow:clip;position:relative')+'}'+
-      field+'::after{content:"";pointer-events:none;position:absolute;inset:-617px 0 0 -32px;z-index:1;background-image:'+dust+';background-size:511px 617px;animation:ocSnow'+spacing+' '+tempo*3+'s linear infinite}'+
+      field+'::after{content:"";pointer-events:none;position:absolute;inset:-617px 0 0;z-index:1;mask-image:linear-gradient(to right,black,transparent 6%,transparent 94%,black);background-image:'+dust+';background-size:511px 617px;animation:ocSnow'+spacing+' '+tempo*3+'s linear infinite}'+
       '@keyframes ocSnow'+spacing+'{to{transform:translate3d(0,617px,0)}}':''
     const motion=animated?'@media(prefers-reduced-motion:no-preference){'+snowfall+
       '@property --oc-amber{syntax:"<color>";inherits:false;initial-value:#ffb333}@property --oc-ivory{syntax:"<color>";inherits:false;initial-value:#fff4ad}'+
@@ -108,7 +112,7 @@ window.ocWinter = (() => {
         'content:"";position:absolute;inset:-14px -3px auto;height:27px;background:'+(t.bow===false?'none':bow)+' center top/42px 23px no-repeat,'+snow+' left bottom/51% 15px no-repeat,'+snow+' right bottom/51% 15px no-repeat;pointer-events:none;')+
       rule(':is(.winter-title,[data-slot="mobile-tabs-trigger"],[data-slot="titlebar-tab-item"][data-active="true"][data-orientation="horizontal"])::after',
         'content:"";position:absolute;inset:auto 4px -14px;height:18px;background-image:'+lights+';background-position:center;background-size:80px 18px;background-repeat:repeat-x;pointer-events:none;')+
-      rule('[data-slot="session-mobile-view-navigation"]','background:#020b15!important;')+
+      rule('[data-slot="session-mobile-view-navigation"]','background:#010a13!important;')+
       rule('[data-slot="session-mobile-view-tabs"] [role="tab"]','background:linear-gradient(#22303d,#010a13)!important;border:1px solid #48525d!important;border-radius:16px 16px 0 0!important;color:#eff5ff!important;')+
       rule('[data-slot="session-mobile-view-tabs"] [role="tab"][aria-selected="true"]','background:'+snow+' center -3px/100% 11px no-repeat,linear-gradient(#e30a18,#60000b 75%,#98010b)!important;border-color:#fc5232!important;box-shadow:0 2px 9px #ff642b99!important;color:white!important;')+
       rule('[data-slot="session-compaction-divider"]','display:flex!important;align-items:center!important;width:100%;height:auto!important;min-height:80px!important;gap:0!important;padding:34px 0 4px!important;overflow:visible!important;background:none;border:0;opacity:1!important;')+
@@ -147,11 +151,10 @@ window.ocWinter = (() => {
       rule('[data-slot="session-activity-chip"]::before','content:"";pointer-events:none;flex:none;width:clamp(58px,16vw,86px);aspect-ratio:5/2;background:'+sleigh+' 0 0/100% 800% no-repeat;')+
       rule('[data-action="composer-attach-file"]',red)+
       rule('[data-action="composer-submit"]',red)+
-      rule('[data-slot="session-timeline-scroll"]','background-image:'+(t.flakes===false?'none':flake)+','+(t.flakes===false?'none':flake)+',radial-gradient(ellipse at 75% 15%,#061728,transparent 65%)!important;background-position:96% 12%,8% 42%,center!important;background-size:25px,21px,cover!important;background-repeat:no-repeat!important;')+
+      rule('[data-slot="session-timeline-scroll"]','background-image:'+trees+','+trees+',radial-gradient(ellipse at 50% 0%,#5783a50a,transparent 42%)!important;background-position:left top,right top,center!important;background-size:min(6%,72px) auto,min(6%,72px) auto,cover!important;background-repeat:no-repeat!important;')+
       (live?'@media(orientation:landscape){'+
-        rule('[data-slot="titlebar-v2"]','min-height:68px!important;height:clamp(68px,10vh,86px)!important;background-size:auto 196%!important;background-position:75% 51%!important;')+
+        rule('[data-slot="titlebar-v2"]','min-height:68px!important;height:clamp(68px,10vh,86px)!important;background-size:100% 100%,calc(clamp(68px,10vh,86px) * 5.88) 196%,auto 196%!important;background-position:center,75% 51%,75% 51%!important;')+
         rule('[data-slot="titlebar-tab-item"][data-orientation="horizontal"]','max-width:100%!important;')+
-        rule('[data-slot="session-timeline-scroll"]','background-image:'+(t.flakes===false?'none':flake)+','+(t.flakes===false?'none':flake)+',radial-gradient(ellipse at top,#081929,transparent 65%)!important;background-size:36px,28px,cover!important;background-position:94% 22%,6% 72%,center!important;')+
         '}':'')
     return css.replaceAll('#010a13',color('night','#010a13')).replaceAll('#ff9779',color('rim','#ff9779'))
       .replaceAll('#b70615',color('ruby','#b70615')).replaceAll('#e30a18',color('ruby','#e30a18'))

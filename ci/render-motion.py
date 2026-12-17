@@ -12,10 +12,10 @@ with sync_playwright() as pw:
     page.set_content('''<!doctype html><meta charset=utf-8><style>
     *{box-sizing:border-box}body{margin:0;background:#020b16;color:white;font:16px Loma,sans-serif}
     header{display:flex;padding-left:16px}button{background:none;color:white;font:inherit}
-    main{padding:12px 18px;text-align:center}p{margin:8px;color:#b4c4d7}
+    main{position:relative;overflow:hidden;min-height:240px;padding:12px 18px;text-align:center}p{margin:8px;color:#b4c4d7}
     </style><header data-slot="titlebar-v2"><button data-slot="mobile-tabs-trigger">คืนหิมะ · P1+P3</button></header>
-    <main><div data-slot="session-compaction-divider" data-state="done"><span data-slot="session-compaction-line"></span><span data-slot="session-compaction-label">บีบอัดแล้ว</span><span data-slot="session-compaction-line"></span></div>
-    <p>การทำงาน</p><button data-slot="session-activity-chip">เอเจนต์ย่อย 3 ตัว　⌃</button></main>''')
+    <main data-slot="session-timeline-scroll"><div data-slot="session-compaction-divider" data-state="done"><span data-slot="session-compaction-line"></span><span data-slot="session-compaction-label">บีบอัดแล้ว</span><span data-slot="session-compaction-line"></span></div>
+    <p style="color:#f4f7ff">ตรวจไฟล์เสร็จแล้วครับ กำลังทดสอบฉากถัดไป</p><button data-slot="session-activity-chip">เอเจนต์ย่อย 3 ตัว　⌃</button></main>''')
     page.add_script_tag(content=(assets/'winter.js').read_text().replace('/__oc_winter.webp',scene))
     page.evaluate("""() => {
       const style=document.head.appendChild(document.createElement('style'))
