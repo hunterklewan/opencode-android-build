@@ -24,6 +24,43 @@ window.ocWinter = (() => {
     return 'radial-gradient(circle at '+x+'px '+(i===1||i===2?11:9)+'px,'+lamp+' 1.6px,transparent 2.6px),radial-gradient(circle at '+x+'px '+(i===1||i===2?11:9)+'px,'+lamp+',transparent 7px)'
   }).join(',')+','+wire
   const bow=art(64,34,'<path fill="url(#g)" d="M29 13L13 31L24 27L27 34L33 16L46 33L47 27L56 30L36 12Z"/><path fill="none" stroke="url(#g)" stroke-width="6" d="M32 13C0 26 4 -16 32 13C63 29 61 -16 32 13Z"/><circle cx="32" cy="13" r="6" fill="url(#g)"/>')
+  // Eight poses share the same artwork. Leave ::after for the live agent count.
+  const sleigh=art(160,64*8,`
+    <defs>
+    <g id="sled">
+      <path d="M6 28Q13 12 27 21L32 41H5Z" fill="#128560"/>
+      <path d="M15 20L23 39M8 29L26 26" stroke="#ffcc58" stroke-width="3"/>
+      <path fill="url(#r)" d="M22 40Q21 22 37 21Q51 22 50 41Z"/>
+      <path fill="#ffbf91" d="M29 13H48V27H29Z"/>
+      <path d="M31 16Q27 29 45 34L51 22L42 23L34 18Z" fill="white"/>
+      <path fill="url(#r)" d="M14 16Q32 -9 48 13L30 18Q30 8 14 16"/>
+      <path d="M29 16L48 13" stroke="white" stroke-width="5" stroke-linecap="round"/>
+      <circle cx="15" cy="16" r="4" fill="white"/><circle cx="44" cy="18" r="1.7"/>
+      <path d="M36 32L49 35L59 28" fill="none" stroke="#f72d34" stroke-width="8" stroke-linecap="round"/>
+      <circle cx="59" cy="28" r="4" fill="#114937"/>
+      <path d="M16 49L21 56M52 49L46 56M5 56H62Q76 54 71 49" stroke="url(#g)" stroke-width="3" fill="none"/>
+      <path d="M2 31Q19 41 47 38Q61 38 65 31Q76 29 70 37L59 49Q54 53 19 50Q9 48 2 31" fill="url(#r)" stroke="#ffce60" stroke-width="2"/>
+      <path d="M33 38L35 43L41 44L35 46L33 51L31 46L25 44L31 43Z" fill="#ffe599"/>
+    </g>
+    <g id="buck">
+      <path d="M135 18Q124 10 125 3M129 13L118 9L116 5M136 18L137 6L143 3M137 10L132 6" fill="none" stroke="#ffd184" stroke-width="3" stroke-linecap="round"/>
+      <path fill="#f9eee0" d="M96 32Q84 32 84 24L99 28Z"/>
+      <path fill="#c3793c" d="M91 37Q91 22 113 27Q127 30 131 18L125 12L136 15Q143 11 147 21L155 22Q155 30 139 28L130 41Q121 47 98 43Z"/>
+      <path d="M136 24L126 42L135 39L141 28Z" fill="#fff0d7"/>
+      <path d="M126 26L137 33" stroke="#eb1a28" stroke-width="5"/>
+      <circle cx="137" cy="34" r="3" fill="#ffdf74"/><circle cx="142" cy="20" r="2"/><circle cx="154" cy="23" r="4" fill="#ff332d"/>
+      <path d="M107 26L108 44" stroke="#8e2011" stroke-width="5"/>
+      <circle cx="108" cy="34" r="3" fill="#ffd276"/>
+    </g></defs>`+
+    Array.from({length:8},(_,i)=>{
+      const phase=i*Math.PI/4, lift=3*Math.cos(phase)
+      const legs=[100,122,100,122].map((x,j)=>{
+        const fore=j%2, a=phase+(j>1?Math.PI:0)+(fore?0:1)
+        const reach=Math.sin(a)*13, bend=(fore?1:-1)*5
+        return `<path d="M${x} 38l${reach*.6+bend} 9l${reach*.6-bend} ${6+Math.cos(a)*4}" fill="none" stroke="${j<2?'#854822':'#e49b57'}" stroke-width="5" stroke-linecap="round"/>`
+      }).join('')
+      return `<g transform="translate(0 ${i*64})"><use href="#sled"/><path d="M59 28Q86 48 130 ${29+lift}" stroke="#ffd579" stroke-width="1.6" fill="none"/><g transform="translate(0 ${lift})">${legs}<use href="#buck"/></g></g>`
+    }).join(''))
   return (scope,t={})=>{
     const color=(key,def)=>/^#[0-9a-f]{6}$/i.test(t[key])?t[key]:def
     const tempo=[0,20,12,7][t.tempo]||12
@@ -53,6 +90,8 @@ window.ocWinter = (() => {
     const motion=animated?'@media(prefers-reduced-motion:no-preference){'+snowfall+
       '@property --oc-amber{syntax:"<color>";inherits:false;initial-value:#ffb333}@property --oc-ivory{syntax:"<color>";inherits:false;initial-value:#fff4ad}'+
       '@keyframes ocGlow{0%,100%{--oc-ivory:#fff8be;--oc-amber:#9f441350}50%{--oc-ivory:#c25c1855;--oc-amber:#ffca52}}'+
+      '@keyframes ocGallop{to{background-position:0 100%}}@keyframes ocFloat{0%,100%{transform:translateY(1px)}50%{transform:translateY(-2px)}}'+
+      rule('[data-slot="session-activity-chip"]::before','animation:ocGallop '+tempo/15+'s steps(8,jump-none) infinite,ocFloat '+tempo/7.5+'s ease-in-out infinite;')+
       '@keyframes ocBell{0%,50%,100%{transform:translateX(-50%) rotate(0)}7%{transform:translateX(-50%) rotate(-16deg)}16%{transform:translateX(-50%) rotate(15deg)}25%{transform:translateX(-50%) rotate(-10deg)}33%{transform:translateX(-50%) rotate(7deg)}42%{transform:translateX(-50%) rotate(-3deg)}}'+
       rule(':is(.winter-title,[data-slot="mobile-tabs-trigger"],[data-slot="titlebar-tab-item"][data-active="true"])::after','animation:ocGlow '+tempo/6+'s ease-in-out infinite')+
       rule('[data-slot="session-compaction-label"]::before','transform-origin:50% 22%;animation:ocBell '+tempo/3+'s ease-in-out infinite')+
@@ -104,7 +143,8 @@ window.ocWinter = (() => {
       rule('[data-component="markdown"] li::marker','color:#4bd268!important;')+
       rule('[data-component="markdown"] :not(pre)>code','background:#142538!important;color:#fff!important;border-radius:6px;')+
       rule('[data-slot="session-compaction-line"]','background:repeating-linear-gradient(135deg,#b50a15 0 7px,#fff 7px 14px)!important;height:6px!important;')+
-      rule('[data-slot="session-activity-chip"]','background:linear-gradient(#233040,#06111e)!important;color:#fff!important;border:1px solid #485462!important;')+
+      rule('[data-slot="session-activity-chip"]','display:inline-flex;align-items:center;gap:6px;max-width:100%;min-height:44px;padding:5px 12px!important;background:radial-gradient(ellipse at 25% 100%,#22496a,transparent 65%),linear-gradient(#122438,#040b18)!important;color:#fff!important;border:1px solid #cf984d!important;box-shadow:inset 0 0 0 2px #071120,inset 0 0 0 3px #ffcd7630;border-radius:14px!important;')+
+      rule('[data-slot="session-activity-chip"]::before','content:"";pointer-events:none;flex:none;width:clamp(58px,16vw,86px);aspect-ratio:5/2;background:'+sleigh+' 0 0/100% 800% no-repeat;')+
       rule('[data-action="composer-attach-file"]',red)+
       rule('[data-action="composer-submit"]',red)+
       rule('[data-slot="session-timeline-scroll"]','background-image:'+(t.flakes===false?'none':flake)+','+(t.flakes===false?'none':flake)+',radial-gradient(ellipse at 75% 15%,#061728,transparent 65%)!important;background-position:96% 12%,8% 42%,center!important;background-size:25px,21px,cover!important;background-repeat:no-repeat!important;')+
