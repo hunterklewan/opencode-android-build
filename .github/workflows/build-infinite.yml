@@ -224,6 +224,10 @@ jobs:
 
           ---
 
+          ## tools.11.26
+          - เพิ่มเลื่อนกวางที่ปุ่มเอเจนต์ย่อย ไฟสลับสี และกระดิ่งเคลื่อนไหว ปิดได้ในพรีเซ็ตคริสต์มาส
+          - ปรับกรอบเชลล์ ความคิด และป้ายบีบอัด ไล่สีฉากหมู่บ้านและจำกัดหิมะไว้ริมจอเพื่อให้อ่านง่าย
+
           ## tools.11.25
           - ปรับกรอบความคิดและแถว Shell เพิ่มระยะเหนือกระดิ่งและใบฮอลลี่ที่ป้ายบีบอัด ปรับหัวแอปและของขวัญสำหรับแท็บเล็ตทั้งสองแนว
 
@@ -342,7 +346,7 @@ jobs:
           EOF
           apk_url="https://github.com/$GITHUB_REPOSITORY/releases/download/tools-$GITHUB_RUN_ID/OpenCode-Infinite-Tools-arm64.apk"
           sed -i "s|@APK_URL@|$apk_url|g" "$notes"
-          gh release create "tools-$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest --title "OpenCode Infinite tools.11.25 · Winter theme" --notes-file "$notes" OpenCode-Infinite-Tools-arm64.apk OpenCode-Infinite-Tools-arm64.apk.sha256
+          gh release create "tools-$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest --title "OpenCode Infinite tools.11.26 · Winter animations" --notes-file "$notes" OpenCode-Infinite-Tools-arm64.apk OpenCode-Infinite-Tools-arm64.apk.sha256
   blender:
     if: inputs.blender
     runs-on: ubuntu-latest
