@@ -157,15 +157,28 @@ fun InfiniteBar(ui: InfiniteUi, controller: InfiniteController, onReloadUi: () -
         }
         StatusLine(ui)
         val wide = config.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE
-        if (gifts && (!wide || config.screenHeightDp >= 700) &&
+        if (gifts && (!wide || (config.screenHeightDp >= 700 && config.screenWidthDp >= 800)) &&
             config.screenHeightDp > 540 && !WindowInsets.isImeVisible) {
-            androidx.compose.foundation.Image(
-                painter = androidx.compose.ui.res.painterResource(ai.opencode.infinite.R.drawable.winter_gifts),
-                contentDescription = null,
-                contentScale = if (wide) androidx.compose.ui.layout.ContentScale.FillBounds else androidx.compose.ui.layout.ContentScale.FillWidth,
-                alignment = Alignment.BottomCenter,
-                modifier = Modifier.fillMaxWidth().height(if (wide) 44.dp else (config.screenWidthDp * 0.116f).coerceIn(36f,84f).dp)
-            )
+            val bank = androidx.compose.ui.res.painterResource(ai.opencode.infinite.R.drawable.winter_gifts)
+            if (wide) {
+                androidx.compose.foundation.layout.Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    for (edge in listOf(Alignment.BottomStart, Alignment.BottomEnd)) {
+                        androidx.compose.foundation.Image(
+                            painter = bank, contentDescription = null,
+                            contentScale = androidx.compose.ui.layout.ContentScale.FillWidth,
+                            alignment = edge,
+                            modifier = Modifier.width(390.dp).height(52.dp)
+                        )
+                    }
+                }
+            } else {
+                androidx.compose.foundation.Image(
+                    painter = bank, contentDescription = null,
+                    contentScale = androidx.compose.ui.layout.ContentScale.FillWidth,
+                    alignment = Alignment.BottomCenter,
+                    modifier = Modifier.fillMaxWidth().height((config.screenWidthDp * 0.13f).coerceIn(36f,110f).dp)
+                )
+            }
         }
     }
     }
