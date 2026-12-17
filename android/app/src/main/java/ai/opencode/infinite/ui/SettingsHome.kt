@@ -18,8 +18,9 @@ internal enum class SettingsPage(val label:String, val detail:String, val icon:I
     Home("ตั้งค่า", "OpenCode Infinite", Icons.Outlined.Settings),
     Extensions("Extensions", "เชื่อมต่อ MCP · เพิ่ม Plugins และ Skills", Icons.Outlined.Extension),
     Watch("Agent Watchdog", "งานเบื้องหลัง · Godot · ตั้งเวลาหยุดทดสอบ", Icons.Outlined.MonitorHeart),
-    Media("เสียงและภาพ", "ไมค์ภาษาไทย · จับจอ · RuStudio", Icons.Outlined.Mic),
+    Media("เสียงและภาพ", "ไมค์ · รูปภาพและวิดีโอ · RuStudio", Icons.Outlined.Mic),
     Tools("ไฟล์และเครื่องมือ", "พื้นที่จัดเก็บ · Terminal · Shizuku", Icons.Outlined.Folder),
+    Cleanup("ตรวจไฟล์ชั่วคราว", "รวมคำแนะนำทุกแชต · รอยืนยัน", Icons.Outlined.FactCheck),
     Network("การเชื่อมต่อ", "Rotation · WARP · Advanced · Providers", Icons.Outlined.Tune)
 }
 internal var settingsPage by mutableStateOf(SettingsPage.Home)

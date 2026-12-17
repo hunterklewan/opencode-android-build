@@ -523,6 +523,7 @@ private fun SettingsSheet(ui: InfiniteUi, controller: InfiniteController, onRequ
     ExtensionSettings(page==SettingsPage.Extensions)
     VisionSettings(page==SettingsPage.Media)
     if(page==SettingsPage.Tools) DevicePanel(onRequestStorage)
+    if(page==SettingsPage.Cleanup) CleanupPanel(controller)
     if(page==SettingsPage.Network) {
         Text("Rotation", color = Pal.text, fontSize = 13.sp, fontWeight = FontWeight.Medium)
         Spacer(Modifier.height(8.dp))

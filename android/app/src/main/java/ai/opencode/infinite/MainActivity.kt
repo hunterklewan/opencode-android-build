@@ -332,6 +332,7 @@ private fun App(controller: InfiniteController) {
     // The JS bridge is visible to every frame. A per-WebView nonce, injected only into the main
     // frame's script, keeps a remote iframe from calling native code (the origin check would pass,
     // because it sees the top-level URL).
+    val videoStream = remember(webGeneration) { VideoStream() }
     val bridgeNonce = remember(webGeneration) { BridgeNonce.create() }
     val routeBridge: RouteBridge = remember(webGeneration) {
         RouteBridge(
@@ -393,7 +394,15 @@ private fun App(controller: InfiniteController) {
                 }
             }
             webViewClient = object : WebViewClient() {
+                override fun shouldInterceptRequest(view:WebView, request:android.webkit.WebResourceRequest):android.webkit.WebResourceResponse? {
+                    if(WebRoutes.isServerPage(request.url.toString(), ServerManager.currentPort()) &&
+                        WebRoutes.isServerPage(currentPage.get(),ServerManager.currentPort())) {
+                        return videoStream.serve(request)
+                    }
+                    return null
+                }
                 override fun onPageStarted(view: WebView, url: String, favicon: android.graphics.Bitmap?) {
+                    videoStream.clear()
                     super.onPageStarted(view, url, favicon)
                     // `currentPage` is what the download bridge checks; it must be updated even for
                     // a remote URL so a page that is not the local app cannot write files.
@@ -470,6 +479,19 @@ private fun App(controller: InfiniteController) {
                             !WebRoutes.isServerPage(view.url.orEmpty(), ServerManager.currentPort())) return true
                         val id = url.lastPathSegment ?: return true
                         startVoice(view, id)
+                        return true
+                    }
+                    if(url.scheme=="opencode-video") {
+                        val id=url.lastPathSegment.orEmpty()
+                        if(request.hasGesture() && id.matches(Regex("[a-zA-Z0-9-]{8,64}")) &&
+                            WebRoutes.isServerPage(view.url.orEmpty(), ServerManager.currentPort())) {
+                            openChatFile(context,url.getQueryParameter("path").orEmpty(),url.getQueryParameter("dir").orEmpty()) { file ->
+                                if(viewAlive.get() && WebRoutes.isServerPage(view.url.orEmpty(),ServerManager.currentPort())) {
+                                    val src=videoStream.grant(file)
+                                    view.evaluateJavascript("window.ocPlayVideo?.('$id','$src')",null)
+                                }
+                            }
+                        }
                         return true
                     }
                     if (url.scheme == "opencode-file") {
@@ -550,6 +572,7 @@ private fun App(controller: InfiniteController) {
     DisposableEffect(view) {
         viewRef.set(view)
         onDispose {
+            videoStream.clear()
             viewAlive.set(false)
             localRecording = false
             voiceRequest.set(null)

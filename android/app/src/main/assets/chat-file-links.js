@@ -32,7 +32,7 @@
     blender:"blend blend1 blend2", python:"py pyw ipynb", roblox:"rbxl rbxlx rbxm rbxmx luau", lua:"lua",
     "3d":"glb gltf obj fbx stl dae", rust:"rs", javascript:"js jsx cjs mjs", typescript:"ts tsx",
     kotlin:"kt kts", markdown:"md mdx", android:"apk aab", zip:"zip tar gz xz 7z rar",
-    video:"mp4 mov mkv webm avi", audio:"mp3 wav ogg flac m4a", console:"sh bash zsh", database:"sql db sqlite",
+    video:"mp4 m4v mov mkv webm avi", audio:"mp3 wav ogg flac m4a", console:"sh bash zsh", database:"sql db sqlite",
     font:"otf ttf woff woff2", json:"json jsonc", pdf:"pdf", css:"css", html:"html htm", java:"java",
     yaml:"yml yaml", toml:"toml", xml:"xml", cpp:"cpp h hpp cc c"
   })) for (const ext of exts.split(" ")) types[ext]=name;
@@ -145,4 +145,136 @@
   });
   document.querySelectorAll(markdown).forEach(update);
   observer.observe(document.body, { subtree: true, childList: true, characterData: true });
+})();
+
+(() => {
+  if (window.ocPlayVideo) return;
+  const css=document.createElement("style");
+  css.textContent=`
+    .oc-movie{display:block;width:min(100%,360px);padding:0;border-radius:14px;overflow:hidden;background:#11151b;color:#eff4fc;margin:8px 0;border:1px solid #334155}
+    .oc-movie button{border:0;cursor:pointer;font:inherit;color:inherit;background:transparent;padding:10px}
+    .oc-movie .oc-start{display:flex;align-items:center;justify-content:center;width:100%;min-height:112px;font-size:30px;background:linear-gradient(140deg,#202e46,#111827)}
+    .oc-movie video{display:block;width:100%;max-height:44vh;background:black}
+    .oc-movie .oc-controls{display:flex;align-items:center;gap:4px;padding:0 6px;font-size:13px}
+    .oc-movie .oc-name{min-width:0;flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;padding:5px}
+    .oc-movie button[aria-pressed=true]{color:#72b6ff;background:#163453;border-radius:9px}
+    dialog.oc-movie{margin:auto;width:96vw;max-width:96vw;max-height:96vh}
+    dialog.oc-movie::backdrop{background:#000e}
+    dialog.oc-movie video{max-height:80vh;width:100%}`;
+  document.head.append(css);
+  let active=null, pending=null;
+  function reset() {
+    if(!active) return;
+    const {card,video,start,controls,dialog}=active;
+    active=null;
+    video.pause();
+    video.removeAttribute("src");
+    video.load();
+    dialog?.close();
+    dialog?.remove();
+    video.remove();
+    controls.remove();
+    start.hidden=false;
+    start.style.display="";
+  }
+  function button(label,title,handler) {
+    const b=document.createElement("button");
+    b.type="button";b.textContent=label;b.title=title;b.setAttribute("aria-label",title);
+    b.onclick=e=>{e.preventDefault();e.stopPropagation();if(e.isTrusted)handler();};
+    return b;
+  }
+  window.ocPlayVideo=(id,src)=>{
+    if(!pending || pending.id!==id || !pending.card.isConnected || pending.page!==location.href) return;
+    reset();
+    const {card,start,name}=pending;
+    pending=null;
+    const video=document.createElement("video");
+    video.controls=true;video.playsInline=true;video.preload="metadata";
+    video.setAttribute("controlslist","nofullscreen nodownload");
+    const controls=document.createElement("span");
+    controls.className="oc-controls";
+    const loop=button("↻","เล่นวน",()=>{video.loop=!video.loop;loop.setAttribute("aria-pressed",String(video.loop));});
+    const expand=button("⛶","ขยายหรือย่อ",()=>{
+      if(active?.dialog) { active.dialog.close(); return; }
+      const dialog=document.createElement("dialog");
+      dialog.className="oc-movie";
+      active.dialog=dialog;
+      const playing=!video.paused;
+      document.body.append(dialog);
+      dialog.append(video,controls);
+      expand.textContent="ย่อ";
+      dialog.onclose=()=>{
+        if(active?.dialog!==dialog) return;
+        const resume=!video.paused;
+        active.dialog=null;
+        card.append(video,controls);
+        expand.textContent="⛶";
+        dialog.remove();
+        if(resume) video.play().catch(()=>{});
+      };
+      dialog.showModal();
+      if(playing) video.play().catch(()=>{});
+    });
+    const caption=document.createElement("span");
+    caption.className="oc-name";caption.textContent=name;
+    controls.append(caption,loop,expand,button("×","ปิดวิดีโอ",reset));
+    active={card,video,start,controls};
+    start.style.display="none";
+    card.append(video,controls);
+    video.onerror=()=>{
+      if(active?.video!==video) return;
+      reset();
+      start.textContent="เปิดคลิปไม่ได้ · แตะพาธเพื่อเปิดด้วยแอปอื่น";
+      start.style.fontSize="13px";
+    };
+    video.src=src;
+    video.play().catch(()=>{});
+  };
+  function mount(anchor,path,dir) {
+    if(!anchor.parentElement || anchor.closest(".oc-movie") || !/\.(mp4|webm|m4v)$/i.test(path)) return;
+    if(anchor.nextElementSibling?.classList.contains("oc-movie")) return;
+    const card=document.createElement("span");
+    card.className="oc-movie";
+    const name=path.split("/").pop();
+    const start=button("▶","เล่น "+name,()=>{
+      const id=crypto.randomUUID();
+      pending={id,card,start,name,page:location.href};
+      location.href="opencode-video://play/"+id+"?path="+encodeURIComponent(path)+"&dir="+encodeURIComponent(dir);
+    });
+    card.append(start);start.className="oc-start";
+    anchor.after(card);
+  }
+  function scan(root) {
+    for(const a of root.querySelectorAll('a[data-oc-icon="video"]')) {
+      const url=new URL(a.href);
+      if(url.protocol==="opencode-file:") mount(a,url.searchParams.get("path")||"",url.searchParams.get("dir")||"");
+    }
+    for(const item of root.querySelectorAll('[data-component="tool-part-wrapper"],[data-component="tool-output"]')) {
+      if(item.querySelector("[data-oc-marker],.oc-movie")) continue;
+      const match=item.textContent.match(/OC_VIDEO:\s*(\/[^\n\r`]+?\.(?:mp4|webm|m4v))(?=\s|$|["'`])/i);
+      if(!match) continue;
+      const a=document.createElement("a");
+      a.dataset.ocMarker="";a.dataset.ocFile="";
+      a.textContent=match[1].split("/").pop();
+      a.href="opencode-file://open?path="+encodeURIComponent(match[1]);
+      a.style.color="#69aafa";
+      item.append(a);
+      mount(a,match[1],"");
+    }
+  }
+  let scheduled=false;
+  const observer=new MutationObserver(changes=>{
+    if(active && !active.card.isConnected) reset();
+    if(scheduled || !changes.some(c=>c.type==="attributes" ? c.target.dataset.ocIcon==="video" :
+      c.type==="characterData" ? c.target.data.includes("OC_VIDEO:") :
+      Array.from(c.addedNodes).some(n=> n.nodeType===1 ?
+        n.matches('a[data-oc-icon="video"],[data-component="tool-part-wrapper"]') ||
+        n.querySelector('a[data-oc-icon="video"],[data-component="tool-part-wrapper"]') ||
+        n.textContent?.includes("OC_VIDEO:") : n.textContent?.includes("OC_VIDEO:")))) return;
+    scheduled=true;
+    requestAnimationFrame(()=>{ scheduled=false;scan(document); });
+  });
+  observer.observe(document.body,{childList:true,subtree:true,characterData:true,attributes:true,attributeFilter:["data-oc-icon"]});
+  window.addEventListener("pagehide",reset);
+  scan(document);
 })();

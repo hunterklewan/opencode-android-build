@@ -19,7 +19,7 @@ import java.io.File
 
 class ChatFileProvider : FileProvider()
 
-internal fun openChatFile(context: Context, path: String, directory: String) {
+internal fun openChatFile(context: Context, path: String, directory: String, video:((File)->Unit)?=null) {
     val activity = context as? ComponentActivity ?: return
     fun note(message: String) = Toast.makeText(context, message, Toast.LENGTH_LONG).show()
     activity.lifecycleScope.launch {
@@ -53,6 +53,11 @@ internal fun openChatFile(context: Context, path: String, directory: String) {
         if(!file.exists()) return@launch note("ไม่พบไฟล์หรือเข้าโฟลเดอร์ไม่ได้ · $file")
         if(!file.canRead()) return@launch note("ไม่มีสิทธิ์อ่าน · $file")
         val ext=file.extension.lowercase()
+        if(video!=null) {
+            if(!file.isFile || ext !in listOf("mp4","webm","m4v")) return@launch note("รองรับ MP4, M4V และ WebM")
+            video(file)
+            return@launch
+        }
         val mime=MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext)
             ?: if(ext in listOf("gd","tscn","tres","godot","lua","luau","kt","md","py","rs")) "text/plain" else "application/octet-stream"
         fun external() {

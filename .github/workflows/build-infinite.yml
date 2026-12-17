@@ -178,6 +178,7 @@ jobs:
           for key in OPENSSL_CONF GIT_EXEC_PATH GIT_CONFIG_NOSYSTEM OPENCODE_CHECK_ZIP; do
             grep -aFq "$key" "$RUNNER_TEMP/code.dex"
           done
+          unzip -p "$out" assets/chat-file-links.js | cmp - android/app/src/main/assets/chat-file-links.js
           unzip -p "$out" assets/vision.py | cmp - android/app/src/main/assets/vision.py
           unzip -p "$out" assets/chat-voice.js | cmp - android/app/src/main/assets/chat-voice.js
           node --check android/app/src/main/assets/chat-voice.js
@@ -211,6 +212,12 @@ jobs:
           ติดตั้งทับแอปเดิมได้เลย **ไม่ต้องถอน** เพราะเซ็นด้วยคีย์เดิม
 
           ---
+
+          ## tools.11.9
+
+          - อ่าน MP4, WebM และ M4V จากไฟล์เดิม แตะเล่น เลื่อนเวลา วนซ้ำ และขยายในแชต
+          - Settings → ตรวจไฟล์ชั่วคราว นับเซสชันก่อนกดถาม ใช้โควตาของโมเดลตามการตั้งค่าของแต่ละแชต
+          - สร้างแชตรายงานเท่านั้น ไม่มีคำสั่งลบไฟล์
 
           ## tools.11.8
 
@@ -275,7 +282,7 @@ jobs:
           EOF
           apk_url="https://github.com/$GITHUB_REPOSITORY/releases/download/tools-$GITHUB_RUN_ID/OpenCode-Infinite-Tools-arm64.apk"
           sed -i "s|@APK_URL@|$apk_url|g" "$notes"
-          gh release create "tools-$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest --title "OpenCode Infinite tools.11.8 · Extensions + Godot Watchdog" --notes-file "$notes" OpenCode-Infinite-Tools-arm64.apk OpenCode-Infinite-Tools-arm64.apk.sha256
+          gh release create "tools-$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest --title "OpenCode Infinite tools.11.9 · Inline video + session audit" --notes-file "$notes" OpenCode-Infinite-Tools-arm64.apk OpenCode-Infinite-Tools-arm64.apk.sha256
   blender:
     if: inputs.blender
     runs-on: ubuntu-latest

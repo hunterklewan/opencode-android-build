@@ -40,4 +40,19 @@ class RecoveryPolicyTest {
         assertFalse(ok(size=null))
         assertFalse(ok(samples=1))
     }
+    @Test fun cleanupProtectsSourceAndFinalOutput() {
+        assertTrue(disposableCandidate("/project/tmp/frame.png"))
+        assertFalse(disposableCandidate("/project/tmp/main.gd"))
+        assertFalse(disposableCandidate("/project/tmp/asset.blend"))
+        assertFalse(disposableCandidate("/project/render.mp4"))
+        assertFalse(disposableCandidate("/project/art/texture.png"))
+    }
+    @Test fun mediaSeeking() {
+        assertEquals(0L..99L,ai.opencode.infinite.videoRange(null,100))
+        assertEquals(10L..99L,ai.opencode.infinite.videoRange("bytes=10-",100))
+        assertEquals(95L..99L,ai.opencode.infinite.videoRange("bytes=-5",100))
+        assertEquals(12L..15L,ai.opencode.infinite.videoRange("bytes=12-15",100))
+        assertNull(ai.opencode.infinite.videoRange("bytes=101-",100))
+        assertNull(ai.opencode.infinite.videoRange("bytes=9-4",100))
+    }
 }

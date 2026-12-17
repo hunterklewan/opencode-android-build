@@ -68,7 +68,7 @@ internal fun VisionSettings(visible:Boolean) {
     if(!visible) return
     Spacer(Modifier.height(16.dp))
     Text("ภาพในแชต · MCP", color = Pal.text)
-    ToggleRow("แสดงภาพจากเครื่องมือ", preview) { preview = it }
+    ToggleRow("แสดงภาพและวิดีโอจากเครื่องมือ", preview) { preview = it }
     if (preview) {
         ToggleRow("จับจอผ่าน Shizuku", screen) { screen = it }
         ToggleRow("เปิดแอป แตะ ปัด และย้อนกลับ", control) { control = it }
