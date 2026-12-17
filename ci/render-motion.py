@@ -34,8 +34,11 @@ with sync_playwright() as pw:
       const header = '<div data-component="reasoning-part"><button style="text-align:left" data-slot="collapsible-trigger"><span data-slot="context-tool-group-title">ความคิด　6 วินาที</span></button></div>'
       const demo=document.createElement('section')
       demo.style='margin:18px 0;text-align:left;display:grid;gap:12px'
-      demo.innerHTML=header+'<div data-component="collapsed-tool-group"><div data-component="collapsible"><button data-slot="collapsible-trigger" aria-expanded="true">ใช้ 2 เชลล์ ▴</button><div data-component="context-tool-group-list"><div data-slot="context-tool-group-item">'+header+'</div><div data-slot="context-tool-group-item">เชลล์　python3 verify.py</div><div data-slot="context-tool-group-item">เชลล์　git status</div></div></div></div>'
+      demo.innerHTML=header+'<div data-component="collapsed-tool-group"><div data-component="collapsible"><button data-slot="collapsible-trigger" aria-expanded="true">ใช้ 2 เชลล์ ▴</button><div data-component="context-tool-group-list"><div data-slot="context-tool-group-item">'+header+'</div><div data-slot="context-tool-group-item"><span data-slot="basic-tool-tool-title">&gt;_ เชลล์</span>　python3 verify.py</div><div data-slot="context-tool-group-item"><div data-kind="tool-error-card"><span data-slot="basic-tool-tool-title">⚠ เชลล์ ล้มเหลว</span>　python3 check.py</div></div></div></div></div>'
       document.querySelector('main').append(demo)
+      const [normal,failed]=demo.querySelectorAll('[data-slot=basic-tool-tool-title]')
+      if(!getComputedStyle(normal).backgroundImage.includes('rgb(8, 119, 71)') ||
+         getComputedStyle(failed).backgroundColor!=='rgb(83, 19, 24)') throw Error('missing shell badges')
       for(const el of [demo.firstChild, demo.querySelector('[aria-expanded]'),demo.querySelector('[data-component=context-tool-group-list]'),document.querySelector('[data-slot=session-activity-chip]')]){
         if(getComputedStyle(el).borderRadius!=='12px')throw Error('uneven outer corners')
       }
