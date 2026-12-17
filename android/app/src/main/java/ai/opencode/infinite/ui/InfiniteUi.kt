@@ -1,6 +1,8 @@
 package ai.opencode.infinite.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -95,10 +97,42 @@ val InfiniteModes = listOf(
     ModeEntry("NONE", "None"),
 )
 
+private val WinterBar = androidx.compose.runtime.staticCompositionLocalOf { false }
+
+@Composable
+private fun winterSelected(): Boolean {
+    val context = LocalContext.current
+    val store = remember(context) { context.getSharedPreferences("designer",0) }
+    fun read() = runCatching {
+        org.json.JSONObject(store.getString("theme","{}") ?: "{}").optString("preset") == "winter"
+    }.getOrDefault(false)
+    var selected by remember(store) { mutableStateOf(read()) }
+    androidx.compose.runtime.DisposableEffect(store) {
+        val listener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+            if (key == "theme") selected = read()
+        }
+        store.registerOnSharedPreferenceChangeListener(listener)
+        selected = read()
+        onDispose { store.unregisterOnSharedPreferenceChangeListener(listener) }
+    }
+    return selected
+}
+
+@Composable
+private fun Modifier.winterSurface(active: Boolean = false): Modifier {
+    if (!WinterBar.current) return this
+    val stops = if (active) listOf(Color(0xFFDF251F),Color(0xFF71000B))
+        else listOf(Color(0xFF202C39),Color(0xFF060F1A))
+    return background(androidx.compose.ui.graphics.Brush.verticalGradient(stops))
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun InfiniteBar(ui: InfiniteUi, controller: InfiniteController, onReloadUi: () -> Unit) {
-    Column(Modifier.fillMaxWidth().background(Pal.bgDeep)) {
+    val winter = winterSelected()
+    val config = androidx.compose.ui.platform.LocalConfiguration.current
+    androidx.compose.runtime.CompositionLocalProvider(WinterBar provides winter) {
+    Column(Modifier.fillMaxWidth().background(if(winter) Color(0xFF010812) else Pal.bgDeep)) {
         HorizontalDivider(thickness = 0.5.dp, color = Pal.borderMuted)
         Row(
             Modifier.fillMaxWidth().padding(start = 12.dp, end = 8.dp, top = 6.dp),
@@ -120,6 +154,17 @@ fun InfiniteBar(ui: InfiniteUi, controller: InfiniteController, onReloadUi: () -
             MoreMenu(ui, controller, onReloadUi)
         }
         StatusLine(ui)
+        if (winter && config.orientation == android.content.res.Configuration.ORIENTATION_PORTRAIT &&
+            config.screenHeightDp > 540 && !WindowInsets.isImeVisible) {
+            androidx.compose.foundation.Image(
+                painter = androidx.compose.ui.res.painterResource(ai.opencode.infinite.R.drawable.winter_gifts),
+                contentDescription = null,
+                contentScale = androidx.compose.ui.layout.ContentScale.FillWidth,
+                alignment = Alignment.BottomCenter,
+                modifier = Modifier.fillMaxWidth().height((config.screenWidthDp * 0.116f).coerceIn(36f,84f).dp)
+            )
+        }
+    }
     }
 }
 
@@ -129,11 +174,11 @@ private fun MoreMenu(ui: InfiniteUi, controller: InfiniteController, onReloadUi:
     Box {
         Surface(
             color = Pal.layer2,
-            shape = RoundedCornerShape(6.dp),
+            shape = RoundedCornerShape(if (WinterBar.current) 16.dp else 6.dp),
             onClick = { open = true },
             modifier = Modifier.height(32.dp),
         ) {
-            Box(Modifier.padding(horizontal = 10.dp), contentAlignment = Alignment.Center) {
+            Box(Modifier.winterSurface().padding(horizontal = 10.dp), contentAlignment = Alignment.Center) {
                 val watch by AgentWatch.state.collectAsState()
                 Text(if (watch.rows.any { it.alert }) "Options ⚠" else "Options", color = Pal.text, fontSize = 12.sp)
             }
@@ -243,12 +288,12 @@ private fun ModeGroup(ui: InfiniteUi, controller: InfiniteController) {
 private fun ModeChip(label: String, active: Boolean, disabled: Boolean, onClick: () -> Unit) {
     Surface(
         color = if (active) Pal.layer3 else Pal.layer2,
-        shape = RoundedCornerShape(6.dp),
+        shape = RoundedCornerShape(if (WinterBar.current) 16.dp else 6.dp),
         onClick = onClick,
         enabled = !disabled,
         modifier = Modifier.height(28.dp),
     ) {
-        Box(Modifier.padding(horizontal = 10.dp), contentAlignment = Alignment.Center) {
+        Box(Modifier.winterSurface(active).padding(horizontal = 10.dp), contentAlignment = Alignment.Center) {
             Text(
                 label,
                 color = if (disabled) Pal.faint else if (active) Pal.text else Pal.muted,
@@ -263,12 +308,12 @@ private fun ModeChip(label: String, active: Boolean, disabled: Boolean, onClick:
 private fun BarButton(label: String, modifier: Modifier = Modifier, enabled: Boolean = true, onClick: () -> Unit) {
     Surface(
         color = Pal.layer2,
-        shape = RoundedCornerShape(6.dp),
+        shape = RoundedCornerShape(if (WinterBar.current) 16.dp else 6.dp),
         onClick = onClick,
         enabled = enabled,
         modifier = modifier.height(32.dp),
     ) {
-        Box(Modifier.padding(horizontal = 8.dp), contentAlignment = Alignment.Center) {
+        Box(Modifier.winterSurface().padding(horizontal = 8.dp), contentAlignment = Alignment.Center) {
             Text(
                 label,
                 color = if (enabled) Pal.text else Pal.faint,
@@ -282,12 +327,12 @@ private fun BarButton(label: String, modifier: Modifier = Modifier, enabled: Boo
 private fun AutoRotateButton(on: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
     Surface(
         color = Pal.layer2,
-        shape = RoundedCornerShape(6.dp),
+        shape = RoundedCornerShape(if (WinterBar.current) 16.dp else 6.dp),
         onClick = onClick,
         modifier = modifier.height(32.dp),
     ) {
         Row(
-            Modifier.fillMaxWidth(),
+            Modifier.fillMaxWidth().winterSurface(),
             horizontalArrangement = Arrangement.Center,
             verticalAlignment = Alignment.CenterVertically,
         ) {

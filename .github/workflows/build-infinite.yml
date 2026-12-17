@@ -222,6 +222,9 @@ jobs:
 
           ---
 
+          ## tools.11.22
+          คริสต์มาส · คืนหิมะ เพิ่มโบ ไฟ แท็บหิมะ กระดิ่งและแถบควบคุม Android แนวนอนลดความสูงหัวแชทและซ่อนฉากของขวัญ
+
           ## tools.11.21
           AI Designer เลือกภาพแล้วเปิดส่งภาพให้โมเดลที่รองรับภาพเพื่อออกแบบลายเวกเตอร์บนแชทและช่องพิมพ์ ใช้เซสชันชั่วคราว
 
@@ -328,7 +331,7 @@ jobs:
           EOF
           apk_url="https://github.com/$GITHUB_REPOSITORY/releases/download/tools-$GITHUB_RUN_ID/OpenCode-Infinite-Tools-arm64.apk"
           sed -i "s|@APK_URL@|$apk_url|g" "$notes"
-          gh release create "tools-$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest --title "OpenCode Infinite tools.11.21 · Christmas Village and reference patterns" --notes-file "$notes" OpenCode-Infinite-Tools-arm64.apk OpenCode-Infinite-Tools-arm64.apk.sha256
+          gh release create "tools-$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest --title "OpenCode Infinite tools.11.22 · Christmas Village portrait and landscape" --notes-file "$notes" OpenCode-Infinite-Tools-arm64.apk OpenCode-Infinite-Tools-arm64.apk.sha256
   blender:
     if: inputs.blender
     runs-on: ubuntu-latest

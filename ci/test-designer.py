@@ -41,14 +41,28 @@ for(const width of [1000,600]){
   q('#general').click()
   check(!q('#oc-design') && q('#original').offsetHeight,'restore')
 }
+const portrait=matchMedia('(orientation:portrait)').matches
+document.querySelector('.settings').remove()
+document.body.insertAdjacentHTML('beforeend','<header data-slot="titlebar-v2"><button data-slot="mobile-tabs-trigger">Title</button></header><div data-slot="session-timeline-scroll"><div data-slot="user-message-text">message</div></div><form data-component="composer"></form>')
+if(portrait)document.body.insertAdjacentHTML('beforeend','<div data-slot="session-mobile-view-tabs"><button role="tab" aria-selected="true">Session</button></div>')
+window.ocTheme({preset:'winter'})
+const head=q('header')
+check(getComputedStyle(head).backgroundImage.includes('winter.webp'),'header image')
+check(portrait?head.offsetHeight>=78:head.offsetHeight<=64,'orientation')
+check(getComputedStyle(q('button'),'::before').pointerEvents==='none','ornaments')
+check(getComputedStyle(q('form')).backgroundImage.includes('svg'),'composer')
+check(portrait?getComputedStyle(q('[role=tab]')).backgroundImage.includes('svg'):!q('[role=tab]'),'tabs')
+window.ocTheme({})
+check(getComputedStyle(head).backgroundImage==='none','restore live')
 document.title='DESIGNER_OK'
 </script>"""
 with tempfile.TemporaryDirectory() as tmp:
     page = Path(tmp, 'settings.html')
     page.write_text(fixture.replace('/__oc_winter.webp',(assets/'winter.webp').absolute().as_uri()))
-    html = subprocess.check_output([
-        'google-chrome', '--headless', '--no-sandbox', '--disable-gpu',
-        '--user-data-dir=' + tmp, '--window-size=1280,800', '--dump-dom', page.as_uri()
-    ], text=True, timeout=45)
-    if '<title>DESIGNER_OK</title>' not in html:
-        raise RuntimeError(html.split('<title>')[-1][:100])
+    for viewport in ['1280,800', '800,1280']:
+        html = subprocess.check_output([
+            'google-chrome', '--headless', '--no-sandbox', '--disable-gpu',
+            '--user-data-dir=' + tmp, '--window-size='+viewport, '--dump-dom', page.as_uri()
+        ], text=True, timeout=45)
+        if '<title>DESIGNER_OK</title>' not in html:
+            raise RuntimeError(html.split('<title>')[-1][:100])
