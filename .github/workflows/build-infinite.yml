@@ -180,7 +180,9 @@ jobs:
           done
           unzip -p "$out" assets/chat-file-links.js | cmp - android/app/src/main/assets/chat-file-links.js
           unzip -p "$out" assets/vision.py | cmp - android/app/src/main/assets/vision.py
+          unzip -p "$out" assets/activity-hide.js | cmp - android/app/src/main/assets/activity-hide.js
           unzip -p "$out" assets/chat-voice.js | cmp - android/app/src/main/assets/chat-voice.js
+          node --check android/app/src/main/assets/activity-hide.js
           node --check android/app/src/main/assets/chat-voice.js
           sha256sum "$out" > "$out.sha256"
       - uses: actions/upload-artifact@v4
@@ -212,6 +214,9 @@ jobs:
           ติดตั้งทับแอปเดิมได้เลย **ไม่ต้องถอน** เพราะเซ็นด้วยคีย์เดิม
 
           ---
+
+          ## tools.11.16
+          แตะ ซ่อน ข้างเอเจนต์ย่อย แล้วกด แสดงคืน ในเมนูเดียวกันได้ ซ่อนเฉพาะในหน้าที่เปิดอยู่ รีโหลดเพื่อคืนทั้งหมด สถานะงานบนเซิร์ฟเวอร์และประวัติยังคงเดิม
 
           ## tools.11.15
           ไมค์ฟังต่อหลังจบประโยค แสดงคำระหว่างพูดเมื่อบริการรองรับ แตะไมค์อีกครั้งเพื่อหยุด แตะชื่อเสียงใน Markdown เพื่อเล่น รองรับ assets และ res:// ในโปรเจกต์ Godot ใต้ workspace
@@ -301,7 +306,7 @@ jobs:
           EOF
           apk_url="https://github.com/$GITHUB_REPOSITORY/releases/download/tools-$GITHUB_RUN_ID/OpenCode-Infinite-Tools-arm64.apk"
           sed -i "s|@APK_URL@|$apk_url|g" "$notes"
-          gh release create "tools-$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest --title "OpenCode Infinite tools.11.15 · Continuous dictation and Markdown audio" --notes-file "$notes" OpenCode-Infinite-Tools-arm64.apk OpenCode-Infinite-Tools-arm64.apk.sha256
+          gh release create "tools-$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest --title "OpenCode Infinite tools.11.16 · Hide and restore subagent rows" --notes-file "$notes" OpenCode-Infinite-Tools-arm64.apk OpenCode-Infinite-Tools-arm64.apk.sha256
   blender:
     if: inputs.blender
     runs-on: ubuntu-latest

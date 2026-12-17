@@ -463,6 +463,7 @@ private fun App(controller: InfiniteController) {
                     super.onPageFinished(view, url)
                     if (WebRoutes.isServerPage(url, ServerManager.currentPort())) {
                         view.evaluateJavascript(context.assets.open("chat-voice.js").bufferedReader().use { it.readText() }, null)
+                        view.evaluateJavascript(context.assets.open("activity-hide.js").bufferedReader().use { it.readText() }, null)
                         view.evaluateJavascript(context.assets.open("chat-file-links.js").bufferedReader().use { it.readText() }, null)
                     }
                     // This WebView resolves viewport units (100vh/100dvh) against a zero-height
