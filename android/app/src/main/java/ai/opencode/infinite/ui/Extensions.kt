@@ -23,7 +23,7 @@ import org.json.JSONObject
 
 private fun entries(s: String) = s.lines().map { it.trim() }.filter { it.isNotEmpty() }.distinct()
 
-private fun extensions(paths: String, plugins: String, servers: String): JSONObject {
+internal fun extensions(paths: String, plugins: String, servers: String): JSONObject {
     require(paths.length + plugins.length + servers.length < 16000)
     val result = JSONObject()
     val dirs = entries(paths)

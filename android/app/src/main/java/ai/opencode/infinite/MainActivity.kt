@@ -77,6 +77,7 @@ import ai.opencode.infinite.ui.InfiniteBar
 import ai.opencode.infinite.ui.InfiniteSheet
 import ai.opencode.infinite.ui.Pal
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
     private val controller = InfiniteController()
@@ -282,6 +283,25 @@ private fun App(controller: InfiniteController) {
     // fail closed. Keep the current URL in a plain atomic instead and update it from the main thread.
     val currentPage = remember { java.util.concurrent.atomic.AtomicReference<String?>(null) }
     val viewRef = remember { java.util.concurrent.atomic.AtomicReference<WebView?>(null) }
+    val importer=remember { ai.opencode.infinite.ui.ExtensionImport(context) }
+    val importScope=androidx.compose.runtime.rememberCoroutineScope()
+    fun importAction(action:()->String) {
+        if(importer.busy) return
+        importer.busy=true
+        importScope.launch {
+            val data=kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                val message=runCatching(action).getOrElse { "ทำรายการไม่ได้ ลองตรวจไฟล์และเซิร์ฟเวอร์อีกครั้ง" }
+                importer.result(message)
+            }
+            importer.busy=false
+            val target=viewRef.get() ?: return@launch
+            if(WebRoutes.isServerPage(target.url.orEmpty(),ServerManager.currentPort()))
+                target.evaluateJavascript("window.ocImportResult?.($data)",null)
+        }
+    }
+    val importPicker=rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { files ->
+        importAction { if(files.isEmpty()) "" else importer.attach(files) }
+    }
     val voiceRequest = remember { java.util.concurrent.atomic.AtomicReference<Pair<WebView, String>?>(null) }
     var localRecording by remember { mutableStateOf(false) }
     fun insertVoice(words: String) {
@@ -462,6 +482,24 @@ private fun App(controller: InfiniteController) {
                     if (!request.isForMainFrame) return false
                     val url = request.url
                     if (url.scheme == "opencode-settings") {
+                        if(request.hasGesture() && !importer.busy && WebRoutes.isServerPage(view.url.orEmpty(),ServerManager.currentPort())) {
+                            when(url.host) {
+                                "attach" -> runCatching { importPicker.launch(arrayOf("*/*")) }.onFailure { importAction { "เปิดตัวเลือกไฟล์ไม่ได้" } }
+                                "remove" -> importAction { importer.remove(url.lastPathSegment.orEmpty().toInt()) }
+                                "analyze" -> importAction { importer.analyze() }
+                                "install" -> {
+                                    val ids=url.lastPathSegment.orEmpty().split(",").mapNotNull { it.toIntOrNull() }.toSet()
+                                    val summary=importer.summary(ids)
+                                    if(summary.isNotBlank()) {
+                                        android.app.AlertDialog.Builder(context).setTitle("ติดตั้งส่วนขยายที่เลือก?")
+                                            .setMessage(summary)
+                                            .setPositiveButton("ติดตั้ง") { _,_ -> importAction { importer.install(ids) } }
+                                            .setNegativeButton("ยกเลิก") { _,_ -> importAction { "" } }
+                                            .setOnCancelListener { importAction { "" } }.show()
+                                    } else importAction { "กรุณาเลือกรายการใหม่" }
+                                }
+                            }
+                        }
                         if (url.host == "extensions" && request.hasGesture() &&
                             WebRoutes.isServerPage(view.url.orEmpty(), ServerManager.currentPort())) {
                             ai.opencode.infinite.ui.initialExtensionTab = when(url.lastPathSegment) {
@@ -485,7 +523,7 @@ private fun App(controller: InfiniteController) {
                         val id=url.lastPathSegment.orEmpty()
                         if(request.hasGesture() && id.matches(Regex("[a-zA-Z0-9-]{8,64}")) &&
                             WebRoutes.isServerPage(view.url.orEmpty(), ServerManager.currentPort())) {
-                            openChatFile(context,url.getQueryParameter("path").orEmpty(),url.getQueryParameter("dir").orEmpty()) { file ->
+                            openChatFile(context,url.getQueryParameter("path").orEmpty(),url.getQueryParameter("dir").orEmpty(),view.url.orEmpty()) { file ->
                                 if(viewAlive.get() && WebRoutes.isServerPage(view.url.orEmpty(),ServerManager.currentPort())) {
                                     val src=videoStream.grant(file)
                                     view.evaluateJavascript("window.ocPlayVideo?.('$id','$src')",null)
@@ -496,7 +534,7 @@ private fun App(controller: InfiniteController) {
                     }
                     if (url.scheme == "opencode-file") {
                         if (request.hasGesture() && WebRoutes.isServerPage(view.url.orEmpty(), ServerManager.currentPort())) {
-                            openChatFile(context, url.getQueryParameter("path").orEmpty(), url.getQueryParameter("dir").orEmpty())
+                            openChatFile(context, url.getQueryParameter("path").orEmpty(), url.getQueryParameter("dir").orEmpty(),view.url.orEmpty())
                         }
                         return true
                     }

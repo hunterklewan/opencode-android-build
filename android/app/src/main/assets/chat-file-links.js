@@ -117,14 +117,70 @@
       button.type = "button";
       button.dataset.ocAddExtension = "";
       button.textContent = "＋ เพิ่มส่วนขยาย";
-      button.style.cssText = "align-self:flex-start;border-radius:12px;padding:9px 14px;margin:4px 0 12px;color:#70b4ff;background:#568df321;font-size:14px;cursor:pointer";
-      button.onclick = event => {
-        if (!event.isTrusted) return;
-        const triggers = Array.from(tabs.querySelectorAll('[role="tab"]'));
-        const index = triggers.findIndex(el => el.getAttribute("aria-selected")==="true" || el.hasAttribute("data-selected"));
-        location.href = "opencode-settings://extensions/" + (["mcps","plugins","skills"][index] || "mcps");
+      button.style.cssText = "align-self:flex-start;border-radius:12px;padding:9px 14px;margin:4px 0 12px;color:#70b4ff;background:#568df321;font:inherit;cursor:pointer";
+      const panel=document.createElement("section");
+      panel.style.cssText="font:inherit;overflow:auto;max-height:420px;flex-shrink:0;overflow-wrap:anywhere";
+      panel.hidden=true;
+      tabs.before(button,panel);
+      const make=(parent,tag,label)=>{
+        const el=document.createElement(tag);
+        el.textContent=label;
+        el.style.font="inherit";
+        parent.append(el);
+        return el;
       };
-      tabs.before(button);
+      const send=(action,message)=>{
+        if(button.disabled) return;
+        button.disabled=true;
+        panel.hidden=false;
+        panel.replaceChildren();
+        make(panel,"div",message).setAttribute("role","status");
+        window.ocImportResult=render;
+        location.href="opencode-settings://"+action;
+      };
+      function render({rows,message}) {
+        button.disabled=false;
+        panel.hidden=!message && !rows.length;
+        panel.replaceChildren();
+        make(panel,"div",message).setAttribute("role","status");
+        const selected=[];
+        const action=(parent,label,run)=>{
+          const el=make(parent,"button",label);
+          el.type="button";
+          el.style.cssText="font:inherit;color:#70b4ff;padding:8px;cursor:pointer";
+          el.onclick=e=>{ if(e.isTrusted) run(); };
+        };
+        rows.forEach(({source,kind,title,detail},i)=>{
+          const row=make(panel,"div","");
+          row.style.cssText="border-bottom:1px solid #8884;padding:8px 0";
+          const label=make(row,"label","");
+          if(!["doc","error"].includes(kind)) {
+            const check=make(label,"input","");
+            check.type="checkbox";
+            selected.push([i,check]);
+          }
+          make(label,"span"," "+source+" · "+(kind==="doc"?"รอวิเคราะห์":kind==="error"?title:kind+" · "+title));
+          action(row,"เอาออก",()=>send("remove/"+i,"กำลังเอาออก"));
+          if(detail) {
+            const more=make(row,"details","");
+            make(more,"summary","ตรวจเนื้อหาทักษะ");
+            make(more,"div",detail).style.whiteSpace="pre-wrap";
+          }
+        });
+        if(rows.some(r=>r.kind==="doc")) {
+          make(panel,"div","ส่งเนื้อหาไฟล์ข้อความให้โมเดล OpenCode เพื่อสร้างทักษะ ใช้โควตาโมเดล โปรดตรวจว่าไม่มีความลับ");
+          action(panel,"วิเคราะห์ด้วย AI",()=>send("analyze","กำลังวิเคราะห์ไฟล์ทีละรายการ…"));
+        }
+        if(selected.length) {
+          make(panel,"div","เลือกเฉพาะรายการที่เชื่อถือได้ ปลั๊กอินรันโค้ดได้และ MCP ติดต่อเซิร์ฟเวอร์ภายนอก");
+          action(panel,"ติดตั้งที่เลือก",()=>{
+            const ids=selected.filter(([,box])=>box.checked).map(([i])=>i);
+            if(ids.length) send("install/"+ids.join(","),"กำลังตรวจรายการ…");
+            else panel.querySelector('[role=status]').textContent="เลือกรายการที่จะติดตั้งก่อน";
+          });
+        }
+      }
+      button.onclick=event=>{ if(event.isTrusted) send("attach","เลือกไฟล์ข้อความหรือ JSON ได้หลายไฟล์"); };
     }
   }
   extensionActions(document);
