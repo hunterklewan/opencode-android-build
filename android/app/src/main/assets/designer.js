@@ -5,6 +5,16 @@
     size:['ตัวอักษร · px',16,13,24], radius:['มุมโค้ง · px',16,0,32],
     gap:['ระยะย่อหน้า · px',10,0,24], speed:['เลื่อนและจางเข้า · ms',180,0,600]
   }
+  function pattern(t,scope){
+    if(!Array.isArray(t.motif))return ''
+    const paths=t.motif.slice(0,12).filter(p=>/^#[a-f0-9]{6}$/i.test(p.color)&&/^[Mm][MmLlHhVvQqCcZz0-9., -]{2,419}$/.test(p.d))
+      .map(p=>'<path fill="'+p.color+'" d="'+p.d+'"/>').join('')
+    if(!paths)return ''
+    const svg='<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 110 110"><g transform="translate(5 5)" opacity=".21">'+paths+'</g></svg>'
+    const tile='background-image:url("data:image/svg+xml,'+encodeURIComponent(svg)+'")!important;background-size:94px 94px!important;background-repeat:repeat!important;'
+    return (scope==='body'?'body [data-slot="session-timeline-scroll"]':scope)+'{'+tile+'background-color:#06121e!important;color:white!important}'+
+      scope+' [data-component="composer"]{'+tile+'background-size:60px 60px!important}'
+  }
   function css(t,scope) {
     const rule=(sel,key,prop,unit='')=>{
       const value=t[key]
@@ -14,7 +24,7 @@
     }
     const msg=':is([data-component="markdown"],[data-slot="user-message-text"])'
     const box=':is([data-component="composer"],[data-slot="user-message-text"])'
-    return (t.preset==='winter'?window.ocWinter(scope):'')+rule('[data-component="markdown"] a','accent','color')+
+    return (t.preset==='winter'?window.ocWinter(scope):'')+pattern(t,scope)+rule('[data-component="markdown"] a','accent','color')+
       rule('[data-slot="user-message-text"]','bubble','background-color')+
       rule('[data-component="composer"]','panel','background-color')+
       rule(box,'radius','border-radius','px')+rule(msg,'size','font-size','px')+
@@ -75,7 +85,9 @@
     <footer data-component=composer>ถามอะไรก็ได้…<br><br>＋　♩　Boss ﹀　　　 ↑</footer></div>
     <b>ภาพอ้างอิง</b><div id=pics style="display:flex;overflow:auto;gap:6px;margin:8px 0"></div>
     <input hidden type=file multiple accept="image/*" id=files><button id=attach>＋ แนบภาพ</button>
-    <small>เลือกหนึ่งภาพเพื่อส่งเฉพาะชุดสีให้ AI · แตะซ้ำเพื่อเลิกเลือก</small>
+    <label style="display:block;margin:8px 0"><input type=checkbox id=vision> ส่งภาพที่เลือกให้ AI วาดลายใหม่</label>
+    <small>ต้องใช้โมเดลที่รับภาพได้ · หากไม่เปิดจะส่งเฉพาะสี</small>
+    <button hidden id=clearPattern>เอาลาย AI ออก</button>
     </div><div class=card><b>คุยกับ AI</b><select aria-label="โมเดล"></select>
     <output aria-live=polite></output><textarea maxlength=1200 rows=2 placeholder="เช่น ลิงก์สีม่วง กล่องมน เลื่อนเข้าเบา ๆ"></textarea>
     <div class=line><button id=models>โหลดโมเดล</button><button id=ask class=primary>ลองปรับ ↗</button></div>
@@ -94,6 +106,7 @@
     function paint(){
       $('#winter').setAttribute('aria-pressed',String(draft.preset==='winter'))
       $('#winter').textContent=draft.preset==='winter'?'✓ คริสต์มาส · แตะเพื่อปิดของตกแต่ง':'❄　คริสต์มาส · คืนหิมะ'
+      $('#clearPattern').hidden=!draft.motif
       preview.textContent=css(original?saved:draft,'#oc-design .demo')
       $('#compare').textContent=original?'ดูแบบใหม่':'ดูแบบเดิม'
     }
@@ -116,11 +129,12 @@
       }
       paint()
     }
+    $('#clearPattern').onclick=()=>{snapshot();delete draft.motif;render()}
     function thumbs(){
       $('#pics').replaceChildren()
       for(const pic of images){
         const b=document.createElement('button'),img=new Image()
-        img.src=pic.thumb;b.append(img,pic===picked?'✓ ชุดสี':'ภาพ '+(images.indexOf(pic)+1))
+        img.src=pic.thumb;b.append(img,pic===picked?'✓ เลือกแล้ว':'ภาพ '+(images.indexOf(pic)+1))
         b.style.borderBottom='4px solid '+pic.colors[0]
         b.onclick=()=>{picked=pic===picked?null:pic;thumbs()}
         $('#pics').append(b)
@@ -134,7 +148,13 @@
         if(images.length>=6){log('รองรับ 6 ภาพต่อครั้ง');break}
         try{
           if(file.size>12*1024*1024||!/^image\/(png|jpeg|webp)$/.test(file.type))throw Error()
-          const bmp=await createImageBitmap(file,{resizeWidth:96,resizeHeight:72})
+          const bmp=await createImageBitmap(file)
+          const scale=Math.min(1,768/Math.max(bmp.width,bmp.height))
+          const ref=document.createElement('canvas')
+          ref.width=Math.max(1,Math.round(bmp.width*scale));ref.height=Math.max(1,Math.round(bmp.height*scale))
+          ref.getContext('2d').drawImage(bmp,0,0,ref.width,ref.height)
+          const image=ref.toDataURL('image/jpeg',0.78)
+          ref.width=ref.height=1
           const c=document.createElement('canvas');c.width=96;c.height=72
           const ctx=c.getContext('2d');ctx.drawImage(bmp,0,0,96,72);bmp.close()
           const data=ctx.getImageData(0,0,96,72).data,freq=new Map()
@@ -145,7 +165,7 @@
           }
           const colors=[...freq.keys()].sort((a,b)=>freq.get(b)-freq.get(a)).slice(0,6)
           if(!colors.length)throw Error()
-          picked={colors,thumb:c.toDataURL()};images.push(picked);thumbs()
+          picked={image,colors,thumb:c.toDataURL()};images.push(picked);thumbs()
         }catch{log('อ่านภาพไม่ได้ ใช้ PNG, JPG หรือ WebP ไม่เกิน 12 MB')}
       }
     }
@@ -155,6 +175,7 @@
     }
     function winter(){
       snapshot()
+      delete draft.motif
       Object.assign(draft,{preset:'winter',accent:'#ffcf83',bubble:'#38141c',panel:'#280d18',radius:16,speed:200})
       render()
       log('❄ คริสต์มาส · หมู่บ้านหิมะและแสงทอง · ใช้ในเครื่อง')
@@ -166,7 +187,9 @@
     function send(action){
       if(pending)return
       if(original&&action==='save'){log('กดดูแบบใหม่ก่อนยืนยัน');return}
-      const request=$('textarea').value.trim()
+      const withImage=action==='ask'&&$('#vision').checked
+      if(withImage&&!picked){log('เลือกภาพก่อนส่ง');return}
+      const request=$('textarea').value.trim()||(withImage?'ออกแบบธีมและลายใหม่ตามภาพ':'')
       if(action==='ask'&&!request){log('พิมพ์คำสั่งก่อน');return}
       if(action==='ask'&&!picked&&/^(?:ช่วย|ขอ|ปรับ|เปลี่ยน|ทำ|ให้|เป็น|แบบ|โทน|ธีม|ตรีม|สี|\s)*(?:คริสต์?มาส|คริสมาส|christmas|xmas)(?:หน่อย|ที|ครับ|ค่ะ|นะ|ด้วย|\s)*$/i.test(request)){
         winter()
@@ -174,7 +197,7 @@
         return
       }
       if(action==='ask')log('คุณ · '+request+(picked?' · ภาพ '+(images.indexOf(picked)+1):''))
-      pending={action,ticket:Date.now(),theme:{...draft},request,palette:picked?.colors.join(',')||'',model:models.value?JSON.parse(models.value):null}
+      pending={action,image:withImage?picked.image:undefined,ticket:Date.now(),theme:{...draft},request,palette:picked?.colors.join(',')||'',model:models.value?JSON.parse(models.value):null}
       for(const el of root.querySelectorAll('button,input,textarea,select'))el.disabled=el.id!=='leave'||action==='save'
       log(action==='ask'?'กำลังออกแบบ…':action==='save'?'กำลังบันทึก…':'กำลังอ่านรายชื่อ…')
       timer=setTimeout(()=>{unlock();log('หมดเวลารอ ลองอีกครั้ง')},action==='ask'?140000:20000)
@@ -191,7 +214,7 @@
         for(const m of res.models)models.add(new Option(m.name+' · '+m.providerID,JSON.stringify(m)))
         log('พบ '+res.models.length+' โมเดล')
       }
-      if(res.patch){snapshot();Object.assign(draft,res.patch);render();log(res.reply||'ตรวจตัวอย่างก่อนยืนยัน');$('textarea').value=''}
+      if(res.patch){snapshot();if(res.patch.motif)delete draft.preset;Object.assign(draft,res.patch);render();log(res.reply||'ตรวจตัวอย่างก่อนยืนยัน');$('textarea').value=''}
       if(res.saved){window.ocTheme(res.saved);draft={...res.saved};original=false;render();log('✓ ใช้ธีมแล้ว')}
     }
     models.add(new Option('ค่าเริ่มต้นของ OpenCode',''))
