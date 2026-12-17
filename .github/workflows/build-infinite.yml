@@ -224,6 +224,9 @@ jobs:
 
           ---
 
+          ## tools.11.25
+          - ปรับกรอบความคิดและแถว Shell เพิ่มระยะเหนือกระดิ่งและใบฮอลลี่ที่ป้ายบีบอัด ปรับหัวแอปและของขวัญสำหรับแท็บเล็ตทั้งสองแนว
+
           ## tools.11.24
           AI Designer สร้าง 8 ชิ้นจากพรีเซ็ต ภาพ หรือคำสั่ง แสดงผลทีละชุดพร้อมรายการตรวจสอบ สูงสุด 3 คำขอ ปิดตัวเลือกนี้เพื่อใช้ครั้งเดียว ล็อก สร้างซ้ำ และเก็บได้ 12 พรีเซ็ตในเครื่อง
 
@@ -339,7 +342,7 @@ jobs:
           EOF
           apk_url="https://github.com/$GITHUB_REPOSITORY/releases/download/tools-$GITHUB_RUN_ID/OpenCode-Infinite-Tools-arm64.apk"
           sed -i "s|@APK_URL@|$apk_url|g" "$notes"
-          gh release create "tools-$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest --title "OpenCode Infinite tools.11.24 · Live theme studio" --notes-file "$notes" OpenCode-Infinite-Tools-arm64.apk OpenCode-Infinite-Tools-arm64.apk.sha256
+          gh release create "tools-$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest --title "OpenCode Infinite tools.11.25 · Winter theme" --notes-file "$notes" OpenCode-Infinite-Tools-arm64.apk OpenCode-Infinite-Tools-arm64.apk.sha256
   blender:
     if: inputs.blender
     runs-on: ubuntu-latest
