@@ -87,12 +87,19 @@ jobs:
           grep -F 'MAX_PTY_RING_BYTES: usize = 512' "$src/src/main.rs"
           sed -i '/^name = "opencode-pty"$/!b;n;s/2.4.2/2.4.6/' "$src/Cargo.lock"
           rustup target add aarch64-linux-android
+          cargo test --manifest-path android/assist/Cargo.toml
           export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$ANDROID_HOME/ndk/27.3.13750724/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android26-clang"
           export CARGO_PROFILE_RELEASE_LTO=fat CARGO_PROFILE_RELEASE_CODEGEN_UNITS=1
           export RUSTFLAGS="-C link-arg=-Wl,-z,max-page-size=16384"
           cargo build --locked --release --target aarch64-linux-android --manifest-path "$src/Cargo.toml" --target-dir "$src/target"
           cp "$src/target/aarch64-linux-android/release/opencode-pty" "$pty"
           readelf -h "$pty" | grep AArch64
+          cargo build --locked --release --target aarch64-linux-android --manifest-path android/assist/Cargo.toml
+          assist=android/app/src/main/jniLibs/arm64-v8a/liboc_assist.so
+          cp android/assist/target/aarch64-linux-android/release/liboc_assist.so "$assist"
+          readelf -h "$assist" | grep AArch64
+          readelf -Ws "$assist" | grep Java_ai_opencode_infinite_runtime_Assist_check
+          stat -c 'Rust helper size %s' "$assist"
           grep -F 'PROTOCOL_VERSION: u32 = 9' web/packages/process-daemon/src/protocol.rs
           bash -n android/app/src/main/assets/oc-check
       - name: บิลด์ APK
@@ -163,6 +170,7 @@ jobs:
           unzip -p "$out" assets/device/rish | grep -F RISH_APPLICATION_ID=com.oc.inf
           unzip -p "$out" assets/device/rish_shizuku.dex | cmp - android/app/src/main/assets/device/rish_shizuku.dex
           "$ANDROID_HOME/build-tools/34.0.0/aapt" dump permissions "$out" | grep MANAGE_EXTERNAL_STORAGE
+          unzip -p "$out" lib/arm64-v8a/liboc_assist.so | cmp - android/app/src/main/jniLibs/arm64-v8a/liboc_assist.so
           unzip -p "$out" lib/arm64-v8a/libocpty.so | cmp - android/app/src/main/jniLibs/arm64-v8a/libocpty.so
           unzip -p "$out" assets/oc-check | grep -F 'probe opencode-pty --version'
           unzip -p "$out" assets/oc-check | grep -F 'probe unzip -p'
@@ -203,6 +211,13 @@ jobs:
           ติดตั้งทับแอปเดิมได้เลย **ไม่ต้องถอน** เพราะเซ็นด้วยคีย์เดิม
 
           ---
+
+          ## tools.11.8
+
+          - Options → Extensions แยกแท็บ MCP, Plugins, Skills เลือกโฟลเดอร์และดูรายการที่เซิร์ฟเวอร์โหลด
+          - Settings แบ่งเป็น 5 หมวด พร้อมปุ่มย้อนกลับ
+          - Agent Watchdog → Auto Recovery → หยุด Godot Headless ที่ทดสอบค้าง ปิดไว้ตั้งแต่เริ่ม
+          - ใช้ Rust สำหรับตรวจรูปแบบและจำแนกคำสั่งทดสอบ แจ้งเตือนอย่างเดียวในโหมด Safe
 
           ## tools.11.7
 
@@ -260,7 +275,7 @@ jobs:
           EOF
           apk_url="https://github.com/$GITHUB_REPOSITORY/releases/download/tools-$GITHUB_RUN_ID/OpenCode-Infinite-Tools-arm64.apk"
           sed -i "s|@APK_URL@|$apk_url|g" "$notes"
-          gh release create "tools-$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest --title "OpenCode Infinite tools.11.7 · Chat file viewer + icons" --notes-file "$notes" OpenCode-Infinite-Tools-arm64.apk OpenCode-Infinite-Tools-arm64.apk.sha256
+          gh release create "tools-$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest --title "OpenCode Infinite tools.11.8 · Extensions + Godot Watchdog" --notes-file "$notes" OpenCode-Infinite-Tools-arm64.apk OpenCode-Infinite-Tools-arm64.apk.sha256
   blender:
     if: inputs.blender
     runs-on: ubuntu-latest

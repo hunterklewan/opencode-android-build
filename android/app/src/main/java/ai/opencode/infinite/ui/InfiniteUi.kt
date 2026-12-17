@@ -169,14 +169,24 @@ private fun MoreMenu(ui: InfiniteUi, controller: InfiniteController, onReloadUi:
                 text = { Text("Agent Watchdog", color = Pal.accent, fontSize = 13.sp) },
                 onClick = {
                     open = false
+                    settingsPage = SettingsPage.Watch
                     AgentWatch.expanded.value = true
                     if (AgentWatch.mode.value != "Off") AgentWatch.refresh()
                     controller.openSheet(Sheet.Settings)
                 },
             )
             DropdownMenuItem(
-                text = { Text("Settings", color = Pal.text, fontSize = 13.sp) },
+                text = { Text("Extensions",color=Pal.accent,fontSize=13.sp) },
                 onClick = {
+                    open=false
+                    settingsPage=SettingsPage.Extensions
+                    controller.openSheet(Sheet.Settings)
+                },
+            )
+            DropdownMenuItem(
+                text = { Text("Settings · ตั้งค่า", color = Pal.text, fontSize = 13.sp) },
+                onClick = {
+                    settingsPage = SettingsPage.Home
                     open = false
                     controller.openSheet(Sheet.Settings)
                 },
@@ -345,16 +355,20 @@ fun InfiniteSheet(ui: InfiniteUi, controller: InfiniteController, onRequestStora
                 val meta = when (ui.sheet) {
                     Sheet.Status -> "Connection" to
                         "What works on this device. Fix connection tries the routes in order and leaves the best one in place."
-                    Sheet.Settings -> "Settings" to "Connection and appearance. Basic has what most people need."
+                    Sheet.Settings -> settingsPage.label to settingsPage.detail
                     Sheet.Agents -> "Auto JB" to
                         "Paste the jailbreak prompt here, turn Auto JB on, and every request carries it as AGENTS.md. Presets stay on this device."
                     Sheet.Providers -> "Providers" to
                         "DeepAI signs in with an API key. OmniRoute accepts a local or remote OpenAI-compatible URL and its key."
                     Sheet.None -> "" to ""
                 }
-                SheetHeader(meta.first, meta.second) { controller.closeSheet() }
+                val nested=ui.sheet==Sheet.Settings && settingsPage!=SettingsPage.Home
+                androidx.activity.compose.BackHandler(enabled=nested) { settingsPage=SettingsPage.Home }
+                SheetHeader(meta.first, meta.second, nested) { controller.closeSheet() }
+                val scroll=rememberScrollState()
+                LaunchedEffect(ui.sheet,settingsPage) { scroll.scrollTo(0) }
                 Column(
-                    Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 16.dp),
+                    Modifier.fillMaxWidth().verticalScroll(scroll).padding(horizontal = 16.dp).padding(bottom = 16.dp),
                 ) {
                     when (ui.sheet) {
                         Sheet.Status -> StatusSheet(ui, controller)
@@ -370,17 +384,18 @@ fun InfiniteSheet(ui: InfiniteUi, controller: InfiniteController, onRequestStora
 }
 
 @Composable
-private fun SheetHeader(title: String, subtitle: String, onClose: () -> Unit) {
+private fun SheetHeader(title: String, subtitle: String, nested:Boolean=false, onClose: () -> Unit) {
     Row(
         Modifier.fillMaxWidth().padding(start = 20.dp, end = 12.dp, top = 16.dp, bottom = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        if(nested) TextButton(onClick={ settingsPage=SettingsPage.Home }) { Text("‹ กลับ",color=Pal.accent) }
         Column(Modifier.weight(1f)) {
             Text(title, color = Pal.text, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
             Spacer(Modifier.height(3.dp))
             Text(subtitle, color = Pal.faint, fontSize = 12.sp, lineHeight = 16.sp)
         }
-        TextButton(onClick = onClose) { Text("Close", color = Pal.muted) }
+        TextButton(onClick = onClose) { Text("ปิด", color = Pal.muted) }
     }
     HorizontalDivider(thickness = 0.5.dp, color = Pal.borderMuted)
     Spacer(Modifier.height(12.dp))
@@ -508,77 +523,81 @@ private fun SettingsSheet(ui: InfiniteUi, controller: InfiniteController, onRequ
     var autoResumeGoal by remember(ui.settingsSaveRevision) { mutableStateOf(opts.optBoolean("autoResumeGoal")) }
     var warpEngine by remember(ui.settingsSaveRevision) { mutableStateOf(opts.optString("warpEngine", "auto")) }
 
-    WatchPanel()
-    VoiceSetting()
-    ExtensionSettings()
-    VisionSettings()
-    DevicePanel(onRequestStorage)
-    Text("Rotation", color = Pal.text, fontSize = 13.sp, fontWeight = FontWeight.Medium)
-    Spacer(Modifier.height(8.dp))
-    Text("Changes in Rotation, WARP engine and Advanced fields apply after Save.", color = Pal.muted, fontSize = 11.sp)
-    ToggleRow("Fast rotation", fast) { fast = it }
-    ToggleRow("Rotate forever", rotateForever) { rotateForever = it }
-    ToggleRow("Resume the session after a limit", autoResumeGoal) { autoResumeGoal = it }
-    Spacer(Modifier.height(8.dp))
-    DarkField("Attempts (15–50)", attempts, KeyboardType.Number) { attempts = it }
-    DarkField("Country (two letters, empty for any)", country) { country = it }
-    DarkField("Rotate URL (optional)", rotateUrl) { rotateUrl = it }
+    val page=settingsPage
+    if(page==SettingsPage.Home) SettingsHome()
+    if(page==SettingsPage.Watch) WatchPanel()
+    if(page==SettingsPage.Media) VoiceSetting()
+    ExtensionSettings(page==SettingsPage.Extensions)
+    VisionSettings(page==SettingsPage.Media)
+    if(page==SettingsPage.Tools) DevicePanel(onRequestStorage)
+    if(page==SettingsPage.Network) {
+        Text("Rotation", color = Pal.text, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+        Spacer(Modifier.height(8.dp))
+        Text("กด Save เพื่อใช้การตั้งค่า Rotation, WARP และ Advanced", color = Pal.muted, fontSize = 11.sp)
+        ToggleRow("Fast rotation", fast) { fast = it }
+        ToggleRow("Rotate forever", rotateForever) { rotateForever = it }
+        ToggleRow("Resume the session after a limit", autoResumeGoal) { autoResumeGoal = it }
+        Spacer(Modifier.height(8.dp))
+        DarkField("Attempts (15–50)", attempts, KeyboardType.Number) { attempts = it }
+        DarkField("Country (two letters, empty for any)", country) { country = it }
+        DarkField("Rotate URL (optional)", rotateUrl) { rotateUrl = it }
 
-    Spacer(Modifier.height(12.dp))
-    Text("WARP engine", color = Pal.text, fontSize = 13.sp, fontWeight = FontWeight.Medium)
-    Spacer(Modifier.height(6.dp))
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        for ((id, label) in listOf("auto" to "Automatic", "builtin" to "Built-in", "client" to "Cloudflare app")) {
-            ModeChip(label, warpEngine == id, false) { warpEngine = id }
-        }
-    }
-
-    Spacer(Modifier.height(12.dp))
-    Text("Advanced", color = Pal.text, fontSize = 13.sp, fontWeight = FontWeight.Medium)
-    Spacer(Modifier.height(8.dp))
-    DarkField("SOCKS5 servers (one per line)", socks, lines = 3) { socks = it }
-    DarkField("VPN locations (comma separated)", vpnLocations, lines = 2) { vpnLocations = it }
-
-    Spacer(Modifier.height(12.dp))
-    ToggleRow("Verbose status", ui.verboseStatus) { controller.toggleVerboseStatus() }
-    ToggleRow("Show every mode in the bar", ui.showAllModes) { controller.toggleShowAllModes() }
-
-    Spacer(Modifier.height(12.dp))
-    LaunchedEffect(ui.saved) {
-        if (ui.saved == "settings") {
-            kotlinx.coroutines.delay(1600)
-            controller.clearSaved("settings")
-        }
-    }
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        ActionButton(
-            when {
-                ui.saving == "settings" -> "Saving…"
-                ui.saved == "settings" -> "Saved"
-                else -> "Save"
-            },
-            enabled = ui.saving == null,
-        ) {
-            val payload = JSONObject()
-                .put("auto", ui.autoRotate)
-                .put("fast", fast)
-                .put("attempts", attempts.toIntOrNull() ?: 20)
-                .put("country", country)
-                .put("custom", opts.optString("custom"))
-                .put("rotateUrl", rotateUrl)
-                .put("socks", socks)
-                .put("vpnLocations", vpnLocations)
-                .put("warpEngine", warpEngine)
-                .put("warpStable", opts.optBoolean("warpStable"))
-                .put("rotateForever", rotateForever)
-                .put("autoResumeGoal", autoResumeGoal)
-            controller.saveSettings(payload)
-        }
-        ActionButton("Providers", enabled = ui.saving == null) { controller.openSheet(Sheet.Providers) }
-    }
-    if (ui.saveError != null) {
+        Spacer(Modifier.height(12.dp))
+        Text("WARP engine", color = Pal.text, fontSize = 13.sp, fontWeight = FontWeight.Medium)
         Spacer(Modifier.height(6.dp))
-        Text(ui.saveError, color = Pal.warning, fontSize = 11.sp, lineHeight = 15.sp)
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            for ((id, label) in listOf("auto" to "Automatic", "builtin" to "Built-in", "client" to "Cloudflare app")) {
+                ModeChip(label, warpEngine == id, false) { warpEngine = id }
+            }
+        }
+
+        Spacer(Modifier.height(12.dp))
+        Text("Advanced", color = Pal.text, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+        Spacer(Modifier.height(8.dp))
+        DarkField("SOCKS5 servers (one per line)", socks, lines = 3) { socks = it }
+        DarkField("VPN locations (comma separated)", vpnLocations, lines = 2) { vpnLocations = it }
+
+        Spacer(Modifier.height(12.dp))
+        ToggleRow("Verbose status", ui.verboseStatus) { controller.toggleVerboseStatus() }
+        ToggleRow("Show every mode in the bar", ui.showAllModes) { controller.toggleShowAllModes() }
+
+        Spacer(Modifier.height(12.dp))
+        LaunchedEffect(ui.saved) {
+            if (ui.saved == "settings") {
+                kotlinx.coroutines.delay(1600)
+                controller.clearSaved("settings")
+            }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            ActionButton(
+                when {
+                    ui.saving == "settings" -> "Saving…"
+                    ui.saved == "settings" -> "Saved"
+                    else -> "Save"
+                },
+                enabled = ui.saving == null,
+            ) {
+                val payload = JSONObject()
+                    .put("auto", ui.autoRotate)
+                    .put("fast", fast)
+                    .put("attempts", attempts.toIntOrNull() ?: 20)
+                    .put("country", country)
+                    .put("custom", opts.optString("custom"))
+                    .put("rotateUrl", rotateUrl)
+                    .put("socks", socks)
+                    .put("vpnLocations", vpnLocations)
+                    .put("warpEngine", warpEngine)
+                    .put("warpStable", opts.optBoolean("warpStable"))
+                    .put("rotateForever", rotateForever)
+                    .put("autoResumeGoal", autoResumeGoal)
+                controller.saveSettings(payload)
+            }
+            ActionButton("Providers", enabled = ui.saving == null) { controller.openSheet(Sheet.Providers) }
+        }
+        if (ui.saveError != null) {
+            Spacer(Modifier.height(6.dp))
+            Text(ui.saveError, color = Pal.warning, fontSize = 11.sp, lineHeight = 15.sp)
+        }
     }
     Spacer(Modifier.height(18.dp))
     HorizontalDivider(thickness = 0.5.dp, color = Pal.borderMuted)

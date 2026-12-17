@@ -22,7 +22,7 @@ internal fun WatchPanel() {
         if(!expanded && mode!="Off") AgentWatch.refresh()
     }
     if(!expanded) return
-    Text("ตรวจในเครื่องทุก 60 วินาที ไม่สั่ง continue ไม่หยุดงาน และไม่เรียกโมเดลเพิ่ม",color=Pal.muted)
+    Text("ตรวจในเครื่องทุก 60 วินาที ไม่ส่ง continue",color=Pal.muted)
     Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween) {
         for(choice in listOf("Off","Safe","Auto Recovery")) {
             TextButton(onClick={ AgentWatch.select(ctx,choice) },contentPadding=PaddingValues(4.dp)) {
@@ -36,6 +36,9 @@ internal fun WatchPanel() {
         else -> "หยุดตรวจงาน"
     },color=Pal.muted)
     if(mode=="Off") return
+    if(mode=="Auto Recovery") GodotSettings() else Text("เลือก Auto Recovery เพื่อตั้งเวลาหยุด Godot",color=Pal.muted)
+    val action by AgentWatch.lastAction.collectAsState()
+    if(action.isNotBlank()) Text(action,color=Pal.accent)
     Text("Shell เงียบ 10 นาที หรือรัน 30 นาทีขณะเจ้าของ Idle จะเตือนให้ตรวจ งานอาจยังปกติ",color=Pal.muted)
     val checked=if(view.checked>0) android.text.format.DateFormat.format("HH:mm:ss",view.checked).toString() else ""
     Text(view.note+"  "+checked,color=Pal.text)
@@ -54,4 +57,29 @@ internal fun WatchPanel() {
         else if(row.recoverable) TextButton(onClick={ AgentWatch.refresh(row.id) }) { Text("ดึงผลล่าสุดมาอ่าน") }
     }
     Spacer(Modifier.height(12.dp))
+}
+
+@Composable
+private fun GodotSettings() {
+    val prefs=LocalContext.current.getSharedPreferences("watch",0)
+    var on by remember { mutableStateOf(prefs.getBoolean("godotStop",false)) }
+    var limit by remember { mutableStateOf(prefs.getInt("godotLimit",10).toString()) }
+    ToggleRow("หยุด Godot Headless ที่ทดสอบค้าง",on) {
+        on=it
+        prefs.edit().putBoolean("godotStop",it).apply()
+        AgentWatch.refresh()
+    }
+    if(on) {
+        Text("เฉพาะสคริปต์ทดสอบที่เจ้าของ Idle และไม่มี output เพิ่มจนครบเวลา งานเงียบอาจยังทำงานอยู่ ระบบจะส่งคำขอยกเลิก Job เพียงครั้งเดียว",color=Pal.warning)
+        Row(verticalAlignment=androidx.compose.ui.Alignment.CenterVertically) {
+            OutlinedTextField(limit,{ if(it.all(Char::isDigit) && it.length<=3) limit=it },
+                Modifier.weight(1f),singleLine=true,label={Text("เวลาเงียบ 5–120 นาที")},
+                keyboardOptions=androidx.compose.foundation.text.KeyboardOptions(keyboardType=androidx.compose.ui.text.input.KeyboardType.Number))
+            var saved by remember { mutableStateOf(prefs.getInt("godotLimit",10)) }
+            TextButton(enabled=(limit.toIntOrNull() ?: 0) in 5..120 && limit.toIntOrNull()!=saved,
+                onClick={ saved=limit.toInt(); prefs.edit().putInt("godotLimit",saved).apply(); AgentWatch.refresh() }) {
+                Text(if(limit.toIntOrNull()==saved) "บันทึกแล้ว" else "บันทึก")
+            }
+        }
+    }
 }

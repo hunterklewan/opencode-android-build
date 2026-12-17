@@ -18,6 +18,8 @@ internal data class WatchState(val rows:List<AgentRow> = emptyList(), val note:S
 internal object AgentWatch {
     val mode = MutableStateFlow("Safe")
     val state = MutableStateFlow(WatchState())
+    val lastAction = MutableStateFlow("")
+    private val attempts = mutableSetOf<String>()
     val expanded = MutableStateFlow(false)
     private val signal = Channel<String>(Channel.CONFLATED)
     fun refresh(id:String="") { signal.trySend(id) }
@@ -30,6 +32,7 @@ internal object AgentWatch {
     private data class Seen(val key:String,val since:Long,val count:Int)
     suspend fun run(ctx:Context, notify:(Int)->Unit) {
         mode.value=ctx.getSharedPreferences("watch",0).getString("mode","Safe") ?: "Safe"
+        val prefs=ctx.getSharedPreferences("watch",0)
         val seen=mutableMapOf<String,Seen>()
         var generation=-1
         var alerts=0
@@ -45,7 +48,7 @@ internal object AgentWatch {
             if (selected!="Off" && server.running) {
                 state.value=state.value.copy(busy=true)
                 val result=try {
-                    scan(server,seen,selected,requested)
+                    scan(server,seen,selected,requested,prefs)
                 } catch(e:CancellationException) { throw e }
                 catch(_:Exception) {
                     seen.clear()
@@ -63,8 +66,8 @@ internal object AgentWatch {
         }
     }
 
-    private fun get(server:ServerState, path:String):JSONObject {
-        check(mode.value!="Off" && server.port>0 && ServerManager.state.value.generation==server.generation)
+    fun get(server:ServerState, path:String):JSONObject {
+        check(server.running && server.port>0 && ServerManager.state.value.generation==server.generation)
         val c=URL("http://127.0.0.1:${server.port}/api/$path").openConnection() as HttpURLConnection
         try {
             c.instanceFollowRedirects=false
@@ -86,12 +89,50 @@ internal object AgentWatch {
         } finally { c.disconnect() }
     }
     private fun JSONArray.items()=List(length()) { getJSONObject(it) }
-    private suspend fun scan(server:ServerState,seen:MutableMap<String,Seen>,selected:String,requested:String):WatchState {
+    private fun stopProbe(server:ServerState, shell:JSONObject, size:Long, limit:Int,
+                          prefs:android.content.SharedPreferences):String {
+        val id=shell.getString("shellID")
+        val owner=shell.getString("sessionID")
+        val job=shell.getString("id")
+        val cmd=shell.getString("command")
+        val started=shell.getJSONObject("time").getLong("started")
+        val token="$owner/$cmd"
+        if(token in attempts) return "เคยขอหยุดแล้ว ตรวจงานด้วยตนเอง"
+        if(!job.matches(Regex("[A-Za-z0-9_-]+"))) return "รอตรวจสอบ"
+        val current=get(server,"experimental/job?status=running").getJSONArray("data").items()
+        val same=current.singleOrNull { it.optString("id")==job } ?: return "งานเปลี่ยนแล้ว"
+        if(same.optString("kind")!="shell" || same.optString("shellID")!=id ||
+            same.optString("sessionID")!=owner || same.optString("command")!=cmd ||
+            same.getJSONObject("time").getLong("started")!=started) return "งานเปลี่ยนแล้ว"
+        if(get(server,"session/active").getJSONObject("data").has(owner)) return "เจ้าของงานกลับมาทำงาน"
+        val info=get(server,"shell/$id").getJSONObject("data")
+        if(info.getString("id")!=id || info.getString("status")!="running" || info.getString("command")!=cmd ||
+            get(server,"shell/$id/output?limit=1").getJSONObject("data").getLong("size")!=size) return "สถานะเปลี่ยนแล้ว"
+        val c=URL("http://127.0.0.1:${server.port}/api/experimental/job/$job/cancel").openConnection() as HttpURLConnection
+        return try {
+            c.instanceFollowRedirects=false
+            c.connectTimeout=1500
+            c.readTimeout=5000
+            c.requestMethod="POST"
+            c.setRequestProperty("Authorization","Basic ${ServerManager.authToken()}")
+            if(mode.value!="Auto Recovery" || !prefs.getBoolean("godotStop",false) ||
+                prefs.getInt("godotLimit",10)!=limit || ServerManager.state.value.generation!=server.generation ||
+                !ServerManager.isRunning()) return "ข้ามการหยุด"
+            if(!attempts.add(token)) return "เคยขอหยุดแล้ว"
+            lastAction.value="ขอหยุด $id · ยังไม่ยืนยันผล"
+            val result=if(c.responseCode in 200..299) "เซิร์ฟเวอร์รับคำขอหยุดแล้ว" else "หยุดไม่ได้ (HTTP ${c.responseCode})"
+            lastAction.value="$id · $result"
+            result
+        } finally { c.disconnect() }
+    }
+
+    private suspend fun scan(server:ServerState,seen:MutableMap<String,Seen>,selected:String,requested:String,prefs:android.content.SharedPreferences):WatchState {
         val jobs=get(server,"experimental/job?status=running").getJSONArray("data").items()
         val active=get(server,"session/active").getJSONObject("data")
         val children=jobs.filter { it.optString("kind")=="subagent" }.associateBy { it.getString("childSessionID") }
         val ids=(children.keys + active.keys().asSequence().toList()).filter { it.matches(Regex("[a-zA-Z0-9_-]+")) }
         val shells=jobs.filter { it.optString("kind")=="shell" }
+        val limit=prefs.getInt("godotLimit",10)
         seen.keys.retainAll(ids.toSet()+shells.map { it.optString("shellID") })
         val shellRows=shells.map { shell ->
             currentCoroutineContext().ensureActive()
@@ -104,7 +145,8 @@ internal object AgentWatch {
                 get(server,"shell/$id/output?limit=1").getJSONObject("data").getLong("size")
             }.getOrNull()
             val now=SystemClock.elapsedRealtime()
-            val key="$started/$size"
+            val probe=Assist.accepts(0,shell.optString("command"))
+            val key="$started/$size/$owner"
             val prev=seen[id]
             val entry=if(prev!=null && prev.key==key) prev.copy(count=prev.count+1) else Seen(key,now,1)
             seen[id]=entry
@@ -112,8 +154,12 @@ internal object AgentWatch {
             val idle=!active.has(owner)
             val progress=if(size==null) "ไม่ทราบความคืบหน้า" else "ขนาด output คงที่ $quiet นาที"
             val ownerState=if(idle) "เจ้าของงาน Idle" else "เจ้าของงานยังทำงาน"
-            val kind=if(shell.optString("command").contains("godot",true)) "Godot" else "Shell"
-            AgentRow(id,"$kind · ${owner.takeLast(8)}","$id\n$ownerState · รันมา $age นาที · $progress",
+            val kind=if(probe) "Godot Test" else if(shell.optString("command").contains("godot",true)) "Godot" else "Shell"
+            val action=if(probe && size!=null && eligibleProbe(selected,prefs.getBoolean("godotStop",false),
+                    idle,age,quiet,limit,size,entry.count)) {
+                runCatching { stopProbe(server,shell,size,limit,prefs) }.getOrDefault("ตรวจยืนยันไม่ได้")
+            } else ""
+            AgentRow(id,"$kind · ${owner.takeLast(8)}","$id\n$ownerState · รันมา $age นาที · $progress $action",
                 shellWarning(age,quiet,size!=null,idle))
         }
         val rows=ids.map { id ->

@@ -26,4 +26,18 @@ class RecoveryPolicyTest {
         assertFalse(shellWarning(9,9,true,true))
         assertFalse(shellWarning(40,1,true,false))
     }
+    @Test fun godotTimeoutRequiresOptInAndConfirmedSilence() {
+        fun ok(mode:String="Auto Recovery",enabled:Boolean=true,idle:Boolean=true,
+               age:Long=10,quiet:Long=10,size:Long?=12,samples:Int=2) =
+            eligibleProbe(mode,enabled,idle,age,quiet,10,size,samples)
+        assertTrue(ok())
+        assertFalse(ok("Safe"))
+        assertFalse(ok("Off"))
+        assertFalse(ok(enabled=false))
+        assertFalse(ok(idle=false))
+        assertFalse(ok(quiet=9))
+        assertFalse(ok(age=9))
+        assertFalse(ok(size=null))
+        assertFalse(ok(samples=1))
+    }
 }

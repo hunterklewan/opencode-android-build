@@ -57,7 +57,7 @@ internal object Vision {
 }
 
 @Composable
-internal fun VisionSettings() {
+internal fun VisionSettings(visible:Boolean) {
     val ctx = LocalContext.current
     val prefs = Vision.prefs(ctx)
     var preview by remember { mutableStateOf(prefs.getBoolean("preview", true)) }
@@ -65,6 +65,8 @@ internal fun VisionSettings() {
     var control by remember { mutableStateOf(prefs.getBoolean("control", false)) }
     var url by remember { mutableStateOf(prefs.getString("studio","").orEmpty()) }
     var token by remember { mutableStateOf(prefs.getString("token","").orEmpty()) }
+    if(!visible) return
+    Spacer(Modifier.height(16.dp))
     Text("ภาพในแชต · MCP", color = Pal.text)
     ToggleRow("แสดงภาพจากเครื่องมือ", preview) { preview = it }
     if (preview) {

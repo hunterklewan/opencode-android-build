@@ -8,3 +8,8 @@ internal fun canRecover(child:Boolean, active:Boolean, busy:Boolean, retry:Boole
 // Advisory only. Silence is not proof that a process has stalled.
 internal fun shellWarning(ageMinutes:Long,quietMinutes:Long,hasSize:Boolean,idle:Boolean):Boolean =
     (hasSize && quietMinutes>=10) || (ageMinutes>=30 && idle) || (!hasSize && ageMinutes>=10)
+
+internal fun eligibleProbe(mode:String, enabled:Boolean, idle:Boolean, age:Long, quiet:Long,
+                          limit:Int, size:Long?, samples:Int):Boolean =
+    mode=="Auto Recovery" && enabled && idle && limit in 5..120 && age>=limit &&
+        quiet>=limit && size!=null && size>=0 && samples>=2
