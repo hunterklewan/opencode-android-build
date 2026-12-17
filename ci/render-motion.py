@@ -28,6 +28,22 @@ with sync_playwright() as pw:
       framesList.forEach(a=>a.pause())
     }""")
     page.wait_for_timeout(400)
+    # Exercise a standalone collapsed header and a grouped expanded header.
+    page.set_viewport_size({'width': 480, 'height': 550})
+    page.evaluate("""() => {
+      const header = '<div data-component="reasoning-part"><button style="text-align:left" data-slot="collapsible-trigger"><span data-slot="context-tool-group-title">ความคิด　6 วินาที</span></button></div>'
+      const demo=document.createElement('section')
+      demo.style='margin:18px 0;text-align:left;display:grid;gap:12px'
+      demo.innerHTML=header+'<div data-component="collapsed-tool-group"><div data-component="collapsible"><button data-slot="collapsible-trigger" aria-expanded="true">ใช้ 2 เชลล์ ▴</button><div data-component="context-tool-group-list"><div data-slot="context-tool-group-item">'+header+'</div><div data-slot="context-tool-group-item">เชลล์　python3 verify.py</div><div data-slot="context-tool-group-item">เชลล์　git status</div></div></div></div>'
+      document.querySelector('main').append(demo)
+      for(const el of [demo.firstChild, demo.querySelector('[aria-expanded]'),demo.querySelector('[data-component=context-tool-group-list]'),document.querySelector('[data-slot=session-activity-chip]')]){
+        if(getComputedStyle(el).borderRadius!=='12px')throw Error('uneven outer corners')
+      }
+      if(getComputedStyle(demo.querySelector('[data-slot=context-tool-group-item] button')).borderRadius!=='0px')throw Error('nested corners')
+    }""")
+    page.screenshot(path='preview/frames.png')
+    page.evaluate("document.querySelector('main section').remove()")
+    page.set_viewport_size({'width': 480, 'height': 320})
     proc = subprocess.Popen(['ffmpeg','-loglevel','error','-y','-f','image2pipe','-framerate','20','-i','-','-pix_fmt','yuv420p','-c:v','libx264','-crf','16','-movflags','+faststart','preview/winter.mp4'],stdin=subprocess.PIPE)
     for frame in range(160):
         page.evaluate('(t)=>framesList.forEach(a=>a.currentTime=t)',frame*50)
