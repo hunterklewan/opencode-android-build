@@ -467,6 +467,7 @@ private fun App(controller: InfiniteController) {
                     if (WebRoutes.isServerPage(url, ServerManager.currentPort())) {
                         view.evaluateJavascript(context.assets.open("chat-voice.js").bufferedReader().use { it.readText() }, null)
                         view.evaluateJavascript(context.assets.open("winter.js").bufferedReader().use { it.readText() },null)
+                        view.evaluateJavascript(context.assets.open("theme-studio.js").bufferedReader().use { it.readText() },null)
                         val theme=ai.opencode.infinite.runtime.Designer.saved(context)
                         view.evaluateJavascript(context.assets.open("designer.js").bufferedReader().use { it.readText() }+"\nwindow.ocTheme?.($theme)",null)
                         view.evaluateJavascript(context.assets.open("activity-hide.js").bufferedReader().use { it.readText() }, null)
@@ -490,7 +491,7 @@ private fun App(controller: InfiniteController) {
                     val url = request.url
                     if (url.scheme == "oc-design") {
                         val action=url.host.orEmpty()
-                        if(request.hasGesture() && action in setOf("models","ask","save") &&
+                        if(request.hasGesture() && action in setOf("models","ask","save","library","store","remove") &&
                             WebRoutes.isServerPage(view.url.orEmpty(),ServerManager.currentPort())) {
                             view.evaluateJavascript("window.ocDesignInput?.()") { raw ->
                                 if(!viewAlive.get() || !WebRoutes.isServerPage(view.url.orEmpty(),ServerManager.currentPort())) return@evaluateJavascript
@@ -498,10 +499,39 @@ private fun App(controller: InfiniteController) {
                                 val ticket=input.optLong("ticket")
                                 importScope.launch {
                                     val result=if(designerBusy.compareAndSet(false,true)) try {
-                                        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                        suspend fun call()=kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
                                             runCatching { ai.opencode.infinite.runtime.Designer.handle(context,action,input) }
                                                 .getOrElse { org.json.JSONObject().put("error","ทำรายการไม่ได้ ตรวจการเชื่อมต่อหรือโมเดล") }
                                         }
+                                        if(action=="ask" && input.optBoolean("studio") && input.optBoolean("staged")){
+                                            val targets=input.optJSONArray("targets") ?: org.json.JSONArray()
+                                            val requested=(0 until targets.length()).map { targets.optString(it) }
+                                            val groups=listOf(listOf("scene","wall"),listOf("particle","badge","corner"),listOf("divider","composer","footer"))
+                                                .map { group -> group.filter { it in requested } }.filter { it.isNotEmpty() }
+                                            var finalResult=org.json.JSONObject().put("finished",true)
+                                            for((index,group) in groups.withIndex()){
+                                                if(!viewAlive.get() || !WebRoutes.isServerPage(view.url.orEmpty(),ServerManager.currentPort()))break
+                                                val batch=org.json.JSONArray(group)
+                                                input.put("targets",batch)
+                                                val part=call()
+                                                if(!viewAlive.get() || !WebRoutes.isServerPage(view.url.orEmpty(),ServerManager.currentPort()))break
+                                                val ack=kotlinx.coroutines.CompletableDeferred<Boolean>()
+                                                view.evaluateJavascript("window.ocDesignStep?.($ticket,$index,$batch,$part)") { ack.complete(it=="true") }
+                                                val proceed=kotlinx.coroutines.withTimeoutOrNull(5000L){ack.await()}==true
+                                                if(part.has("error") || !proceed){
+                                                    finalResult.put("stopped",true)
+                                                    break
+                                                }
+                                                val patch=part.optJSONObject("patch") ?: break
+                                                val theme=input.getJSONObject("theme")
+                                                val layers=theme.optJSONObject("assets") ?: org.json.JSONObject()
+                                                for(key in patch.keys())if(key!="assets")theme.put(key,patch.get(key))
+                                                patch.optJSONObject("assets")?.let { a -> for(key in a.keys())layers.put(key,a.get(key)) }
+                                                theme.put("assets",layers).put("preset","studio")
+                                                input.put("mode","template")
+                                            }
+                                            finalResult
+                                        } else call()
                                     } finally { designerBusy.set(false) }
                                     else org.json.JSONObject().put("error","รอคำขอก่อนหน้าเสร็จแล้วลองอีกครั้ง")
                                     if(viewAlive.get() && WebRoutes.isServerPage(view.url.orEmpty(),ServerManager.currentPort()))

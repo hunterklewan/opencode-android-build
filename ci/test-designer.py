@@ -4,7 +4,8 @@ import subprocess
 import tempfile
 
 assets = Path('android/app/src/main/assets')
-script = (assets/'winter.js').read_text() + ';' + (assets/'designer.js').read_text()
+script = (assets/'theme-studio.js').read_text() + ';' + (assets/'winter.js').read_text() + ';' + (assets/'designer.js').read_text()
+script=script.replace("location.href='oc-design://'+action","window.mockAction=action")
 fixture = """<!DOCTYPE html><meta charset=utf-8>
 <style>
 .settings{display:flex;height:490px}
@@ -44,6 +45,23 @@ for(const width of [1000,600]){
     check(getComputedStyle(q('.demo'),'::after').animationName.startsWith('ocSnow'),'snow animation')
   q('#reset').click()
   check(getComputedStyle(q('.winter-scene')).backgroundImage==='none','reset')
+  q('#mode').value='text'
+  q('#mode').onchange()
+  q('textarea').value='sakura'
+  q('#ask').click()
+  const task=window.ocDesignInput()
+  check(task.staged && task.groups.length===3,'groups')
+  const path=[{color:'#ffbbcc',d:'M0 0L50 50L100 0Z'}]
+  check(window.ocDesignStep(task.ticket,0,task.groups[0],{patch:{assets:{scene:path,wall:path}}}),'first batch')
+  check(getComputedStyle(q('.winter-scene')).backgroundImage.includes('svg'),'instant preview')
+  q('#halt').click()
+  check(!window.ocDesignStep(task.ticket,1,task.groups[1],{patch:{assets:{badge:path}}}),'stop')
+  window.ocDesignResult(task.ticket,{finished:true,stopped:true})
+  check(q('#steps').textContent.includes('3/8'),'partial result')
+  q('#pieces button').click()
+  const a=window.ocStudio.merge({locked:['scene'],assets:{scene:path}},{assets:{scene:[],wall:path}},{targets:['scene','wall'],mode:'template'})
+  check(a.assets.scene===path&&a.assets.wall===path,'lock')
+  q('#reset').click()
   panel.scrollTop=panel.scrollHeight
   check(q('#save').getBoundingClientRect().bottom<=panel.getBoundingClientRect().bottom+1,'save')
   q('#general').click()

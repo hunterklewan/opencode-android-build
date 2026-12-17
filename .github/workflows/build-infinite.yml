@@ -184,10 +184,12 @@ jobs:
           unzip -p "$out" assets/vision.py | cmp - android/app/src/main/assets/vision.py
           unzip -p "$out" assets/winter.webp | cmp - android/app/src/main/assets/winter.webp
           unzip -p "$out" assets/winter.js | cmp - android/app/src/main/assets/winter.js
+          unzip -p "$out" assets/theme-studio.js | cmp - android/app/src/main/assets/theme-studio.js
           unzip -p "$out" assets/designer.js | cmp - android/app/src/main/assets/designer.js
           unzip -p "$out" assets/activity-hide.js | cmp - android/app/src/main/assets/activity-hide.js
           unzip -p "$out" assets/chat-voice.js | cmp - android/app/src/main/assets/chat-voice.js
           node --check android/app/src/main/assets/winter.js
+          node --check android/app/src/main/assets/theme-studio.js
           node --check android/app/src/main/assets/designer.js
           node --check android/app/src/main/assets/activity-hide.js
           node --check android/app/src/main/assets/chat-voice.js
@@ -221,6 +223,9 @@ jobs:
           ติดตั้งทับแอปเดิมได้เลย **ไม่ต้องถอน** เพราะเซ็นด้วยคีย์เดิม
 
           ---
+
+          ## tools.11.24
+          AI Designer สร้าง 8 ชิ้นจากพรีเซ็ต ภาพ หรือคำสั่ง แสดงผลทีละชุดพร้อมรายการตรวจสอบ สูงสุด 3 คำขอ ปิดตัวเลือกนี้เพื่อใช้ครั้งเดียว ล็อก สร้างซ้ำ และเก็บได้ 12 พรีเซ็ตในเครื่อง
 
           ## tools.11.23
           เมนูตั้งค่าพรีเซ็ตคริสต์มาส 19 รายการ ปรับหิมะ แสงไฟ กระดิ่ง สี ความเร็ว และปิดแอนิเมชันได้ ปรับผ่าน AI ได้เมื่อเลือกพรีเซ็ต
@@ -334,7 +339,7 @@ jobs:
           EOF
           apk_url="https://github.com/$GITHUB_REPOSITORY/releases/download/tools-$GITHUB_RUN_ID/OpenCode-Infinite-Tools-arm64.apk"
           sed -i "s|@APK_URL@|$apk_url|g" "$notes"
-          gh release create "tools-$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest --title "OpenCode Infinite tools.11.23 · Animated Christmas Village" --notes-file "$notes" OpenCode-Infinite-Tools-arm64.apk OpenCode-Infinite-Tools-arm64.apk.sha256
+          gh release create "tools-$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest --title "OpenCode Infinite tools.11.24 · Live theme studio" --notes-file "$notes" OpenCode-Infinite-Tools-arm64.apk OpenCode-Infinite-Tools-arm64.apk.sha256
   blender:
     if: inputs.blender
     runs-on: ubuntu-latest

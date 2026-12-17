@@ -24,7 +24,7 @@
     }
     const msg=':is([data-component="markdown"],[data-slot="user-message-text"])'
     const box=':is([data-component="composer"],[data-slot="user-message-text"])'
-    return (t.preset==='winter'?window.ocWinter(scope,t):'')+pattern(t,scope)+rule('[data-component="markdown"] a','accent','color')+
+    return window.ocStudio.css(t,scope)+(t.preset==='winter'?window.ocWinter(scope,t):'')+pattern(t,scope)+rule('[data-component="markdown"] a','accent','color')+
       rule('[data-slot="user-message-text"]','bubble','background-color')+
       rule('[data-component="composer"]','panel','background-color')+
       rule(box,'radius','border-radius','px')+rule(msg,'size','font-size','px')+
@@ -84,7 +84,7 @@
     <div id=seasonControls></div><small>แถบล่างและของขวัญแสดงหลังยืนยันบน Android</small></details>
     <div class=demo><div class=winter-scene><b class=winter-title>◫　โปรเจกต์ของฉัน</b></div><div dir=auto data-slot=user-message-text>ช่วยตรวจฉากเปิดเกมให้หน่อย</div>
     <small>✓　ตรวจแล้ว 3 ไฟล์</small><section data-component=markdown><p>ฉากเปิดโหลดได้แล้วครับ</p><p>ปรับมุมกล้องไว้ใน <a>▧ main.tscn</a></p></section>
-    <footer data-component=composer>ถามอะไรก็ได้…<br><br>＋　♩　Boss ﹀　　　 ↑</footer></div>
+    <div class=studio-split></div><footer data-component=composer>ถามอะไรก็ได้…<br><br>＋　♩　Boss ﹀　　　 ↑</footer></div>
     <b>ภาพอ้างอิง</b><div id=pics style="display:flex;overflow:auto;gap:6px;margin:8px 0"></div>
     <input hidden type=file multiple accept="image/*" id=files><button id=attach>＋ แนบภาพ</button>
     <label style="display:block;margin:8px 0"><input type=checkbox id=vision> ส่งภาพที่เลือกให้ AI วาดลายใหม่</label>
@@ -103,6 +103,51 @@
     root.append(preview)
     const history=[],images=[],models=$('select'),msg=$('output')
     let draft={...saved},original=false,picked=null,pending=null,timer
+    const studio=window.ocStudio
+    const pipeline=document.createElement('div')
+    pipeline.innerHTML=`<select id=mode aria-label="โหมดออกแบบ"><option value=edit>ปรับธีมเดิม</option><option value=template>สร้างใหม่จากพรีเซ็ตที่เลือก</option><option value=image>สร้างใหม่จากภาพ</option><option value=text>สร้างใหม่จากคำสั่ง</option></select>
+    <div id=stageMode hidden><label><input type=checkbox id=staged checked> สร้างทีละชุด · สูงสุด 3 คำขอ</label>
+    <small style="display:block">แต่ละชุดใช้โควตาและส่งภาพซ้ำหากเลือกภาพ ปิดเพื่อใช้คำขอเดียว</small></div>
+    <button id=halt hidden>หยุดหลังชุดนี้</button><div id=progress aria-live=polite></div>
+    <small id=steps>เลือกต้นแบบ → สร้าง → ตรวจชิ้นงาน → บันทึก</small>
+    <div id=pieces></div>
+    <details><summary style="cursor:pointer;padding:9px 0">พรีเซ็ตของฉัน</summary>
+    <input id=presetName maxlength=48 placeholder="ชื่อพรีเซ็ตใหม่" style="width:100%;background:#15151a;color:white;padding:8px">
+    <div class=line><button id=store>เก็บเป็นแบบใหม่</button><button id=library>โหลดรายการ</button></div><div id=shelf></div></details>`
+    models.after(pipeline)
+    function pieces(){
+      const box=$('#pieces');box.replaceChildren()
+      if(!draft.assets)return
+      for(const key of studio.keys){
+        const row=document.createElement('div'),title=document.createElement('small'),lock=document.createElement('button'),retry=document.createElement('button')
+        row.className='line option'
+        const paths=draft.assets[key],locked=draft.locked?.includes(key)
+        title.textContent=studio.names[key]+(paths?'':' · ขาด')
+        if(paths){
+          const img=new Image();img.src=studio.uri(key,paths);img.style.cssText='width:36px;height:32px;object-fit:contain';row.append(img)
+          lock.textContent=locked?'ปลดล็อก':'ล็อก'
+          lock.onclick=()=>{snapshot();draft.locked=locked?draft.locked.filter(k=>k!==key):[...(draft.locked||[]),key];pieces()}
+        }
+        retry.textContent='สร้างซ้ำ'
+        retry.onclick=()=>send('ask',key)
+        row.append(title);if(paths)row.append(lock);if(!locked)row.append(retry)
+        box.append(row)
+      }
+    }
+    function shelf(items){
+      const box=$('#shelf');box.replaceChildren()
+      for(const [name,value] of Object.entries(items)){
+        const row=document.createElement('div'),load=document.createElement('button'),del=document.createElement('button')
+        row.className='line option';load.textContent=name;load.style.overflowWrap='anywhere'
+        load.onclick=()=>{snapshot();draft={...value};render();log('ตัวอย่าง · '+name)}
+        del.textContent='ลบ';del.onclick=()=>{if(del.textContent==='ลบ'){del.textContent='ยืนยันลบ';return}send('remove',null,name)}
+        row.append(load,del);box.append(row)
+      }
+      if(!box.children.length)box.textContent='ยังไม่มีพรีเซ็ต'
+    }
+    $('#store').onclick=()=>send('store',null,$('#presetName').value.trim())
+    $('#library').onclick=()=>send('library')
+    $('#mode').onchange=()=>{$('#stageMode').hidden=$('#mode').value==='edit';$('#ask').textContent=$('#mode').value==='edit'?'ลองปรับ ↗':'สร้างธีม ↗'}
     function log(s){msg.textContent=(msg.textContent+'\n'+s).slice(-1800);msg.scrollTop=msg.scrollHeight}
     function snapshot(){history.push({...draft});if(history.length>24)history.shift();original=false}
     function paint(){
@@ -132,7 +177,7 @@
       }
     }
     function render(){
-      seasonal()
+      seasonal();pieces()
       $('#options').replaceChildren()
       for(const [key,[name,val,min,max]] of Object.entries(specs)){
         const row=document.createElement('div'),label=document.createElement('label'),check=document.createElement('input'),input=document.createElement('input'),num=document.createElement('small')
@@ -191,13 +236,44 @@
         }catch{log('อ่านภาพไม่ได้ ใช้ PNG, JPG หรือ WebP ไม่เกิน 12 MB')}
       }
     }
+    function checklist(task,active=[]){
+      const box=$('#progress');box.replaceChildren()
+      for(const k of task.targets){
+        const line=document.createElement('div')
+        const state=task.status[k]||(active.includes(k)?'◌ กำลังวาด':'○ รอ')
+        line.textContent=state+' · '+studio.names[k]
+        line.style.color=state.startsWith('✓')?'#91e8bd':state.startsWith('!')?'#ffc779':'#cad6ea'
+        box.append(line)
+      }
+    }
+    $('#halt').onclick=()=>{if(pending){pending.stop=true;$('#halt').hidden=true;log('จะหยุดเมื่อชุดนี้จบ')}}
+    window.ocDesignStep=(ticket,index,batch,res)=>{
+      if(!pending||pending.ticket!==ticket||!root.isConnected)return false
+      const task=pending
+      if(res.warning)log(res.warning)
+      if(res.error)log(res.error)
+      if(res.patch){
+        if(!task.started){snapshot();task.started=true}
+        const patch=task.done?{assets:res.patch.assets}:res.patch
+        draft=studio.merge(draft,patch,{...task,targets:batch,mode:task.done?'template':task.mode})
+        task.done=true
+        render()
+        for(const e of root.querySelectorAll('input,select,textarea,button'))e.disabled=!['halt','leave'].includes(e.id)
+      }
+      for(const k of batch)task.status[k]=res.patch?.assets?.[k]?'✓ พร้อม':'! ขาด'
+      const next=task.groups[index+1]||[]
+      checklist(task,task.stop||res.error?[]:next)
+      $('#steps').textContent='ตรวจชุด '+(index+1)+' / '+task.groups.length+' แล้ว'
+      return !task.stop&&!res.error
+    }
     function unlock(){
+      $('#halt').hidden=true
       clearTimeout(timer);pending=null
       for(const el of root.querySelectorAll('button,input,textarea,select'))el.disabled=false
     }
     function winter(){
       snapshot()
-      delete draft.motif
+      delete draft.motif;delete draft.assets;delete draft.locked
       Object.assign(draft,{preset:'winter',accent:'#ffcf83',bubble:'#38141c',panel:'#280d18',radius:16,speed:200})
       render()
       log('❄ คริสต์มาส · หมู่บ้านหิมะและแสงทอง · ใช้ในเครื่อง')
@@ -206,29 +282,59 @@
       if(draft.preset!=='winter')return winter()
       snapshot();delete draft.preset;render()
     }
-    function send(action){
+    function send(action,single=null,name=''){
+      const mode=$('#mode').value||'edit'
+      const building=action==='ask'&&(!!single||mode!=='edit')
+      const targets=studio.keys.filter(k=>(!single||single===k)&&!draft.locked?.includes(k))
+      if(building&&!targets.length){log('ปลดล็อกอย่างน้อยหนึ่งชิ้นก่อน');return}
+      if(action==='store'&&!name){log('ตั้งชื่อพรีเซ็ตก่อน');return}
+      if(building&&mode==='image'&&!$('#vision').checked){log('แนบภาพและเปิดส่งภาพให้ AI ก่อน');return}
+      if(building&&mode==='template'&&!draft.preset&&!single){log('เลือกพรีเซ็ตต้นแบบก่อน');return}
       if(pending)return
       if(original&&action==='save'){log('กดดูแบบใหม่ก่อนยืนยัน');return}
-      const withImage=action==='ask'&&$('#vision').checked
+      if(action==='ask'&&!building)$('#progress').replaceChildren()
+      const withImage=action==='ask'&&mode!=='text'&&$('#vision').checked
       if(withImage&&!picked){log('เลือกภาพก่อนส่ง');return}
-      const request=$('textarea').value.trim()||(withImage?'ออกแบบธีมและลายใหม่ตามภาพ':'')
+      const request=$('textarea').value.trim()||(single?'วาดใหม่เฉพาะ '+studio.names[single]+' ให้เข้ากับแบบเดิม':withImage?'ออกแบบธีมและลายใหม่ตามภาพ':'')
       if(action==='ask'&&!request){log('พิมพ์คำสั่งก่อน');return}
-      if(action==='ask'&&!picked&&/^(?:ช่วย|ขอ|ปรับ|เปลี่ยน|ทำ|ให้|เป็น|แบบ|โทน|ธีม|ตรีม|สี|\s)*(?:คริสต์?มาส|คริสมาส|christmas|xmas)(?:หน่อย|ที|ครับ|ค่ะ|นะ|ด้วย|\s)*$/i.test(request)){
+      if(!building&&action==='ask'&&!picked&&/^(?:ช่วย|ขอ|ปรับ|เปลี่ยน|ทำ|ให้|เป็น|แบบ|โทน|ธีม|ตรีม|สี|\s)*(?:คริสต์?มาส|คริสมาส|christmas|xmas)(?:หน่อย|ที|ครับ|ค่ะ|นะ|ด้วย|\s)*$/i.test(request)){
         winter()
         $('textarea').value=''
         return
       }
       if(action==='ask')log('คุณ · '+request+(picked?' · ภาพ '+(images.indexOf(picked)+1):''))
-      pending={action,image:withImage?picked.image:undefined,ticket:Date.now(),theme:{...draft},request,palette:picked?.colors.join(',')||'',model:models.value?JSON.parse(models.value):null}
-      for(const el of root.querySelectorAll('button,input,textarea,select'))el.disabled=el.id!=='leave'||action==='save'
+      if(building)$('#steps').textContent='กำลังสร้าง '+targets.length+' ชิ้น…'
+      pending={action,name,studio:building,mode:single?'template':mode,targets,single,image:withImage?picked.image:undefined,ticket:Date.now(),theme:{...draft},request,palette:mode==='text'?'':picked?.colors.join(',')||'',model:models.value?JSON.parse(models.value):null}
+      if(building){
+        pending.groups=[studio.keys.slice(0,2),studio.keys.slice(2,5),studio.keys.slice(5)].map(g=>g.filter(k=>targets.includes(k))).filter(g=>g.length)
+        pending.staged=!single&&$('#staged').checked&&pending.groups.length>1
+        pending.status={}
+        $('#halt').hidden=!pending.staged
+        checklist(pending,pending.staged?pending.groups[0]:targets)
+      }
+      for(const el of root.querySelectorAll('button,input,textarea,select'))el.disabled=el.id!=='halt'&&el.id!=='leave'||action==='save'
       log(action==='ask'?'กำลังออกแบบ…':action==='save'?'กำลังบันทึก…':'กำลังอ่านรายชื่อ…')
-      timer=setTimeout(()=>{unlock();log('หมดเวลารอ ลองอีกครั้ง')},action==='ask'?140000:20000)
+      timer=setTimeout(()=>{unlock();log('หมดเวลารอ ลองอีกครั้ง')},pending.staged?450000:action==='ask'?140000:20000)
       location.href='oc-design://'+action
     }
     window.ocDesignInput=()=>pending
     window.ocDesignResult=(ticket,res)=>{
       if(ticket!==pending?.ticket)return
+      const task=pending
       unlock()
+      if(task.studio){
+        if(!res.finished)for(const k of task.targets)task.status[k]=res.patch?.assets?.[k]?'✓ พร้อม':'! ขาด'
+        for(const k of task.targets)if(!task.status[k])task.status[k]='– ข้าม'
+        checklist(task)
+        if(res.finished){
+          const n=task.targets.filter(k=>task.status[k]==='✓ พร้อม').length
+          $('#steps').textContent=(res.stopped?'หยุดแล้ว':'จบการสร้าง')+' · พร้อม '+n+'/'+task.targets.length
+          log('ตรวจตัวอย่างและสร้างซ้ำเฉพาะชิ้นที่ขาดได้')
+          return
+        }
+      }
+      if(task.studio)$('#steps').textContent=res.error?'สร้างไม่สำเร็จ · แบบเดิมยังอยู่':'ตรวจชิ้นงานก่อนบันทึก'
+      if(res.library){shelf(res.library);log(task.action==='store'?'เก็บพรีเซ็ตแล้ว':'อัปเดตรายการแล้ว')}
       if(res.error)log(res.error)
       if(res.warning)log(res.warning)
       if(res.models){
@@ -236,7 +342,13 @@
         for(const m of res.models)models.add(new Option(m.name+' · '+m.providerID,JSON.stringify(m)))
         log('พบ '+res.models.length+' โมเดล')
       }
-      if(res.patch){snapshot();Object.assign(draft,res.patch);render();log(res.reply||'ตรวจตัวอย่างก่อนยืนยัน');$('textarea').value=''}
+      if(res.patch){snapshot()
+        if(task.studio){
+          draft=studio.merge(draft,res.patch,task)
+          const missing=task.targets.filter(k=>!res.patch.assets?.[k])
+          $('#steps').textContent='สร้างได้ '+(task.targets.length-missing.length)+' / '+task.targets.length+(missing.length?' · ขาด '+missing.map(k=>studio.names[k]).join(', '):' · ตรวจแล้วบันทึกได้')
+        }else Object.assign(draft,res.patch)
+        render();log(res.reply||'ตรวจตัวอย่างก่อนยืนยัน');$('textarea').value=''}
       if(res.saved){window.ocTheme(res.saved);draft={...res.saved};original=false;render();log('✓ ใช้ธีมแล้ว')}
     }
     models.add(new Option('ค่าเริ่มต้นของ OpenCode',''))
@@ -244,7 +356,7 @@
     $('#compare').onclick=()=>{original=!original;paint()}
     $('#play').onclick=()=>{preview.textContent='';void $('.demo').offsetWidth;paint()}
     $('#undo').onclick=()=>{draft=history.pop()||{...saved};original=false;render()}
-    $('#reset').onclick=()=>{snapshot();draft={};render()}
+    $('#reset').onclick=()=>{$('#progress').replaceChildren();$('#steps').textContent='เลือกต้นแบบ → สร้าง → ตรวจชิ้นงาน → บันทึก';snapshot();draft={};render()}
     function navigate(e){
       if(!root.contains(e.target)&&!e.target.closest('[data-oc-designer]'))close()
     }
@@ -252,6 +364,7 @@
       clearTimeout(timer)
       settings.removeEventListener('click',navigate,true)
       settings.classList.remove('oc-designing')
+      delete window.ocDesignStep
       delete window.ocDesignInput
       if(pending?.action!=='save')delete window.ocDesignResult
       else {
