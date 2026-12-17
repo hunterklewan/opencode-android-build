@@ -5,16 +5,27 @@
   const retryStyle = document.createElement("style");
   retryStyle.textContent = '[data-timeline-row="Retry"], [data-timeline-row="Retry"] * {color:#d6a342!important}';
   document.head.append(retryStyle);
-  window.ocVoicePrepare = id => {
-    const visible = selector => Array.from(document.querySelectorAll(selector)).find(e => e.getClientRects().length && e.isContentEditable);
-    const editor = visible(editorSelector) || visible('form[data-component="composer"] [role="textbox"][contenteditable="true"], form [contenteditable="true"][aria-multiline="true"]');
-    if (!editor) return false;
-    pending = { id, editor, page: location.href };
-    return true;
+  function display(mic, active) {
+    mic.title = active ? "แตะเพื่อจบการพูด" : "พูดภาษาไทย";
+    mic.setAttribute("aria-label", mic.title);
+    mic.setAttribute("aria-pressed", String(active));
+    mic.style.background = active ? "#303034" : "transparent";
+    mic.firstElementChild.style.display = active ? "none" : "block";
+    mic.lastElementChild.style.display = active ? "flex" : "none";
+  }
+  window.ocVoiceLevel = (id, value) => {
+    if (!pending || pending.id !== id) return;
+    const { mic, samples } = pending;
+    samples.shift();
+    samples.push(value);
+    Array.from(mic.lastElementChild.children).forEach((bar,i) => {
+      bar.style.height = (value ? 3 + samples[i] : 2) + "px";
+    });
   };
   window.ocVoiceResult = (id, text) => {
     if (!pending || pending.id !== id) return false;
     const { editor, page } = pending;
+    display(pending.mic, false);
     pending = null;
     if (!text) return true;
     if (location.href !== page || !editor.isConnected || !editor.isContentEditable) return false;
@@ -44,18 +55,33 @@
       mic = document.createElement("button");
       mic.type = "button";
       mic.dataset.ocVoice = "";
-      mic.title = "พูดภาษาไทยด้วย Google";
-      mic.setAttribute("aria-label", mic.title);
+
       mic.style.cssText = "display:grid;place-items:center;flex:none;width:40px;height:40px;align-self:center;border:0;border-radius:50%;background:transparent;color:inherit;cursor:pointer;padding:0";
       mic.innerHTML = '<svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><rect x="9" y="2" width="6" height="13" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v4M9 22h6"/></svg>';
+      const wave = document.createElement("span");
+      wave.setAttribute("aria-hidden", "true");
+      wave.style.cssText="align-items:center;gap:2px;height:18px;pointer-events:none";
+      for (let i=0; i<7; i++) {
+        const bar=document.createElement("span");
+        bar.style.cssText="width:1.5px;height:2px;background:white;border-radius:2px;transition:height 90ms linear";
+        wave.append(bar);
+      }
+      mic.append(wave);
+      display(mic,false);
       mic.onmousedown = e => e.preventDefault();
       mic.onclick = e => {
         e.preventDefault();
         e.stopPropagation();
         const editor = form.querySelector(editorSelector);
         if (!e.isTrusted || !editor) return;
+        if (pending) {
+          if (pending.mic === mic) location.href = "opencode-voice://dictate/" + pending.id;
+          return;
+        }
         const id = crypto.randomUUID();
-        pending = { id, editor, page: location.href };
+        pending = { id, editor, mic, samples:Array(7).fill(0), page: location.href };
+        display(mic,true);
+        window.ocVoiceLevel(id,0);
         location.href = "opencode-voice://dictate/" + id;
       };
       if (send.hasAttribute("data-oci-attach")) send.after(mic); else send.before(mic);

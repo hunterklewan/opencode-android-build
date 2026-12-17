@@ -12,18 +12,9 @@ import android.speech.SpeechRecognizer
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -39,88 +30,92 @@ internal fun VoiceSetting() {
         local=it
         ctx.getSharedPreferences("voice",0).edit().putBoolean("local",it).apply()
     }
-    Text(if(local) "ภาษาไทย · ใช้โมเดลในเครื่อง ต้องมีชุดภาษาไทย ปิดเพื่อกลับไปใช้ Google"
-         else "กำลังใช้ Google · เปิดเพื่อลองถอดเสียงในเครื่อง",color=Pal.muted)
+    Text(if(local) "ภาษาไทย · ใช้โมเดลในเครื่อง ต้องมีชุดภาษาไทย ปิดเพื่อกลับไปใช้ บริการเสียงของระบบ"
+         else "กำลังใช้ บริการเสียงของระบบ · เปิดเพื่อลองถอดเสียงในเครื่อง",color=Pal.muted)
 }
 
 @Composable
-internal fun LocalVoiceBar(finish:(String)->Unit) {
+internal fun VoiceCapture(stop:Boolean,level:(Int)->Unit,finish:(String)->Unit) {
     val ctx=LocalContext.current
+    val offline=remember { localVoice(ctx) }
     val lifecycle=LocalLifecycleOwner.current.lifecycle
     var allowed by remember { mutableStateOf(ctx.checkSelfPermission(Manifest.permission.RECORD_AUDIO)==PackageManager.PERMISSION_GRANTED) }
-    var status by remember { mutableStateOf("กำลังเตรียมไมค์…") }
-    var listening by remember { mutableStateOf(false) }
-    var partial by remember { mutableStateOf("") }
-    var results by remember { mutableStateOf(emptyList<String>()) }
-    var levels by remember { mutableStateOf(List(36){0f}) }
     var recognizer by remember { mutableStateOf<SpeechRecognizer?>(null) }
-    var waiting by remember { mutableStateOf(false) }
+    var listening by remember { mutableStateOf(false) }
+    var finished by remember { mutableStateOf(false) }
     val done by rememberUpdatedState(finish)
+    val meter by rememberUpdatedState(level)
+    fun complete(words:String="",error:String="") {
+        if(finished) return
+        finished=true
+        if(error.isNotEmpty()) android.widget.Toast.makeText(ctx,error,android.widget.Toast.LENGTH_SHORT).show()
+        done(words)
+    }
     val permission=rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
         allowed=it
-        if(!it) status="ไม่ได้รับสิทธิ์ไมโครโฟน"
+        if(!it) complete(error="กรุณาอนุญาตไมโครโฟน")
     }
     LaunchedEffect(Unit) { if(!allowed) permission.launch(Manifest.permission.RECORD_AUDIO) }
-    BackHandler { done("") }
+    BackHandler { complete() }
     DisposableEffect(allowed,lifecycle) {
         var alive=true
         var engine:SpeechRecognizer?=null
         val observer=LifecycleEventObserver { _,event ->
-            if(event==Lifecycle.Event.ON_STOP && allowed) done("")
+            if(event==Lifecycle.Event.ON_STOP && allowed) complete()
         }
         lifecycle.addObserver(observer)
-        if(allowed) {
+        if(allowed && !finished) {
             try {
-                check(Build.VERSION.SDK_INT>=31 && SpeechRecognizer.isOnDeviceRecognitionAvailable(ctx))
-                val sr=SpeechRecognizer.createOnDeviceSpeechRecognizer(ctx)
+                val sr=if(offline) {
+                    check(Build.VERSION.SDK_INT>=31 && SpeechRecognizer.isOnDeviceRecognitionAvailable(ctx))
+                    SpeechRecognizer.createOnDeviceSpeechRecognizer(ctx)
+                } else {
+                    check(SpeechRecognizer.isRecognitionAvailable(ctx))
+                    SpeechRecognizer.createSpeechRecognizer(ctx)
+                }
                 engine=sr
                 recognizer=sr
+                var last=0L
                 sr.setRecognitionListener(object:RecognitionListener {
                     override fun onReadyForSpeech(params:Bundle?) {
-                        if(alive) { listening=true; status="กำลังฟัง · ไทย" }
+                        if(alive && !finished) { listening=true; meter(1) }
                     }
                     override fun onBeginningOfSpeech() {}
                     override fun onRmsChanged(rmsdB:Float) {
-                        if(alive && listening) levels=levels.drop(1)+((rmsdB+2f)/12f).coerceIn(0.05f,1f)
+                        val now=android.os.SystemClock.elapsedRealtime()
+                        if(alive && listening && !finished && now-last>=60) {
+                            last=now
+                            meter((rmsdB+2).toInt().coerceIn(1,12))
+                        }
                     }
                     override fun onBufferReceived(buffer:ByteArray?) {}
                     override fun onEndOfSpeech() {
-                        if(alive) { listening=false; status="กำลังถอดเสียง…" }
+                        if(alive && !finished) { listening=false; meter(0) }
                     }
                     override fun onError(error:Int) {
-                        if(!alive) return
-                        waiting=false
-                        listening=false
-                        status=when(error) {
-                            12,13 -> "ไม่มีภาษาไทยในเครื่อง ลองติดตั้งชุดภาษาไทยหรือปิดโหมดนี้ใน Settings"
+                        if(alive) complete(error=when(error) {
+                            12,13 -> "ไม่พบชุดภาษาไทย ตรวจการตั้งค่าเสียง"
                             6,7 -> "ฟังไม่ชัด ลองพูดอีกครั้ง"
                             9 -> "กรุณาอนุญาตไมโครโฟน"
-                            else -> "ถอดเสียงในเครื่องไม่ได้ ($error) ลองปิดโหมดนี้ใน Settings"
-                        }
+                            else -> "ถอดเสียงไม่ได้ ($error) ตรวจบริการเสียงของระบบ"
+                        })
                     }
                     override fun onResults(data:Bundle?) {
                         if(!alive) return
-                        waiting=false
-                        listening=false
-                        results=data?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
-                            .orEmpty().map { it.trim() }.filter { it.isNotBlank() }.distinct().take(3)
-                        status=if(results.isEmpty()) "ไม่ได้ยินเสียงพูด" else "แตะข้อความเพื่อใส่ในแชต"
+                        val words=data?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+                            ?.firstOrNull { it.isNotBlank() }?.trim().orEmpty()
+                        if(words.isBlank()) complete(error="ไม่ได้ยินเสียงพูด") else complete(words)
                     }
-                    override fun onPartialResults(data:Bundle?) {
-                        if(alive) partial=data?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty()
-                    }
+                    override fun onPartialResults(data:Bundle?) {}
                     override fun onEvent(eventType:Int,params:Bundle?) {}
                 })
-                waiting=true
                 sr.startListening(Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
                     .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL,RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
                     .putExtra(RecognizerIntent.EXTRA_LANGUAGE,"th-TH")
-                    .putExtra(RecognizerIntent.EXTRA_MAX_RESULTS,3)
-                    .putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS,true)
-                    .putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE,true))
+                    .putExtra(RecognizerIntent.EXTRA_MAX_RESULTS,1)
+                    .putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE,offline))
             } catch(_:Exception) {
-                waiting=false
-                status="เครื่องนี้เปิดไมค์ออฟไลน์ไม่ได้ ปิดโหมดนี้ใน Settings เพื่อใช้ Google"
+                complete(error=if(offline) "เปิดไมค์ออฟไลน์ไม่ได้ ตรวจชุดภาษาไทย" else "เปิดบริการเสียงของระบบไม่ได้")
             }
         }
         onDispose {
@@ -130,36 +125,19 @@ internal fun LocalVoiceBar(finish:(String)->Unit) {
             runCatching { engine?.destroy() }
         }
     }
-    LaunchedEffect(waiting,listening) {
-        if(waiting) {
-            delay(if(listening) 60000L else 15000L)
-            if(waiting) done("")
+    LaunchedEffect(stop) {
+        if(stop && !finished) {
+            if(listening) {
+                listening=false
+                meter(0)
+                runCatching { recognizer?.stopListening() }.onFailure { complete() }
+            } else complete()
         }
     }
-    Surface(color=Pal.layer1) {
-        Column(Modifier.fillMaxWidth().heightIn(max=260.dp).verticalScroll(rememberScrollState()).padding(horizontal=14.dp)) {
-            Row(verticalAlignment=Alignment.CenterVertically) {
-                Text(status,color=Pal.text,modifier=Modifier.weight(1f))
-                if(listening) TextButton(onClick={
-                    listening=false
-                    status="กำลังถอดเสียง…"
-                    runCatching { recognizer?.stopListening() }.onFailure { done("") }
-                }) { Text("เสร็จ") }
-                TextButton(onClick={ done("") }) { Text("ยกเลิก") }
-            }
-            if(waiting) {
-                Canvas(Modifier.fillMaxWidth().height(36.dp)) {
-                    val step=size.width/levels.size
-                    levels.forEachIndexed { i,v ->
-                        val x=step*(i+0.5f)
-                        drawLine(Pal.accent,Offset(x,center.y*(1f-v*0.9f)),Offset(x,center.y*(1f+v*0.9f)),3.dp.toPx(),StrokeCap.Round)
-                    }
-                }
-                if(partial.isNotEmpty()) Text(partial,color=Pal.muted)
-            }
-            results.forEach { words ->
-                TextButton(onClick={ done(words) },modifier=Modifier.fillMaxWidth()) { Text(words,color=Pal.text) }
-            }
+    LaunchedEffect(allowed,listening) {
+        if(allowed) {
+            delay(if(listening) 60000L else 15000L)
+            complete(error="หมดเวลารับเสียง ลองอีกครั้ง")
         }
     }
 }

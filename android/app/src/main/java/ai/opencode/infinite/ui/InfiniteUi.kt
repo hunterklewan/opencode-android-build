@@ -97,7 +97,7 @@ val InfiniteModes = listOf(
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun InfiniteBar(ui: InfiniteUi, controller: InfiniteController, onReloadUi: () -> Unit, onVoice: () -> Unit) {
+fun InfiniteBar(ui: InfiniteUi, controller: InfiniteController, onReloadUi: () -> Unit) {
     Column(Modifier.fillMaxWidth().background(Pal.bgDeep)) {
         HorizontalDivider(thickness = 0.5.dp, color = Pal.borderMuted)
         Row(
@@ -106,8 +106,6 @@ fun InfiniteBar(ui: InfiniteUi, controller: InfiniteController, onReloadUi: () -
         ) {
             Box(Modifier.weight(1f)) { ModeGroup(ui, controller) }
             Spacer(Modifier.width(8.dp))
-            BarButton("ไมค์", onClick = onVoice)
-            Spacer(Modifier.width(6.dp))
             StatusPill(ui) { controller.openSheet(Sheet.Status) }
         }
         Row(

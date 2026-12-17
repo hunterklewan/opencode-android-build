@@ -6,7 +6,6 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
-import android.speech.RecognizerIntent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
@@ -318,33 +317,20 @@ private fun App(controller: InfiniteController) {
             }
         }
     }
-    val voiceLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
-        val words = if (result.resultCode == android.app.Activity.RESULT_OK) {
-            result.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()?.trim().orEmpty()
-        } else ""
-        insertVoice(words)
-    }
+    var stopVoice by remember { mutableStateOf(false) }
     fun startVoice(view: WebView, id: String) {
         if (view !== viewRef.get() || !WebRoutes.isServerPage(view.url.orEmpty(), ServerManager.currentPort())) return
-        if (!id.matches(Regex("[0-9a-f-]{36}")) || !voiceRequest.compareAndSet(null, view to id)) return
-        if (ai.opencode.infinite.ui.localVoice(context)) {
-            localRecording = true
+        if (!id.matches(Regex("[0-9a-f-]{36}"))) return
+        if (voiceRequest.get()==(view to id)) {
+            stopVoice=true
             return
         }
-        val speech = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
-            .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-            .putExtra(RecognizerIntent.EXTRA_LANGUAGE, "th-TH")
-            .putExtra(RecognizerIntent.EXTRA_PROMPT, "พูดเพื่อเพิ่มข้อความในแชต")
-            .putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
-        val provider = listOf("com.google.android.tts", "com.google.android.googlequicksearchbox")
-            .firstOrNull { speech.setPackage(it).resolveActivity(context.packageManager) != null }
-        try {
-            if (provider == null) throw android.content.ActivityNotFoundException()
-            voiceLauncher.launch(speech.setPackage(provider))
-        } catch (_: RuntimeException) {
-            voiceRequest.set(null)
-            Toast.makeText(context, "เปิดบริการพิมพ์ด้วยเสียงของ Google ไม่ได้", Toast.LENGTH_LONG).show()
+        if (!voiceRequest.compareAndSet(null, view to id)) {
+            view.evaluateJavascript("window.ocVoiceResult?.('$id','')",null)
+            return
         }
+        stopVoice=false
+        localRecording=true
     }
     // Delayed page-fix passes and evaluateJavascript callbacks can outlive the WebView after a
     // renderer crash or a fast teardown. Touching a destroyed WebView is undefined and could throw.
@@ -744,16 +730,12 @@ private fun App(controller: InfiniteController) {
             if (!server.running) EngineStarting(server)
             ErrorBanner(ui.error) { controller.clearError() }
         }
-        if (localRecording) ai.opencode.infinite.ui.LocalVoiceBar { insertVoice(it) }
-        InfiniteBar(ui, controller, reloadUi) {
-            if (WebRoutes.isServerPage(view.url.orEmpty(), ServerManager.currentPort())) {
-                val id = java.util.UUID.randomUUID().toString()
-                view.evaluateJavascript("window.ocVoicePrepare?.('$id')") { ready ->
-                    if (ready == "true") startVoice(view,id)
-                    else Toast.makeText(context, "เปิดช่องพิมพ์แชตก่อนใช้ไมค์", Toast.LENGTH_SHORT).show()
-                }
-            }
-        }
+        if (localRecording) ai.opencode.infinite.ui.VoiceCapture(stopVoice, { level ->
+            val active=voiceRequest.get()
+            if(active!=null && active.first===view && WebRoutes.isServerPage(view.url.orEmpty(),ServerManager.currentPort()))
+                view.evaluateJavascript("window.ocVoiceLevel?.('${active.second}',$level)",null)
+        }) { insertVoice(it) }
+        InfiniteBar(ui, controller, reloadUi)
     }
     InfiniteSheet(ui, controller, requestStorage)
 }
