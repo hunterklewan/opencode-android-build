@@ -461,7 +461,7 @@ private fun App(controller: InfiniteController) {
                     }
                     if (url.scheme == "opencode-file") {
                         if (request.hasGesture() && WebRoutes.isServerPage(view.url.orEmpty(), ServerManager.currentPort())) {
-                            openChatFile(context, url.getQueryParameter("path").orEmpty())
+                            openChatFile(context, url.getQueryParameter("path").orEmpty(), url.getQueryParameter("dir").orEmpty())
                         }
                         return true
                     }

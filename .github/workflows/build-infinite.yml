@@ -60,6 +60,8 @@ jobs:
             curl -fsSL --retry 3 "https://raw.githubusercontent.com/Yhoanes/opencode-android/1f8e3b55d75aaab28d03b175c9e8a53e19f4f598/env/$item" -o "env/$item"
           done
           python3 ci/stage-tools.py
+          python3 ci/chat-icons.py
+          node --check android/app/src/main/assets/chat-file-links.js
       - name: ใส่ shell Shizuku 13.6.0 ตัวทางการ
         run: |
           set -euo pipefail
@@ -202,6 +204,12 @@ jobs:
 
           ---
 
+          ## tools.11.7
+
+          - เปิดรูปและอ่านข้อความในแชตจากพาธโปรเจกต์ พร้อมแสดงเหตุผลเมื่อหาไฟล์ไม่พบ
+          - เพิ่มไอคอนรูปภาพสีชมพู GitHub Godot Blender และชนิดไฟล์อื่น
+          - รวมเมนูแนบไฟล์ด้านซ้ายและไมค์ในเครื่องจาก 11.6
+
           ## tools.11.6
 
           - ปุ่ม + เปิดเมนูเล็กด้านซ้ายเหนือจุดแตะ เลือกรูปภาพหรือไฟล์
@@ -252,7 +260,7 @@ jobs:
           EOF
           apk_url="https://github.com/$GITHUB_REPOSITORY/releases/download/tools-$GITHUB_RUN_ID/OpenCode-Infinite-Tools-arm64.apk"
           sed -i "s|@APK_URL@|$apk_url|g" "$notes"
-          gh release create "tools-$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest --title "OpenCode Infinite tools.11.6 · Local voice and attachments" --notes-file "$notes" OpenCode-Infinite-Tools-arm64.apk OpenCode-Infinite-Tools-arm64.apk.sha256
+          gh release create "tools-$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest --title "OpenCode Infinite tools.11.7 · Chat file viewer + icons" --notes-file "$notes" OpenCode-Infinite-Tools-arm64.apk OpenCode-Infinite-Tools-arm64.apk.sha256
   blender:
     if: inputs.blender
     runs-on: ubuntu-latest
