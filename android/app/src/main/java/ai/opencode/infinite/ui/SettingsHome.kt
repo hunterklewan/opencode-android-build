@@ -20,7 +20,6 @@ internal enum class SettingsPage(val label:String, val detail:String, val icon:I
     Watch("Agent Watchdog", "งานเบื้องหลัง · Godot · ตั้งเวลาหยุดทดสอบ", Icons.Outlined.MonitorHeart),
     Media("เสียงและภาพ", "ไมค์ · รูปภาพและวิดีโอ · RuStudio", Icons.Outlined.Mic),
     Tools("ไฟล์และเครื่องมือ", "พื้นที่จัดเก็บ · Terminal · Shizuku", Icons.Outlined.Folder),
-    Cleanup("ตรวจไฟล์ชั่วคราว", "รวมคำแนะนำทุกแชต · รอยืนยัน", Icons.Outlined.FactCheck),
     Network("การเชื่อมต่อ", "Rotation · WARP · Advanced · Providers", Icons.Outlined.Tune)
 }
 internal var settingsPage by mutableStateOf(SettingsPage.Home)

@@ -302,11 +302,6 @@ class InfiniteController {
         }
     }
 
-    fun openAudit(id:String) {
-        val base=serverUrl ?: return
-        if(!id.matches(Regex("[a-zA-Z0-9_-]+"))) return
-        publish { it.copy(sheet=Sheet.None,openSession=WebRoutes.sessionUrl(base,id,ServerManager.authToken())) }
-    }
 
     fun newSession() {
         if (_state.value.busy) return
