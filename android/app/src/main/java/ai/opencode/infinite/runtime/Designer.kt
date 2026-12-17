@@ -10,6 +10,7 @@ internal object Designer {
 
     private fun clean(input:JSONObject):JSONObject {
         val out=JSONObject()
+        if(input.optString("preset")=="winter") out.put("preset","winter")
         for (k in listOf("accent","bubble","panel")) if(input.has(k)) {
             val hex=input.getString(k)
             require(hex.matches(Regex("#[0-9a-fA-F]{6}")))

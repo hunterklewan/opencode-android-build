@@ -182,9 +182,12 @@ jobs:
           done
           unzip -p "$out" assets/chat-file-links.js | cmp - android/app/src/main/assets/chat-file-links.js
           unzip -p "$out" assets/vision.py | cmp - android/app/src/main/assets/vision.py
+          unzip -p "$out" assets/winter.webp | cmp - android/app/src/main/assets/winter.webp
+          unzip -p "$out" assets/winter.js | cmp - android/app/src/main/assets/winter.js
           unzip -p "$out" assets/designer.js | cmp - android/app/src/main/assets/designer.js
           unzip -p "$out" assets/activity-hide.js | cmp - android/app/src/main/assets/activity-hide.js
           unzip -p "$out" assets/chat-voice.js | cmp - android/app/src/main/assets/chat-voice.js
+          node --check android/app/src/main/assets/winter.js
           node --check android/app/src/main/assets/designer.js
           node --check android/app/src/main/assets/activity-hide.js
           node --check android/app/src/main/assets/chat-voice.js
@@ -218,6 +221,9 @@ jobs:
           ติดตั้งทับแอปเดิมได้เลย **ไม่ต้องถอน** เพราะเซ็นด้วยคีย์เดิม
 
           ---
+
+          ## tools.11.20
+          ตั้งค่า → AI Designer → คริสต์มาส · คืนหิมะ → ยืนยันใช้ธีม ฉากและของตกแต่งอยู่ในแอป
 
           ## tools.11.19
           AI Designer ใช้ API สร้างข้อความโดยตรง แยกข้อผิดพลาด และรองรับคำสั่งธีมคริสต์มาสในเครื่อง
@@ -319,7 +325,7 @@ jobs:
           EOF
           apk_url="https://github.com/$GITHUB_REPOSITORY/releases/download/tools-$GITHUB_RUN_ID/OpenCode-Infinite-Tools-arm64.apk"
           sed -i "s|@APK_URL@|$apk_url|g" "$notes"
-          gh release create "tools-$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest --title "OpenCode Infinite tools.11.19 · AI Designer in Settings" --notes-file "$notes" OpenCode-Infinite-Tools-arm64.apk OpenCode-Infinite-Tools-arm64.apk.sha256
+          gh release create "tools-$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest --title "OpenCode Infinite tools.11.20 · Christmas Village" --notes-file "$notes" OpenCode-Infinite-Tools-arm64.apk OpenCode-Infinite-Tools-arm64.apk.sha256
   blender:
     if: inputs.blender
     runs-on: ubuntu-latest

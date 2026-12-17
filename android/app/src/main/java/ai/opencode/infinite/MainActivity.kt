@@ -418,6 +418,8 @@ private fun App(controller: InfiniteController) {
                 override fun shouldInterceptRequest(view:WebView, request:android.webkit.WebResourceRequest):android.webkit.WebResourceResponse? {
                     if(WebRoutes.isServerPage(request.url.toString(), ServerManager.currentPort()) &&
                         WebRoutes.isServerPage(currentPage.get(),ServerManager.currentPort())) {
+                        if(request.url.path=="/__oc_winter.webp")
+                            return android.webkit.WebResourceResponse("image/webp",null,context.assets.open("winter.webp"))
                         return videoStream.serve(request)
                     }
                     return null
@@ -464,6 +466,7 @@ private fun App(controller: InfiniteController) {
                     super.onPageFinished(view, url)
                     if (WebRoutes.isServerPage(url, ServerManager.currentPort())) {
                         view.evaluateJavascript(context.assets.open("chat-voice.js").bufferedReader().use { it.readText() }, null)
+                        view.evaluateJavascript(context.assets.open("winter.js").bufferedReader().use { it.readText() },null)
                         val theme=ai.opencode.infinite.runtime.Designer.saved(context)
                         view.evaluateJavascript(context.assets.open("designer.js").bufferedReader().use { it.readText() }+"\nwindow.ocTheme?.($theme)",null)
                         view.evaluateJavascript(context.assets.open("activity-hide.js").bufferedReader().use { it.readText() }, null)

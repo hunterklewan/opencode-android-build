@@ -3,7 +3,8 @@ from pathlib import Path
 import subprocess
 import tempfile
 
-script = Path('android/app/src/main/assets/designer.js').read_text()
+assets = Path('android/app/src/main/assets')
+script = (assets/'winter.js').read_text() + ';' + (assets/'designer.js').read_text()
 fixture = """<!DOCTYPE html><meta charset=utf-8>
 <style>
 .settings{display:flex;height:490px}
@@ -30,6 +31,11 @@ for(const width of [1000,600]){
   check(panel.scrollWidth<=panel.clientWidth+1,'overflow')
   const cards=panel.querySelectorAll('.card')
   check((cards[0].offsetTop===cards[1].offsetTop)===(width===1000),'columns')
+  q('#winter').click()
+  check(getComputedStyle(q('.winter-scene')).backgroundImage.includes('winter.webp'),'scene')
+  check(getComputedStyle(q('.demo footer')).backgroundImage.includes('svg'),'decoration')
+  q('#reset').click()
+  check(getComputedStyle(q('.winter-scene')).backgroundImage==='none','reset')
   panel.scrollTop=panel.scrollHeight
   check(q('#save').getBoundingClientRect().bottom<=panel.getBoundingClientRect().bottom+1,'save')
   q('#general').click()
@@ -39,7 +45,7 @@ document.title='DESIGNER_OK'
 </script>"""
 with tempfile.TemporaryDirectory() as tmp:
     page = Path(tmp, 'settings.html')
-    page.write_text(fixture)
+    page.write_text(fixture.replace('/__oc_winter.webp',(assets/'winter.webp').absolute().as_uri()))
     html = subprocess.check_output([
         'google-chrome', '--headless', '--no-sandbox', '--disable-gpu',
         '--user-data-dir=' + tmp, '--window-size=1280,800', '--dump-dom', page.as_uri()

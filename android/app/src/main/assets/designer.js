@@ -14,7 +14,7 @@
     }
     const msg=':is([data-component="markdown"],[data-slot="user-message-text"])'
     const box=':is([data-component="composer"],[data-slot="user-message-text"])'
-    return rule('[data-component="markdown"] a','accent','color')+
+    return (t.preset==='winter'?window.ocWinter(scope):'')+rule('[data-component="markdown"] a','accent','color')+
       rule('[data-slot="user-message-text"]','bubble','background-color')+
       rule('[data-component="composer"]','panel','background-color')+
       rule(box,'radius','border-radius','px')+rule(msg,'size','font-size','px')+
@@ -69,7 +69,8 @@
     <div class=line><strong>✧　AI Designer　/　หน้าแชท</strong><button id=leave>กลับ</button></div>
     <div class=grid><div class=card>
     <div class=line><b>ตัวอย่างสด</b><button id=compare>ดูแบบเดิม</button><button id=play>เล่นอีกครั้ง</button></div>
-    <div class=demo><b>◫　โปรเจกต์ของฉัน</b><div dir=auto data-slot=user-message-text>ช่วยตรวจฉากเปิดเกมให้หน่อย</div>
+    <button id=winter style="margin-top:8px;width:100%;background:#550d1d;color:#ffe2ac;border-color:#a06039">❄　คริสต์มาส · คืนหิมะ</button>
+    <div class=demo><div class=winter-scene><b class=winter-title>◫　โปรเจกต์ของฉัน</b></div><div dir=auto data-slot=user-message-text>ช่วยตรวจฉากเปิดเกมให้หน่อย</div>
     <small>✓　ตรวจแล้ว 3 ไฟล์</small><section data-component=markdown><p>ฉากเปิดโหลดได้แล้วครับ</p><p>ปรับมุมกล้องไว้ใน <a>▧ main.tscn</a></p></section>
     <footer data-component=composer>ถามอะไรก็ได้…<br><br>＋　♩　Boss ﹀　　　 ↑</footer></div>
     <b>ภาพอ้างอิง</b><div id=pics style="display:flex;overflow:auto;gap:6px;margin:8px 0"></div>
@@ -91,6 +92,8 @@
     function log(s){msg.textContent=(msg.textContent+'\n'+s).slice(-1800);msg.scrollTop=msg.scrollHeight}
     function snapshot(){history.push({...draft});if(history.length>24)history.shift();original=false}
     function paint(){
+      $('#winter').setAttribute('aria-pressed',String(draft.preset==='winter'))
+      $('#winter').textContent=draft.preset==='winter'?'✓ คริสต์มาส · แตะเพื่อปิดของตกแต่ง':'❄　คริสต์มาส · คืนหิมะ'
       preview.textContent=css(original?saved:draft,'#oc-design .demo')
       $('#compare').textContent=original?'ดูแบบใหม่':'ดูแบบเดิม'
     }
@@ -150,16 +153,23 @@
       clearTimeout(timer);pending=null
       for(const el of root.querySelectorAll('button,input,textarea,select'))el.disabled=false
     }
+    function winter(){
+      snapshot()
+      Object.assign(draft,{preset:'winter',accent:'#ffcf83',bubble:'#38141c',panel:'#280d18',radius:16,speed:200})
+      render()
+      log('❄ คริสต์มาส · หมู่บ้านหิมะและแสงทอง · ใช้ในเครื่อง')
+    }
+    $('#winter').onclick=()=>{
+      if(draft.preset!=='winter')return winter()
+      snapshot();delete draft.preset;render()
+    }
     function send(action){
       if(pending)return
       if(original&&action==='save'){log('กดดูแบบใหม่ก่อนยืนยัน');return}
       const request=$('textarea').value.trim()
       if(action==='ask'&&!request){log('พิมพ์คำสั่งก่อน');return}
       if(action==='ask'&&!picked&&/^(?:ช่วย|ขอ|ปรับ|เปลี่ยน|ทำ|ให้|เป็น|แบบ|โทน|ธีม|ตรีม|สี|\s)*(?:คริสต์?มาส|คริสมาส|christmas|xmas)(?:หน่อย|ที|ครับ|ค่ะ|นะ|ด้วย|\s)*$/i.test(request)){
-        snapshot()
-        Object.assign(draft,{accent:'#FFDA83',bubble:'#164A38',panel:'#521F2D',radius:18,speed:200})
-        render()
-        log('🎄 คริสต์มาส · เขียวสน แดงไวน์ และทอง · ใช้แบบในเครื่อง ไม่เรียก AI')
+        winter()
         $('textarea').value=''
         return
       }
