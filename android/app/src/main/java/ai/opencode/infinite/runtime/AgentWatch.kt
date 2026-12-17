@@ -113,8 +113,7 @@ internal object AgentWatch {
             val progress=if(size==null) "ไม่ทราบความคืบหน้า" else "ขนาด output คงที่ $quiet นาที"
             val ownerState=if(idle) "เจ้าของงาน Idle" else "เจ้าของงานยังทำงาน"
             val kind=if(shell.optString("command").contains("godot",true)) "Godot" else "Shell"
-            AgentRow(id,"$kind · ${owner.takeLast(8)}","$id
-$ownerState · รันมา $age นาที · $progress",
+            AgentRow(id,"$kind · ${owner.takeLast(8)}","$id\n$ownerState · รันมา $age นาที · $progress",
                 shellWarning(age,quiet,size!=null,idle))
         }
         val rows=ids.map { id ->
