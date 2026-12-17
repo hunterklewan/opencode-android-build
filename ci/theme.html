@@ -7,8 +7,8 @@
 [data-slot=session-compaction-line]{position:relative;overflow:hidden}
 [data-slot=session-compaction-line]::before{content:'';position:absolute;inset:0}
 code{font-size:14px}small{color:#a7b1be}form{margin:0 16px 8px;padding:12px 15px}form div{margin-top:14px}
-aside{background:#010a13;padding:6px 16px}.line{gap:8px;margin:6px 0}.line button,[data-slot=session-activity-chip]{background:linear-gradient(#232e39,#08131f);border-radius:18px;font-size:14px;padding:5px 12px;flex:1}footer{padding:4px 12px}footer button{background:#ad0913;border-radius:12px;padding:4px 20px}.gifts{background:url(gifts.webp) center bottom/100% auto no-repeat;height:13vw}
-@media(orientation:landscape){nav,.gifts,.intro{display:none}main{padding:6px 22px}form{padding:6px 12px}form div{margin-top:5px}[data-slot=user-message-text]{margin-top:3px}aside{padding-block:0}.line{margin:2px 0}}
+aside{background:#010a13;padding:6px 16px}.line{gap:8px;margin:6px 0}.line button,[data-slot=session-activity-chip]{background:linear-gradient(#232e39,#08131f);border-radius:18px;font-size:14px;padding:5px 12px;flex:1}footer{padding:4px 12px}footer button{background:#ad0913;border-radius:12px;padding:4px 20px}.gifts{background:url(gifts.webp) center bottom/100% auto no-repeat;height:min(11.6vw,84px)}
+@media(orientation:landscape){nav,.intro{display:none}.gifts{height:44px;background-size:100% 100%}main{padding:6px max(22px,calc(50vw - 370px))}form{width:min(765px,95%);align-self:center;padding:6px 12px}form div{margin-top:5px}[data-slot=user-message-text]{margin-top:3px}aside{padding-block:0}.line{margin:2px 0}}
 </style>
 <header data-slot=titlebar-v2><button data-slot=mobile-tabs-trigger>×　 โฟกัสต่อไปหลัง P1+P3　</button><button>☰　1</button></header>
 <nav data-slot=session-mobile-view-tabs><button role=tab aria-selected=true>◈　เซสชัน</button><button role=tab>⇄　การเปลี่ยนแปลง</button><button role=tab>•••　เพิ่มเติม…</button></nav>
@@ -27,7 +27,7 @@ aside{background:#010a13;padding:6px 16px}.line{gap:8px;margin:6px 0}.line butto
 <script>
 function group(n,rows){
 const item=s=>'<div data-slot="context-tool-group-item">'+s+'</div>'
-return '<div data-component="collapsed-tool-group"><div data-component="collapsible"><button data-slot="collapsible-trigger"><span data-component="context-tool-group-trigger"><span data-slot="context-tool-group-title">ใช้ '+n+' เซสชัน ▾</span></span></button>'+
+return '<div data-component="collapsed-tool-group"><div data-component="collapsible"><button data-slot="collapsible-trigger"><span data-component="context-tool-group-trigger"><span data-slot="context-tool-group-title">ใช้ '+n+' เชลล์ ▾</span></span></button>'+
 (rows.length?'<div data-slot="collapsible-content"><div data-component="context-tool-group-list">'+item('<div data-component="reasoning-part"><button data-slot="collapsible-trigger"><span data-slot="context-tool-group-title">ความคิด　'+n*3+' วินาที</span></button></div>')+rows.map(s=>item('<div '+(s.includes('ล้มเหลว')?'data-kind="tool-error-card"':'')+'><span data-slot="basic-tool-tool-title">'+s.split('　')[0]+'</span> '+s.split('　')[1]+'</div>')).join('')+'</div></div>':'')+'</div></div>'
 }
 document.querySelector('#timeline').innerHTML=group(3,[])+'<button data-slot="session-compaction-divider" data-state="done"><span data-slot="session-compaction-line"></span><span data-slot="session-compaction-label">บีบอัดแล้ว</span><span data-slot="session-compaction-line"></span></button>'+group(2,['>_ เชลล์　 cd /storage/emulated/0/xshotportgodot4','>_ เชลล์　 python3 -m pytest','⚠ เชลล์ ล้มเหลว　 python3 check.py'])+group(1,['>_ เชลล์　 python3 verify.py'])
