@@ -6,6 +6,7 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.speech.RecognizerIntent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
@@ -270,6 +271,23 @@ private fun App(controller: InfiniteController) {
     // fail closed. Keep the current URL in a plain atomic instead and update it from the main thread.
     val currentPage = remember { java.util.concurrent.atomic.AtomicReference<String?>(null) }
     val viewRef = remember { java.util.concurrent.atomic.AtomicReference<WebView?>(null) }
+    val voiceRequest = remember { java.util.concurrent.atomic.AtomicReference<Pair<WebView, String>?>(null) }
+    val voiceLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        val request = voiceRequest.getAndSet(null) ?: return@rememberLauncherForActivityResult
+        val (target, id) = request
+        if (target !== viewRef.get() || !WebRoutes.isServerPage(target.url.orEmpty(), ServerManager.currentPort())) {
+            return@rememberLauncherForActivityResult
+        }
+        val words = if (result.resultCode == android.app.Activity.RESULT_OK) {
+            result.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()?.trim().orEmpty()
+        } else ""
+        val quoted = org.json.JSONObject.quote(words)
+        target.evaluateJavascript("window.ocVoiceResult?.('$id', $quoted)") { inserted ->
+            if (words.isNotBlank() && inserted != "true") {
+                Toast.makeText(context, "ช่องแชตเปลี่ยนไป กรุณาพูดอีกครั้ง", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
     // Delayed page-fix passes and evaluateJavascript callbacks can outlive the WebView after a
     // renderer crash or a fast teardown. Touching a destroyed WebView is undefined and could throw.
     val viewAlive = remember(webGeneration) { java.util.concurrent.atomic.AtomicBoolean(true) }
@@ -373,6 +391,7 @@ private fun App(controller: InfiniteController) {
                 override fun onPageFinished(view: WebView, url: String) {
                     super.onPageFinished(view, url)
                     if (WebRoutes.isServerPage(url, ServerManager.currentPort())) {
+                        view.evaluateJavascript(context.assets.open("chat-voice.js").bufferedReader().use { it.readText() }, null)
                         view.evaluateJavascript(context.assets.open("chat-file-links.js").bufferedReader().use { it.readText() }, null)
                     }
                     // This WebView resolves viewport units (100vh/100dvh) against a zero-height
@@ -391,6 +410,27 @@ private fun App(controller: InfiniteController) {
                     // browser breaks embedded sign-in and preview panes.
                     if (!request.isForMainFrame) return false
                     val url = request.url
+                    if (url.scheme == "opencode-voice") {
+                        if (!request.hasGesture() || url.host != "dictate" ||
+                            !WebRoutes.isServerPage(view.url.orEmpty(), ServerManager.currentPort())) return true
+                        val id = url.lastPathSegment ?: return true
+                        if (!id.matches(Regex("[0-9a-f-]{36}")) || !voiceRequest.compareAndSet(null, view to id)) return true
+                        val speech = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+                            .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                            .putExtra(RecognizerIntent.EXTRA_LANGUAGE, "th-TH")
+                            .putExtra(RecognizerIntent.EXTRA_PROMPT, "พูดเพื่อเพิ่มข้อความในแชต")
+                            .putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
+                        val provider = listOf("com.google.android.tts", "com.google.android.googlequicksearchbox")
+                            .firstOrNull { speech.setPackage(it).resolveActivity(context.packageManager) != null }
+                        try {
+                            if (provider == null) throw android.content.ActivityNotFoundException()
+                            voiceLauncher.launch(speech.setPackage(provider))
+                        } catch (_: RuntimeException) {
+                            voiceRequest.set(null)
+                            Toast.makeText(context, "เปิดบริการพิมพ์ด้วยเสียงของ Google ไม่ได้", Toast.LENGTH_LONG).show()
+                        }
+                        return true
+                    }
                     if (url.scheme == "opencode-file") {
                         if (request.hasGesture() && WebRoutes.isServerPage(view.url.orEmpty(), ServerManager.currentPort())) {
                             openChatFile(context, url.getQueryParameter("path").orEmpty())
