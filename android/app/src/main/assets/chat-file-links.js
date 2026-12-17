@@ -32,7 +32,7 @@
     blender:"blend blend1 blend2", python:"py pyw ipynb", roblox:"rbxl rbxlx rbxm rbxmx luau", lua:"lua",
     "3d":"glb gltf obj fbx stl dae", rust:"rs", javascript:"js jsx cjs mjs", typescript:"ts tsx",
     kotlin:"kt kts", markdown:"md mdx", android:"apk aab", zip:"zip tar gz xz 7z rar",
-    video:"mp4 m4v mov mkv webm avi", audio:"mp3 wav ogg flac m4a", console:"sh bash zsh", database:"sql db sqlite",
+    video:"mp4 m4v mov mkv webm avi", audio:"mp3 wav ogg oga opus flac m4a aac", console:"sh bash zsh", database:"sql db sqlite",
     font:"otf ttf woff woff2", json:"json jsonc", pdf:"pdf", css:"css", html:"html htm", java:"java",
     yaml:"yml yaml", toml:"toml", xml:"xml", cpp:"cpp h hpp cc c"
   })) for (const ext of exts.split(" ")) types[ext]=name;
@@ -153,7 +153,13 @@
   css.textContent=`
     .oc-movie{display:block;width:min(100%,360px);padding:0;border-radius:14px;overflow:hidden;background:#11151b;color:#eff4fc;margin:8px 0;border:1px solid #334155}
     .oc-movie button{border:0;cursor:pointer;font:inherit;color:inherit;background:transparent;padding:10px}
-    .oc-movie .oc-start{display:flex;align-items:center;justify-content:center;width:100%;min-height:112px;font-size:30px;background:linear-gradient(140deg,#202e46,#111827)}
+    span.oc-movie:not(.oc-open){display:inline-flex;width:auto;vertical-align:middle;background:none;border:0;margin:0 3px;align-items:center}
+    .oc-movie .oc-start{display:inline-flex;align-items:center;justify-content:center;min-width:36px;min-height:34px;color:#79b6ff;font-size:14px;padding:4px 8px;gap:5px;border-radius:14px;background:#648fc71a}
+    a.oc-track{display:inline-block;max-width:min(66%,264px);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;vertical-align:middle}
+    .oc-movie audio{display:block;width:100%;height:44px}
+    .oc-movie canvas{display:block;width:100%;height:44px}
+    .oc-movie .oc-controls button{min-width:36px;min-height:38px;padding:5px}
+    .oc-movie .oc-controls select{color:#afd6ff;background:#182436;border:0;border-radius:8px;font-size:13px;padding:6px 2px}
     .oc-movie video{display:block;width:100%;max-height:44vh;background:black}
     .oc-movie .oc-controls{display:flex;align-items:center;gap:4px;padding:0 6px;font-size:13px}
     .oc-movie .oc-name{min-width:0;flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;padding:5px}
@@ -163,9 +169,60 @@
     dialog.oc-movie video{max-height:80vh;width:100%}`;
   document.head.append(css);
   let active=null, pending=null;
+  function wave(player) {
+    const {video,card}=player;
+    const Audio=window.AudioContext || window.webkitAudioContext;
+    if (!Audio) return;
+    let ctx;
+    try {
+      ctx=new Audio();
+      // Do not route playback through a suspended Web Audio graph.
+      if(ctx.state!=="running") { ctx.close().catch(()=>{}); return; }
+      player.context=ctx;
+      const analyser=ctx.createAnalyser();
+      analyser.fftSize=1024;
+      const samples=new Uint8Array(analyser.fftSize);
+      const canvas=document.createElement("canvas");
+      canvas.width=600;canvas.height=80;
+      const pen=canvas.getContext("2d");
+      if (!pen) { ctx.close().catch(()=>{}); return; }
+      const source=ctx.createMediaElementSource(video);
+      source.connect(ctx.destination);
+      source.connect(analyser);
+      card.insertBefore(canvas,video);
+      player.canvas=canvas;
+      let last=0;
+      function draw(t) {
+        if(active!==player || video.paused) return;
+        if(t-last>48) {
+          last=t;
+          analyser.getByteTimeDomainData(samples);
+          pen.clearRect(0,0,600,80);
+          pen.fillStyle="#7db7ff";
+          for(let i=0;i<64;i++) {
+            let peak=0;
+            for(let j=0;j<16;j++) peak=Math.max(peak,Math.abs(samples[i*16+j]-128));
+            const h=Math.max(3,Math.min(74,peak*0.9));
+            pen.fillRect(i*9+13,40-h/2,5,h);
+          }
+        }
+        player.frame=requestAnimationFrame(draw);
+      }
+      video.onplay=()=>{
+        ctx.resume().catch(()=>{});
+        if(player.frame) cancelAnimationFrame(player.frame);
+        player.frame=requestAnimationFrame(draw);
+      };
+    } catch { if(ctx) ctx.close().catch(()=>{}); }
+  }
   function reset() {
     if(!active) return;
-    const {card,video,start,controls,dialog}=active;
+    const {card,video,start,controls,dialog,context,frame,canvas}=active;
+    if(frame) cancelAnimationFrame(frame);
+    if(context) context.close().catch(()=>{});
+    canvas?.remove();
+    card.classList.remove("oc-open");
+    video.onplay=video.onended=video.onerror=video.onloadedmetadata=null;
     active=null;
     video.pause();
     video.removeAttribute("src");
@@ -188,7 +245,8 @@
     reset();
     const {card,start,name}=pending;
     pending=null;
-    const video=document.createElement("video");
+    const audio=/\.(mp3|wav|ogg|oga|opus|m4a|flac|aac)$/i.test(name);
+    const video=document.createElement(audio?"audio":"video");
     video.controls=true;video.playsInline=true;video.preload="metadata";
     video.setAttribute("controlslist","nofullscreen nodownload");
     const controls=document.createElement("span");
@@ -217,26 +275,51 @@
     });
     const caption=document.createElement("span");
     caption.className="oc-name";caption.textContent=name;
-    controls.append(caption,loop,expand,button("×","ปิดวิดีโอ",reset));
+    const speed=document.createElement("select");
+    speed.setAttribute("aria-label","ความเร็วในการเล่น");
+    for(const rate of [0.5,0.75,1,1.25,1.5,1.75,2]) {
+      const option=document.createElement("option");
+      option.value=String(rate);option.textContent=rate+"×";option.selected=rate===1;
+      speed.append(option);
+    }
+    speed.onchange=()=>{video.playbackRate=Number(speed.value);};
+    controls.append(caption,loop,speed);
+    if(!audio) controls.append(expand);
+    controls.append(button("×","ย่อเครื่องเล่น",reset));
     active={card,video,start,controls};
+    card.classList.add("oc-open");
     start.style.display="none";
     card.append(video,controls);
+    if(audio) wave(active);
+    video.onended=()=>{ if(active?.video===video && !video.loop) reset(); };
+    video.onloadedmetadata=()=>{
+      if(!Number.isFinite(video.duration)) return;
+      const seconds=Math.floor(video.duration);
+      start.textContent=Math.floor(seconds/60)+":"+String(seconds%60).padStart(2,"0")+"  ▶";
+    };
     video.onerror=()=>{
       if(active?.video!==video) return;
       reset();
-      start.textContent="เปิดคลิปไม่ได้ · แตะพาธเพื่อเปิดด้วยแอปอื่น";
+      start.textContent="ลองอีกครั้ง ▶";
       start.style.fontSize="13px";
     };
     video.src=src;
     video.play().catch(()=>{});
   };
   function mount(anchor,path,dir) {
-    if(!anchor.parentElement || anchor.closest(".oc-movie") || !/\.(mp4|webm|m4v)$/i.test(path)) return;
+    if(!anchor.parentElement || anchor.closest(".oc-movie") || !/\.(mp4|webm|m4v|mp3|wav|ogg|oga|opus|m4a|flac|aac)$/i.test(path)) return;
     if(anchor.nextElementSibling?.classList.contains("oc-movie")) return;
     const card=document.createElement("span");
     card.className="oc-movie";
     const name=path.split("/").pop();
+    anchor.classList.add("oc-track");
+    anchor.title=path;
+    if(anchor.textContent.trim()===path && name!==path) {
+      const target=anchor.querySelector("code") || anchor;
+      if(!target.children.length) target.textContent=name;
+    }
     const start=button("▶","เล่น "+name,()=>{
+      reset();
       const id=crypto.randomUUID();
       pending={id,card,start,name,page:location.href};
       location.href="opencode-video://play/"+id+"?path="+encodeURIComponent(path)+"&dir="+encodeURIComponent(dir);
@@ -245,16 +328,17 @@
     anchor.after(card);
   }
   function scan(root) {
-    for(const a of root.querySelectorAll('a[data-oc-icon="video"]')) {
+    for(const a of root.querySelectorAll('a[data-oc-icon="video"],a[data-oc-icon="audio"]')) {
       const url=new URL(a.href);
       if(url.protocol==="opencode-file:") mount(a,url.searchParams.get("path")||"",url.searchParams.get("dir")||"");
     }
     for(const item of root.querySelectorAll('[data-component="tool-part-wrapper"],[data-component="tool-output"]')) {
       if(item.querySelector("[data-oc-marker],.oc-movie")) continue;
-      const match=item.textContent.match(/OC_VIDEO:\s*(\/[^\n\r`]+?\.(?:mp4|webm|m4v))(?=\s|$|["'`])/i);
+      const match=item.textContent.match(/OC_(?:AUDIO|VIDEO):\s*(\/[^\n\r`]+?\.(?:mp4|webm|m4v|mp3|wav|ogg|oga|opus|m4a|flac|aac))(?=\s|$|["'`])/i);
       if(!match) continue;
       const a=document.createElement("a");
       a.dataset.ocMarker="";a.dataset.ocFile="";
+      a.dataset.ocIcon=/\.(mp4|webm|m4v)$/i.test(match[1])?"video":"audio";
       a.textContent=match[1].split("/").pop();
       a.href="opencode-file://open?path="+encodeURIComponent(match[1]);
       a.style.color="#69aafa";
@@ -265,12 +349,12 @@
   let scheduled=false;
   const observer=new MutationObserver(changes=>{
     if(active && !active.card.isConnected) reset();
-    if(scheduled || !changes.some(c=>c.type==="attributes" ? c.target.dataset.ocIcon==="video" :
-      c.type==="characterData" ? c.target.data.includes("OC_VIDEO:") :
+    if(scheduled || !changes.some(c=>c.type==="attributes" ? ["audio","video"].includes(c.target.dataset.ocIcon) :
+      c.type==="characterData" ? c.target.data.includes("OC_") :
       Array.from(c.addedNodes).some(n=> n.nodeType===1 ?
-        n.matches('a[data-oc-icon="video"],[data-component="tool-part-wrapper"]') ||
-        n.querySelector('a[data-oc-icon="video"],[data-component="tool-part-wrapper"]') ||
-        n.textContent?.includes("OC_VIDEO:") : n.textContent?.includes("OC_VIDEO:")))) return;
+        n.matches('a[data-oc-icon="video"],a[data-oc-icon="audio"],[data-component="tool-part-wrapper"]') ||
+        n.querySelector('a[data-oc-icon="video"],a[data-oc-icon="audio"],[data-component="tool-part-wrapper"]') ||
+        n.textContent?.includes("OC_") : n.textContent?.includes("OC_")))) return;
     scheduled=true;
     requestAnimationFrame(()=>{ scheduled=false;scan(document); });
   });

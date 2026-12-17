@@ -21,14 +21,26 @@ internal fun videoRange(header:String?, length:Long):LongRange? {
     return if(start<=end) start..end else null
 }
 
-// A user gesture issues a random capability for just one local video. No HTTP listener or disk cache.
+internal fun playbackMime(extension:String):String? = when(extension.lowercase()) {
+    "mp4","m4v" -> "video/mp4"
+    "webm" -> "video/webm"
+    "mp3" -> "audio/mpeg"
+    "wav" -> "audio/wav"
+    "ogg","oga","opus" -> "audio/ogg"
+    "m4a" -> "audio/mp4"
+    "flac" -> "audio/flac"
+    "aac" -> "audio/aac"
+    else -> null
+}
+
+// A user gesture issues a random capability for just one local media file. No HTTP listener or disk cache.
 internal class VideoStream {
     private data class Clip(val path:String,val file:File,val mime:String)
     private val current=AtomicReference<Clip?>(null)
     fun clear() { current.set(null) }
     fun grant(file:File):String {
         val path="/__oc_video/"+BridgeNonce.create()
-        val mime=if(file.extension.equals("webm",true)) "video/webm" else "video/mp4"
+        val mime=requireNotNull(playbackMime(file.extension))
         current.set(Clip(path,file,mime))
         return path
     }

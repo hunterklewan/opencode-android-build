@@ -10,6 +10,7 @@ def schema(name, desc, fields):
         properties={k:dict(type=v) for k,v in fields.items()},required=list(fields),additionalProperties=False))
 tools=[schema("show_image","Show a local PNG or JPEG to the user during processing and return it to the model. Use an absolute path for each meaningful progress update.",{"path":"string"})]
 tools.append(schema("show_video","Display an existing local MP4, M4V or WebM inline for the user. Use an absolute path. Include the returned absolute path in backticks in your progress message so it remains playable even when tool output is collapsed. Do not create a copy.",{"path":"string"}))
+tools.append(schema("show_audio","Play existing local audio inline for the user (MP3, WAV, OGG, OGA, Opus, M4A, FLAC, AAC). Use the absolute path and include it in backticks in your progress message if the tool output is collapsed. Do not copy files.",{"path":"string"}))
 if screen:
     tools.append(schema("screen","Capture the Android screen once via Shizuku and display it. Avoid sensitive screens.",{}))
 if control:
@@ -39,12 +40,15 @@ def call(name,a):
         if not re.search(r"(?im)^\s*(?:status:\s*ok\b|warning: activity not started)", output):
             raise ValueError("Android did not confirm the app launch. Check Shizuku permission.")
         return [dict(type="text", text=f"Android accepted the launch of {package}.")]
-    if name=="show_video":
+    if name in ("show_audio","show_video"):
         p=Path(a["path"])
-        if not p.is_absolute() or p.suffix.lower() not in (".mp4",".m4v",".webm") or not p.is_file() or p.stat().st_size==0:
-            raise ValueError("Expected a nonempty local MP4, M4V or WebM")
+        audio=name=="show_audio"
+        formats=(".mp3",".wav",".ogg",".oga",".opus",".m4a",".flac",".aac") if audio else (".mp4",".m4v",".webm")
+        if not p.is_absolute() or p.suffix.lower() not in formats or not p.is_file() or p.stat().st_size==0:
+            raise ValueError("Expected a nonempty local file: "+", ".join(formats))
         if any(ord(ch)<32 or ch==chr(96) for ch in str(p)):raise ValueError("Invalid path")
-        return [dict(type="text",text=f"OC_VIDEO: {p}"+chr(10))]
+        marker="OC_AUDIO" if audio else "OC_VIDEO"
+        return [dict(type="text",text=f"{marker}: {p}"+chr(10))]
     if name=="show_image":
         p=Path(a["path"])
         if not p.is_absolute() or not p.is_file() or p.stat().st_size>8000000:raise ValueError("Expected a local image under 8 MB")

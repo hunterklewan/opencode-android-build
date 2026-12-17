@@ -54,7 +54,7 @@ internal fun openChatFile(context: Context, path: String, directory: String, vid
         if(!file.canRead()) return@launch note("ไม่มีสิทธิ์อ่าน · $file")
         val ext=file.extension.lowercase()
         if(video!=null) {
-            if(!file.isFile || ext !in listOf("mp4","webm","m4v")) return@launch note("รองรับ MP4, M4V และ WebM")
+            if(!file.isFile || playbackMime(ext)==null) return@launch note("ไม่รองรับไฟล์เสียงหรือวิดีโอชนิดนี้")
             video(file)
             return@launch
         }

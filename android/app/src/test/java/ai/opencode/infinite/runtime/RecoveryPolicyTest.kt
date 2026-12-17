@@ -55,4 +55,12 @@ class RecoveryPolicyTest {
         assertNull(ai.opencode.infinite.videoRange("bytes=101-",100))
         assertNull(ai.opencode.infinite.videoRange("bytes=9-4",100))
     }
+    @Test fun audioAndVideoTypes() {
+        for ((ext,mime) in mapOf("MP3" to "audio/mpeg", "wav" to "audio/wav", "ogg" to "audio/ogg",
+            "opus" to "audio/ogg", "oga" to "audio/ogg", "m4a" to "audio/mp4", "flac" to "audio/flac",
+            "aac" to "audio/aac", "mp4" to "video/mp4", "webm" to "video/webm", "m4v" to "video/mp4")) {
+            assertEquals(mime,ai.opencode.infinite.playbackMime(ext))
+        }
+        assertNull(ai.opencode.infinite.playbackMime("txt"))
+    }
 }
