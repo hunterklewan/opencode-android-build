@@ -509,6 +509,7 @@ private fun SettingsSheet(ui: InfiniteUi, controller: InfiniteController, onRequ
     var warpEngine by remember(ui.settingsSaveRevision) { mutableStateOf(opts.optString("warpEngine", "auto")) }
 
     WatchPanel()
+    VoiceSetting()
     ExtensionSettings()
     VisionSettings()
     DevicePanel(onRequestStorage)

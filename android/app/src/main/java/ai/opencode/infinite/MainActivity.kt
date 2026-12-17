@@ -236,30 +236,7 @@ private fun App(controller: InfiniteController) {
     }
     val photoPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia()) { finishPick(it) }
     val singlePhoto = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { finishPick(listOfNotNull(it)) }
-    pickerTypes?.let { types ->
-        androidx.compose.material3.AlertDialog(
-            onDismissRequest = { finishPick(emptyList()) },
-            title = { Text("แนบในแชต") },
-            text = {
-                Column {
-                    androidx.compose.material3.TextButton(onClick = {
-                        pickerTypes = null
-                        val images = androidx.activity.result.PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                        try {
-                            if (pendingMultiple) photoPicker.launch(images) else singlePhoto.launch(images)
-                        } catch (_: RuntimeException) {
-                            try { filePicker.launch(arrayOf("image/*")) } catch (_: RuntimeException) { finishPick(emptyList()) }
-                        }
-                    }) { Text("รูปภาพ · เปิดแกลเลอรี") }
-                    androidx.compose.material3.TextButton(onClick = {
-                        pickerTypes = null
-                        try { filePicker.launch(types) } catch (_: RuntimeException) { finishPick(emptyList()) }
-                    }) { Text("ไฟล์ · เปิดตัวจัดการไฟล์") }
-                }
-            },
-            confirmButton = { androidx.compose.material3.TextButton(onClick = { finishPick(emptyList()) }) { Text("ยกเลิก") } }
-        )
-    }
+    val lastTapY = remember { intArrayOf(0) }
 
     // Below Android 11 shared storage is a runtime permission; Android 11+ uses All files access.
     val storagePermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
@@ -306,15 +283,14 @@ private fun App(controller: InfiniteController) {
     val currentPage = remember { java.util.concurrent.atomic.AtomicReference<String?>(null) }
     val viewRef = remember { java.util.concurrent.atomic.AtomicReference<WebView?>(null) }
     val voiceRequest = remember { java.util.concurrent.atomic.AtomicReference<Pair<WebView, String>?>(null) }
-    val voiceLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
-        val request = voiceRequest.getAndSet(null) ?: return@rememberLauncherForActivityResult
+    var localRecording by remember { mutableStateOf(false) }
+    fun insertVoice(words: String) {
+        localRecording = false
+        val request = voiceRequest.getAndSet(null) ?: return
         val (target, id) = request
         if (target !== viewRef.get() || !WebRoutes.isServerPage(target.url.orEmpty(), ServerManager.currentPort())) {
-            return@rememberLauncherForActivityResult
+            return
         }
-        val words = if (result.resultCode == android.app.Activity.RESULT_OK) {
-            result.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()?.trim().orEmpty()
-        } else ""
         val quoted = org.json.JSONObject.quote(words)
         target.evaluateJavascript("window.ocVoiceResult?.('$id', $quoted)") { inserted ->
             if (words.isNotBlank() && inserted != "true") {
@@ -322,9 +298,19 @@ private fun App(controller: InfiniteController) {
             }
         }
     }
+    val voiceLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        val words = if (result.resultCode == android.app.Activity.RESULT_OK) {
+            result.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()?.trim().orEmpty()
+        } else ""
+        insertVoice(words)
+    }
     fun startVoice(view: WebView, id: String) {
         if (view !== viewRef.get() || !WebRoutes.isServerPage(view.url.orEmpty(), ServerManager.currentPort())) return
         if (!id.matches(Regex("[0-9a-f-]{36}")) || !voiceRequest.compareAndSet(null, view to id)) return
+        if (ai.opencode.infinite.ui.localVoice(context)) {
+            localRecording = true
+            return
+        }
         val speech = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
             .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
             .putExtra(RecognizerIntent.EXTRA_LANGUAGE, "th-TH")
@@ -368,6 +354,10 @@ private fun App(controller: InfiniteController) {
 
     val view = remember(webGeneration) {
         WebView(context).apply {
+            setOnTouchListener { _, event ->
+                if (event.actionMasked == android.view.MotionEvent.ACTION_UP) lastTapY[0] = event.y.toInt()
+                false
+            }
             setBackgroundColor(0xFF0A0A0A.toInt())
             settings.javaScriptEnabled = true
             settings.domStorageEnabled = true
@@ -548,6 +538,8 @@ private fun App(controller: InfiniteController) {
         viewRef.set(view)
         onDispose {
             viewAlive.set(false)
+            localRecording = false
+            voiceRequest.set(null)
             if (viewRef.compareAndSet(view, null)) {
                 downloadBridge.close()
             }
@@ -659,9 +651,26 @@ private fun App(controller: InfiniteController) {
             key(webGeneration) {
                 AndroidView(factory = { view }, modifier = Modifier.fillMaxSize())
             }
+            pickerTypes?.let { types ->
+                ai.opencode.infinite.ui.AttachmentPopup(lastTapY[0], dismiss = { finishPick(emptyList()) },
+                    photos = {
+                        pickerTypes = null
+                        val images = androidx.activity.result.PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                        try {
+                            if (pendingMultiple) photoPicker.launch(images) else singlePhoto.launch(images)
+                        } catch (_: RuntimeException) {
+                            try { filePicker.launch(arrayOf("image/*")) } catch (_: RuntimeException) { finishPick(emptyList()) }
+                        }
+                    },
+                    files = {
+                        pickerTypes = null
+                        try { filePicker.launch(types) } catch (_: RuntimeException) { finishPick(emptyList()) }
+                    })
+            }
             if (!server.running) EngineStarting(server)
             ErrorBanner(ui.error) { controller.clearError() }
         }
+        if (localRecording) ai.opencode.infinite.ui.LocalVoiceBar { insertVoice(it) }
         InfiniteBar(ui, controller, reloadUi) {
             if (WebRoutes.isServerPage(view.url.orEmpty(), ServerManager.currentPort())) {
                 val id = java.util.UUID.randomUUID().toString()

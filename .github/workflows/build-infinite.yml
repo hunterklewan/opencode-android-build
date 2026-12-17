@@ -202,6 +202,12 @@ jobs:
 
           ---
 
+          ## tools.11.6
+
+          - ปุ่ม + เปิดเมนูเล็กด้านซ้ายเหนือจุดแตะ เลือกรูปภาพหรือไฟล์
+          - Options → Settings → ไมค์ · ถอดเสียงในเครื่อง สำหรับ Android 12 ขึ้นไปพร้อมบริการเสียงไทยออฟไลน์
+          - เปิดโหมดนี้เพื่อดูคลื่นเสียงและเลือกข้อความก่อนใส่ในแชต ปิดเพื่อใช้ Google แบบเดิม ไม่มีการเพิ่มบริการเสียเงิน
+
           ## tools.11.5
 
           - Options → Agent Watchdog ตรวจ Agent และ Shell ในเครื่อง โหมด Safe เป็นค่าเริ่มต้น
@@ -246,7 +252,7 @@ jobs:
           EOF
           apk_url="https://github.com/$GITHUB_REPOSITORY/releases/download/tools-$GITHUB_RUN_ID/OpenCode-Infinite-Tools-arm64.apk"
           sed -i "s|@APK_URL@|$apk_url|g" "$notes"
-          gh release create "tools-$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest --title "OpenCode Infinite tools.11.5 · Agent Watchdog + Voice + Photos" --notes-file "$notes" OpenCode-Infinite-Tools-arm64.apk OpenCode-Infinite-Tools-arm64.apk.sha256
+          gh release create "tools-$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest --title "OpenCode Infinite tools.11.6 · Local voice and attachments" --notes-file "$notes" OpenCode-Infinite-Tools-arm64.apk OpenCode-Infinite-Tools-arm64.apk.sha256
   blender:
     if: inputs.blender
     runs-on: ubuntu-latest
