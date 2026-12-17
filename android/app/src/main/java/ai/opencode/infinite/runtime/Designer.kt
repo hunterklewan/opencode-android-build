@@ -41,25 +41,42 @@ internal object Designer {
         val request=input.getString("request").trim()
         require(request.length in 1..1200)
         val palette=input.optString("palette").take(320)
-        val deny=JSONObject().put("action","*").put("resource","*").put("effect","deny")
-        val body=JSONObject().put("title","AI Designer").put("permissions",JSONArray().put(deny))
+        val body=JSONObject()
         input.optJSONObject("model")?.let {
             body.put("model",JSONObject().put("providerID",it.getString("providerID")).put("id",it.getString("id")))
         }
-        val id=ExtensionApi.request(server,"session",body).getJSONObject("data").getString("id")
-        require(id.matches(Regex("[a-zA-Z0-9_-]+")))
         val result=JSONObject()
         try {
             val prompt="""Design a dark OpenCode chat theme. Return ONLY JSON with changed fields and a short Thai reply. Allowed fields: accent (bright link color), bubble (dark user message), panel (dark composer) as #RRGGBB, size 13-24 px, radius 0-32 px, gap 0-24 px paragraph spacing, speed 0-600 ms fade and slide animation (0 off), reply (Thai). No code. Preserve unrequested fields. Current $theme. Reference colors $palette. User: $request"""
-            val text=ExtensionApi.request(server,"session/$id/generate",JSONObject().put("prompt",prompt))
-                .getJSONObject("data").getString("text")
-            val obj=JSONObject(text.substring(text.indexOf('{'),text.lastIndexOf('}')+1))
-            result.put("patch",clean(obj)).put("reply",obj.optString("reply").take(400))
+            body.put("prompt",prompt)
+            val response=ExtensionApi.request(server,"experimental/generate/text",body)
+            val text=response.getJSONObject("data").getString("text").substringAfterLast("</think>")
+            val start=text.indexOf('{')
+            val end=text.lastIndexOf('}')
+            if(start<0 || end<=start) return result.put("error","โมเดลตอบกลับโดยไม่มี JSON ธีม")
+            val obj=JSONObject(text.substring(start,end+1))
+            val source=obj.optJSONObject("theme") ?: obj.optJSONObject("patch") ?: obj
+            val patch=JSONObject()
+            for(k in listOf("accent","bubble","panel","size","radius","gap","speed")) {
+                if(!source.has(k)) continue
+                val value=source.optString(k).trim()
+                val normalized=when {
+                    value.matches(Regex("[a-fA-F0-9]{6}")) && k in listOf("accent","bubble","panel") -> "#$value"
+                    k in listOf("size","radius","gap","speed") -> value.removeSuffix("px").removeSuffix("ms").trim()
+                    else -> value
+                }
+                runCatching { patch.put(k,clean(JSONObject().put(k,normalized)).get(k)) }
+            }
+            if(patch.length()==0) return result.put("error","ไม่มีค่าธีมที่รองรับในคำตอบ")
+            result.put("patch",patch).put("reply",obj.optString("reply").take(400))
         } catch(e:Exception) {
-            result.put("error","AI ไม่ส่งธีมที่ใช้ได้ ลองเปลี่ยนโมเดลหรือคำสั่ง")
-        } finally {
-            if(runCatching { ExtensionApi.request(server,"session/$id",delete=true) }.isFailure)
-                result.put("warning","ลบเซสชัน AI Designer ชั่วคราวไม่ได้")
+            val reason=when {
+                e is java.net.SocketTimeoutException -> "หมดเวลารอคำตอบ"
+                e is org.json.JSONException -> "อ่าน JSON จากเซิร์ฟเวอร์หรือโมเดลไม่ได้"
+                e.message?.matches(Regex("HTTP [0-9]{3}"))==true -> e.message+" · ตรวจโมเดลและผู้ให้บริการ"
+                else -> "เชื่อมต่อบริการสร้างธีมไม่ได้"
+            }
+            result.put("error",reason)
         }
         return result
     }

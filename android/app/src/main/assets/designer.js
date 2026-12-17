@@ -155,6 +155,14 @@
       if(original&&action==='save'){log('กดดูแบบใหม่ก่อนยืนยัน');return}
       const request=$('textarea').value.trim()
       if(action==='ask'&&!request){log('พิมพ์คำสั่งก่อน');return}
+      if(action==='ask'&&!picked&&/^(?:ช่วย|ขอ|ปรับ|เปลี่ยน|ทำ|ให้|เป็น|แบบ|โทน|ธีม|ตรีม|สี|\s)*(?:คริสต์?มาส|คริสมาส|christmas|xmas)(?:หน่อย|ที|ครับ|ค่ะ|นะ|ด้วย|\s)*$/i.test(request)){
+        snapshot()
+        Object.assign(draft,{accent:'#FFDA83',bubble:'#164A38',panel:'#521F2D',radius:18,speed:200})
+        render()
+        log('🎄 คริสต์มาส · เขียวสน แดงไวน์ และทอง · ใช้แบบในเครื่อง ไม่เรียก AI')
+        $('textarea').value=''
+        return
+      }
       if(action==='ask')log('คุณ · '+request+(picked?' · ภาพ '+(images.indexOf(picked)+1):''))
       pending={action,ticket:Date.now(),theme:{...draft},request,palette:picked?.colors.join(',')||'',model:models.value?JSON.parse(models.value):null}
       for(const el of root.querySelectorAll('button,input,textarea,select'))el.disabled=el.id!=='leave'||action==='save'
