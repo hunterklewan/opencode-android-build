@@ -452,6 +452,19 @@ private fun App(controller: InfiniteController) {
                     // browser breaks embedded sign-in and preview panes.
                     if (!request.isForMainFrame) return false
                     val url = request.url
+                    if (url.scheme == "opencode-settings") {
+                        if (url.host == "extensions" && request.hasGesture() &&
+                            WebRoutes.isServerPage(view.url.orEmpty(), ServerManager.currentPort())) {
+                            ai.opencode.infinite.ui.initialExtensionTab = when(url.lastPathSegment) {
+                                "plugins" -> 1
+                                "skills" -> 2
+                                else -> 0
+                            }
+                            ai.opencode.infinite.ui.settingsPage = ai.opencode.infinite.ui.SettingsPage.Extensions
+                            controller.openSheet(ai.opencode.infinite.engine.Sheet.Settings)
+                        }
+                        return true
+                    }
                     if (url.scheme == "opencode-voice") {
                         if (!request.hasGesture() || url.host != "dictate" ||
                             !WebRoutes.isServerPage(view.url.orEmpty(), ServerManager.currentPort())) return true

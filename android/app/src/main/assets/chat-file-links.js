@@ -109,6 +109,25 @@
 
   }
 
+  function extensionActions(root) {
+    for (const tabs of root.matches?.(".settings-extensions-tabs") ? [root] : root.querySelectorAll(".settings-extensions-tabs")) {
+      const body = tabs.closest(".settings-tab-body") || tabs.parentElement;
+      if (!body || body.querySelector("[data-oc-add-extension]")) continue;
+      const button = document.createElement("button");
+      button.type = "button";
+      button.dataset.ocAddExtension = "";
+      button.textContent = "＋ เพิ่มส่วนขยาย";
+      button.style.cssText = "align-self:flex-start;border-radius:12px;padding:9px 14px;margin:4px 0 12px;color:#70b4ff;background:#568df321;font-size:14px;cursor:pointer";
+      button.onclick = event => {
+        if (!event.isTrusted) return;
+        const triggers = Array.from(tabs.querySelectorAll('[role="tab"]'));
+        const index = triggers.findIndex(el => el.getAttribute("aria-selected")==="true" || el.hasAttribute("data-selected"));
+        location.href = "opencode-settings://extensions/" + (["mcps","plugins","skills"][index] || "mcps");
+      };
+      tabs.before(button);
+    }
+  }
+  extensionActions(document);
   const observer = new MutationObserver(changes => {
     const regions = new Set();
     for (const change of changes) {
@@ -117,6 +136,7 @@
       if (region) regions.add(region);
       for (const node of change.addedNodes) {
         if (node.nodeType !== 1) continue;
+        extensionActions(node);
         if (node.matches(markdown)) regions.add(node);
         node.querySelectorAll(markdown).forEach(item => regions.add(item));
       }

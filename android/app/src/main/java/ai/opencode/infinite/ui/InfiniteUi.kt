@@ -176,16 +176,9 @@ private fun MoreMenu(ui: InfiniteUi, controller: InfiniteController, onReloadUi:
                 },
             )
             DropdownMenuItem(
-                text = { Text("Extensions",color=Pal.accent,fontSize=13.sp) },
-                onClick = {
-                    open=false
-                    settingsPage=SettingsPage.Extensions
-                    controller.openSheet(Sheet.Settings)
-                },
-            )
-            DropdownMenuItem(
                 text = { Text("Settings · ตั้งค่า", color = Pal.text, fontSize = 13.sp) },
                 onClick = {
+                    initialExtensionTab = 0
                     settingsPage = SettingsPage.Home
                     open = false
                     controller.openSheet(Sheet.Settings)

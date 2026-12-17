@@ -214,7 +214,7 @@ jobs:
 
           ## tools.11.8
 
-          - Options → Extensions แยกแท็บ MCP, Plugins, Skills เลือกโฟลเดอร์และดูรายการที่เซิร์ฟเวอร์โหลด
+          - Settings → Extensions แยกแท็บ MCP, Plugins, Skills เลือกโฟลเดอร์และดูรายการที่เซิร์ฟเวอร์โหลด
           - Settings แบ่งเป็น 5 หมวด พร้อมปุ่มย้อนกลับ
           - Agent Watchdog → Auto Recovery → หยุด Godot Headless ที่ทดสอบค้าง ปิดไว้ตั้งแต่เริ่ม
           - ใช้ Rust สำหรับตรวจรูปแบบและจำแนกคำสั่งทดสอบ แจ้งเตือนอย่างเดียวในโหมด Safe

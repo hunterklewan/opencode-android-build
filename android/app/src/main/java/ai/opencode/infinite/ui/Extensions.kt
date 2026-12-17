@@ -54,6 +54,7 @@ internal fun applyExtensions(p: SharedPreferences, config: JSONObject, mcp: JSON
     for (key in servers.keys()) mcp.put(key,servers.getJSONObject(key).put("enabled",key !in disabled))
 }
 
+internal var initialExtensionTab=0
 private val categories=listOf("MCP","Plugins","Skills")
 private val keys=listOf("servers","plugins","paths")
 
@@ -82,7 +83,7 @@ internal fun ExtensionSettings(visible:Boolean) {
     val p=Vision.prefs(ctx)
     var values by remember { mutableStateOf(keys.map { p.getString(it,"").orEmpty() }) }
     var disabled by remember { mutableStateOf(p.getStringSet("disabledMcp",emptySet()).orEmpty().toSet()) }
-    var tab by remember { mutableStateOf(0) }
+    var tab by remember { mutableStateOf(initialExtensionTab) }
     var manual by remember { mutableStateOf(false) }
     var name by remember { mutableStateOf("") }
     var fields by remember { mutableStateOf(listOf("","","")) }
