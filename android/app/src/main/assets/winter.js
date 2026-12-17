@@ -18,7 +18,11 @@ window.ocWinter = (() => {
     [[37,19],[46,27],[48,15],[34,30]].map(([x,y],i)=>'<circle cx="'+x+'" cy="'+y+'" r="5" fill="url(#'+(i===3?'g':'r')+')"/><circle cx="'+(x-1)+'" cy="'+(y-2)+'" r="1.4" fill="#fffac2"/>').join(''))
   const plaque=art(120,44,mirror('<path d="M60 4H17Q15 11 5 11L2 22L5 33Q15 33 17 40H61" fill="none" stroke="url(#g)" stroke-width="3"/><path fill="url(#g)" d="M12 14L14 20L19 22L14 24L12 30L10 24L5 22L10 20Z"/>'),true)
   const ornament=art(36,38,'<path stroke="#ffd176" d="M15 0V12M27 0V18"/><circle fill="url(#g)" cx="27" cy="21" r="6"/><rect x="11" y="7" width="8" height="6" rx="2" fill="url(#g)"/><circle cx="15" cy="22" r="11" fill="url(#r)" stroke="#f0bc57"/><path fill="#ffeeb1" d="M15 13L17 20L23 22L17 24L15 31L13 24L7 22L13 20Z"/><circle cx="10" cy="16" r="2" fill="white"/>')
-  const lights=art(80,12,'<path d="M0 2Q40 9 80 2" fill="none" stroke="#a76d28"/>'+[6,23,40,57,74].map((x,i)=>'<circle cx="'+x+'" cy="'+(i%2?7:5)+'" r="3.6" fill="#ff9522" opacity=".29"/><circle cx="'+x+'" cy="'+(i%2?7:5)+'" r="1.6" fill="#ffdc90"/>').join(''))
+  const wire=art(80,18,'<path d="M0 4Q40 12 80 4" fill="none" stroke="#bd853d"/>'+[10,30,50,70].map((x,i)=>'<path stroke="#ebb356" stroke-width="2" d="M'+x+' '+(i===1||i===2?7:5)+'v3"/>').join(''))
+  const lights=[10,30,50,70].map((x,i)=>{
+    const lamp=i%2?'var(--oc-amber,#ffb333)':'var(--oc-ivory,#fff4ad)'
+    return 'radial-gradient(circle at '+x+'px '+(i===1||i===2?11:9)+'px,'+lamp+' 1.6px,transparent 2.6px),radial-gradient(circle at '+x+'px '+(i===1||i===2?11:9)+'px,'+lamp+',transparent 7px)'
+  }).join(',')+','+wire
   const bow=art(64,34,'<path fill="url(#g)" d="M29 13L13 31L24 27L27 34L33 16L46 33L47 27L56 30L36 12Z"/><path fill="none" stroke="url(#g)" stroke-width="6" d="M32 13C0 26 4 -16 32 13C63 29 61 -16 32 13Z"/><circle cx="32" cy="13" r="6" fill="url(#g)"/>')
   return (scope,t={})=>{
     const color=(key,def)=>/^#[0-9a-f]{6}$/i.test(t[key])?t[key]:def
@@ -47,9 +51,11 @@ window.ocWinter = (() => {
       field+'::after{content:"";pointer-events:none;position:absolute;inset:-617px 0 0 -32px;z-index:1;background-image:'+dust+';background-size:511px 617px;animation:ocSnow'+spacing+' '+tempo*3+'s linear infinite}'+
       '@keyframes ocSnow'+spacing+'{to{transform:translate3d(0,617px,0)}}':''
     const motion=animated?'@media(prefers-reduced-motion:no-preference){'+snowfall+
-      '@keyframes ocGlow{from{opacity:.52}to{opacity:1}}@keyframes ocBell{from{transform:translateX(-50%) rotate(-7deg)}to{transform:translateX(-50%) rotate(7deg)}}'+
-      rule(':is(.winter-title,[data-slot="mobile-tabs-trigger"],[data-slot="titlebar-tab-item"][data-active="true"])::after','animation:ocGlow '+tempo/7+'s ease-in-out infinite alternate')+
-      rule('[data-slot="session-compaction-label"]::before','transform-origin:top;animation:ocBell '+tempo/10+'s ease-in-out infinite alternate')+
+      '@property --oc-amber{syntax:"<color>";inherits:false;initial-value:#ffb333}@property --oc-ivory{syntax:"<color>";inherits:false;initial-value:#fff4ad}'+
+      '@keyframes ocGlow{0%,100%{--oc-ivory:#fff8be;--oc-amber:#9f441350}50%{--oc-ivory:#c25c1855;--oc-amber:#ffca52}}'+
+      '@keyframes ocBell{0%,50%,100%{transform:translateX(-50%) rotate(0)}7%{transform:translateX(-50%) rotate(-16deg)}16%{transform:translateX(-50%) rotate(15deg)}25%{transform:translateX(-50%) rotate(-10deg)}33%{transform:translateX(-50%) rotate(7deg)}42%{transform:translateX(-50%) rotate(-3deg)}}'+
+      rule(':is(.winter-title,[data-slot="mobile-tabs-trigger"],[data-slot="titlebar-tab-item"][data-active="true"])::after','animation:ocGlow '+tempo/6+'s ease-in-out infinite')+
+      rule('[data-slot="session-compaction-label"]::before','transform-origin:50% 22%;animation:ocBell '+tempo/3+'s ease-in-out infinite')+
       rule('[data-component="composer"] button','transition:transform 150ms ease-out')+
       rule('[data-component="composer"] button:active','transform:scale(.94)')+'}':''
     const css=(live?
@@ -62,7 +68,7 @@ window.ocWinter = (() => {
       rule(':is(.winter-title,[data-slot="mobile-tabs-trigger"],[data-slot="titlebar-tab-item"][data-active="true"][data-orientation="horizontal"])::before',
         'content:"";position:absolute;inset:-14px -3px auto;height:27px;background:'+(t.bow===false?'none':bow)+' center top/42px 23px no-repeat,'+snow+' left bottom/51% 15px no-repeat,'+snow+' right bottom/51% 15px no-repeat;pointer-events:none;')+
       rule(':is(.winter-title,[data-slot="mobile-tabs-trigger"],[data-slot="titlebar-tab-item"][data-active="true"][data-orientation="horizontal"])::after',
-        'content:"";position:absolute;inset:auto 4px -11px;height:10px;background:'+lights+' center/66px 10px repeat-x;pointer-events:none;')+
+        'content:"";position:absolute;inset:auto 4px -14px;height:18px;background-image:'+lights+';background-position:center;background-size:80px 18px;background-repeat:repeat-x;pointer-events:none;')+
       rule('[data-slot="session-mobile-view-navigation"]','background:#020b15!important;')+
       rule('[data-slot="session-mobile-view-tabs"] [role="tab"]','background:linear-gradient(#22303d,#010a13)!important;border:1px solid #48525d!important;border-radius:16px 16px 0 0!important;color:#eff5ff!important;')+
       rule('[data-slot="session-mobile-view-tabs"] [role="tab"][aria-selected="true"]','background:'+snow+' center -3px/100% 11px no-repeat,linear-gradient(#e30a18,#60000b 75%,#98010b)!important;border-color:#fc5232!important;box-shadow:0 2px 9px #ff642b99!important;color:white!important;')+

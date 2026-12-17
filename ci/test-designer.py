@@ -78,6 +78,22 @@ check(portrait?head.offsetHeight>=78:head.offsetHeight>=68&&head.offsetHeight<=8
 check(getComputedStyle(q('button'),'::before').pointerEvents==='none','ornaments')
 check(getComputedStyle(q('form')).backgroundImage.includes('svg'),'composer')
 check(portrait?getComputedStyle(q('[role=tab]')).backgroundImage.includes('svg'):!q('[role=tab]'),'tabs')
+document.body.insertAdjacentHTML('beforeend','<span data-slot="session-compaction-label">Done</span>')
+const lamp=()=>getComputedStyle(q('header button'),'::after')
+const bell=()=>getComputedStyle(q('[data-slot=session-compaction-label]'),'::before')
+if(matchMedia('(prefers-reduced-motion:no-preference)').matches){
+  check(lamp().animationName==='ocGlow' && bell().animationName==='ocBell','winter motion')
+  const sample=ms=>{
+    for(const anim of document.getAnimations()){anim.pause();anim.currentTime=ms}
+    return [lamp().backgroundImage,bell().transform]
+  }
+  const start=sample(0), next=sample(1000)
+  check(start[0]!==next[0] && start[1]!==next[1],'light and bell frames')
+}
+window.ocTheme({preset:'winter',motion:false})
+check(lamp().animationName==='none' && bell().animationName==='none','motion off')
+window.ocTheme({preset:'winter',bulbs:false,ribbon:false})
+check(lamp().content==='none' && bell().content==='none','decorations off')
 window.ocTheme({})
 check(getComputedStyle(head).backgroundImage==='none','restore live')
 document.title='DESIGNER_OK'
