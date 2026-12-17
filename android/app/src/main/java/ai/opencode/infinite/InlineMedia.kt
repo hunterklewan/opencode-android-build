@@ -31,7 +31,7 @@ internal fun openInlineMedia(context: Context, path: String, directory: String, 
                 File(context.applicationInfo.dataDir,name.removePrefix("/data/data/${context.packageName}/"))
             else -> File(name)
         }
-        val name=path.trim().replace(Regex("(?:#[Ll][0-9]+(?:-[Ll]?[0-9]+)?|:[0-9]+(?::[0-9]+)?)$"),"")
+        val name=path.trim().removePrefix("res://").removePrefix("./").replace(Regex("(?:#[Ll][0-9]+(?:-[Ll]?[0-9]+)?|:[0-9]+(?::[0-9]+)?)$"),"")
         if(name.isEmpty() || name.contains('\u0000')) return@launch note("พาธไม่ถูกต้อง")
         val file=withContext(Dispatchers.IO) {
             runCatching {
@@ -45,12 +45,21 @@ internal fun openInlineMedia(context: Context, path: String, directory: String, 
                     }
                 }
                 roots.add(workspace.path)
-                val options=roots.distinct().map { resolve(it) }.filter { it.isAbsolute && permitted(it.canonicalFile) }
-                    .flatMap { root -> names.map { n -> resolve(n).takeIf { it.isAbsolute } ?: File(root,n) } }
+                val bases=roots.distinct().map { resolve(it) }.filter { it.isAbsolute && permitted(it.canonicalFile) }
+                val options=bases.flatMap { root -> names.map { n -> resolve(n).takeIf { it.isAbsolute } ?: File(root,n) } }
                     .map { it.canonicalFile }.filter { permitted(it) }
-                options.firstOrNull { it.exists() } ?: options.lastOrNull()
+                options.firstOrNull { it.isFile } ?: run {
+                    // A workspace may contain a Godot project one level below its root.
+                    if(resolve(name).isAbsolute || ".." in name.split('/')) return@run null
+                    bases.asSequence().filter { it.canonicalFile!=shared && it.canonicalFile!=home.canonicalFile }
+                        .flatMap { root -> root.listFiles().orEmpty().asSequence()
+                            .filter { it.isDirectory && it.canonicalFile==it && permitted(it) && File(it,"project.godot").isFile }
+                            .map { File(it,name).canonicalFile }
+                            .filter { inside(it,root) && permitted(it) && it.isFile } }
+                        .distinct().take(2).singleOrNull()
+                }
             }.getOrNull()
-        } ?: return@launch note("อ่านพาธไม่ได้หรืออยู่นอกพื้นที่ที่เปิดได้ · $name")
+        } ?: return@launch note("ไม่พบไฟล์เดียวที่ตรงกัน กรุณาใช้พาธเต็ม · $name")
         if(!file.isFile || !file.canRead()) return@launch note("เปิดสื่อไม่ได้ ตรวจพาธไฟล์ในโปรเจกต์")
         if(playbackMime(file.extension)==null) return@launch note("ไม่รองรับไฟล์เสียงหรือวิดีโอชนิดนี้")
         if(!activity.isFinishing && !activity.isDestroyed) video(file)

@@ -318,6 +318,20 @@ private fun App(controller: InfiniteController) {
         }
     }
     var stopVoice by remember { mutableStateOf(false) }
+    LaunchedEffect(localRecording,stopVoice) {
+        val active=voiceRequest.get() ?: return@LaunchedEffect
+        while(localRecording && !stopVoice && voiceRequest.get()===active) {
+            delay(600)
+            if(voiceRequest.get()!==active || viewRef.get()!==active.first) break
+            if(!WebRoutes.isServerPage(active.first.url.orEmpty(),ServerManager.currentPort())) {
+                stopVoice=true
+                break
+            }
+            active.first.evaluateJavascript("window.ocVoiceActive?.('${active.second}')") { ready ->
+                if(ready!="true" && voiceRequest.get()===active) stopVoice=true
+            }
+        }
+    }
     fun startVoice(view: WebView, id: String) {
         if (view !== viewRef.get() || !WebRoutes.isServerPage(view.url.orEmpty(), ServerManager.currentPort())) return
         if (!id.matches(Regex("[0-9a-f-]{36}"))) return
@@ -728,6 +742,14 @@ private fun App(controller: InfiniteController) {
             val active=voiceRequest.get()
             if(active!=null && active.first===view && WebRoutes.isServerPage(view.url.orEmpty(),ServerManager.currentPort()))
                 view.evaluateJavascript("window.ocVoiceLevel?.('${active.second}',$level)",null)
+        }, { text, finalPart ->
+            val active=voiceRequest.get()
+            if(active!=null && active.first===view && WebRoutes.isServerPage(view.url.orEmpty(),ServerManager.currentPort())) {
+                val words=org.json.JSONObject.quote(text)
+                view.evaluateJavascript("window.ocVoiceDraft?.('${active.second}',$words,$finalPart)") { ok ->
+                    if(ok!="true" && voiceRequest.get()===active) stopVoice=true
+                }
+            }
         }) { insertVoice(it) }
         InfiniteBar(ui, controller, reloadUi)
     }

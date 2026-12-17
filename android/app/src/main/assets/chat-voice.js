@@ -13,6 +13,8 @@
     mic.firstElementChild.style.display = active ? "none" : "block";
     mic.lastElementChild.style.display = active ? "flex" : "none";
   }
+  window.ocVoiceActive = id => !!pending && pending.id === id && pending.page === location.href &&
+    pending.editor.isConnected && pending.mic.isConnected;
   window.ocVoiceLevel = (id, value) => {
     if (!pending || pending.id !== id) return;
     const { mic, samples } = pending;
@@ -22,22 +24,49 @@
       bar.style.height = (value ? 3 + samples[i] : 2) + "px";
     });
   };
+  // Replace only our provisional suffix. Never replace a user's edit or another session.
+  window.ocVoiceDraft = (id, text, finalPart) => {
+    if (!pending || pending.id !== id) return false;
+    const {editor, page, suffix} = pending;
+    if (location.href !== page || !editor.isConnected || !editor.isContentEditable ||
+        !editor.textContent.replaceAll("\u00a0"," ").endsWith(suffix.replaceAll("\u00a0"," "))) return false;
+    if (text !== pending.last) {
+      editor.focus({preventScroll:true});
+      const range = document.createRange();
+      range.selectNodeContents(editor);
+      range.collapse(false);
+      if (suffix.length) {
+        let remaining = suffix.length;
+        const walker = document.createTreeWalker(editor,NodeFilter.SHOW_TEXT);
+        const nodes = [];
+        while (walker.nextNode()) nodes.push(walker.currentNode);
+        for (const node of nodes.reverse()) {
+          if (remaining <= node.length) {
+            range.setStart(node,node.length-remaining);
+            remaining=0;
+            break;
+          }
+          remaining -= node.length;
+        }
+        if (remaining) return false;
+      }
+      const selection = window.getSelection();
+      selection.removeAllRanges();
+      selection.addRange(range);
+      const prefix = !suffix && /\S$/.test(editor.textContent) ? " " : "";
+      if (!document.execCommand("insertText",false,prefix+text)) return false;
+      pending.suffix = text;
+      pending.last = text;
+    }
+    if (finalPart) { pending.suffix=""; pending.last=""; }
+    return true;
+  };
   window.ocVoiceResult = (id, text) => {
     if (!pending || pending.id !== id) return false;
-    const { editor, page } = pending;
+    const ok = !text || window.ocVoiceDraft(id,text,true);
     display(pending.mic, false);
     pending = null;
-    if (!text) return true;
-    if (location.href !== page || !editor.isConnected || !editor.isContentEditable) return false;
-    editor.focus();
-    const range = document.createRange();
-    range.selectNodeContents(editor);
-    range.collapse(false);
-    const selection = window.getSelection();
-    selection.removeAllRanges();
-    selection.addRange(range);
-    const prefix = /\S$/.test(editor.textContent) ? " " : "";
-    return document.execCommand("insertText", false, prefix + text);
+    return ok;
   };
   function mount() {
     for (const send of document.querySelectorAll('form [data-oci-attach], form [data-action="composer-submit"]')) {
@@ -79,7 +108,7 @@
           return;
         }
         const id = crypto.randomUUID();
-        pending = { id, editor, mic, samples:Array(7).fill(0), page: location.href };
+        pending = { id, editor, mic, suffix:"", last:"", samples:Array(7).fill(0), page: location.href };
         display(mic,true);
         window.ocVoiceLevel(id,0);
         location.href = "opencode-voice://dictate/" + id;

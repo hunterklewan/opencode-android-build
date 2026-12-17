@@ -35,7 +35,7 @@ internal fun VoiceSetting() {
 }
 
 @Composable
-internal fun VoiceCapture(stop:Boolean,level:(Int)->Unit,finish:(String)->Unit) {
+internal fun VoiceCapture(stop:Boolean,level:(Int)->Unit,update:(String,Boolean)->Unit,finish:(String)->Unit) {
     val ctx=LocalContext.current
     val offline=remember { localVoice(ctx) }
     val lifecycle=LocalLifecycleOwner.current.lifecycle
@@ -43,6 +43,12 @@ internal fun VoiceCapture(stop:Boolean,level:(Int)->Unit,finish:(String)->Unit) 
     var recognizer by remember { mutableStateOf<SpeechRecognizer?>(null) }
     var listening by remember { mutableStateOf(false) }
     var finished by remember { mutableStateOf(false) }
+    var turn by remember { mutableIntStateOf(0) }
+    var restarting by remember { mutableStateOf(false) }
+    var partial by remember { mutableStateOf("") }
+    var busyCount by remember { mutableIntStateOf(0) }
+    val stopping by rememberUpdatedState(stop)
+    val publish by rememberUpdatedState(update)
     val done by rememberUpdatedState(finish)
     val meter by rememberUpdatedState(level)
     fun complete(words:String="",error:String="") {
@@ -51,13 +57,28 @@ internal fun VoiceCapture(stop:Boolean,level:(Int)->Unit,finish:(String)->Unit) 
         if(error.isNotEmpty()) android.widget.Toast.makeText(ctx,error,android.widget.Toast.LENGTH_SHORT).show()
         done(words)
     }
+    fun next(words:String="") {
+        if(finished || restarting) return
+        listening=false
+        meter(0)
+        val text=words.ifBlank { partial }
+        partial=""
+        if(text.isNotBlank()) publish(text,true)
+        if(stopping) complete() else restarting=true
+    }
     val permission=rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
         allowed=it
         if(!it) complete(error="กรุณาอนุญาตไมโครโฟน")
     }
     LaunchedEffect(Unit) { if(!allowed) permission.launch(Manifest.permission.RECORD_AUDIO) }
     BackHandler { complete() }
-    DisposableEffect(allowed,lifecycle) {
+    LaunchedEffect(restarting) {
+        if(restarting) {
+            delay(if(busyCount>0) 700L else 180L)
+            if(!finished && !stopping) { turn++; restarting=false }
+        }
+    }
+    DisposableEffect(allowed,lifecycle,turn) {
         var alive=true
         var engine:SpeechRecognizer?=null
         val observer=LifecycleEventObserver { _,event ->
@@ -78,7 +99,7 @@ internal fun VoiceCapture(stop:Boolean,level:(Int)->Unit,finish:(String)->Unit) 
                 var last=0L
                 sr.setRecognitionListener(object:RecognitionListener {
                     override fun onReadyForSpeech(params:Bundle?) {
-                        if(alive && !finished) { listening=true; meter(1) }
+                        if(alive && !finished && !restarting) { busyCount=0; listening=true; meter(1) }
                     }
                     override fun onBeginningOfSpeech() {}
                     override fun onRmsChanged(rmsdB:Float) {
@@ -93,9 +114,13 @@ internal fun VoiceCapture(stop:Boolean,level:(Int)->Unit,finish:(String)->Unit) 
                         if(alive && !finished) { listening=false; meter(0) }
                     }
                     override fun onError(error:Int) {
-                        if(alive) complete(error=when(error) {
+                        if(!alive || finished || restarting) return
+                        if(error==6 || error==7 || (error==8 && ++busyCount<=3)) {
+                            next()
+                            return
+                        }
+                        complete(error=when(error) {
                             12,13 -> "ไม่พบชุดภาษาไทย ตรวจการตั้งค่าเสียง"
-                            6,7 -> "ฟังไม่ชัด ลองพูดอีกครั้ง"
                             9 -> "กรุณาอนุญาตไมโครโฟน"
                             else -> "ถอดเสียงไม่ได้ ($error) ตรวจบริการเสียงของระบบ"
                         })
@@ -104,14 +129,20 @@ internal fun VoiceCapture(stop:Boolean,level:(Int)->Unit,finish:(String)->Unit) 
                         if(!alive) return
                         val words=data?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
                             ?.firstOrNull { it.isNotBlank() }?.trim().orEmpty()
-                        if(words.isBlank()) complete(error="ไม่ได้ยินเสียงพูด") else complete(words)
+                        next(words)
                     }
-                    override fun onPartialResults(data:Bundle?) {}
+                    override fun onPartialResults(data:Bundle?) {
+                        if(!alive || finished || restarting) return
+                        val text=data?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+                            ?.firstOrNull { it.isNotBlank() }?.trim() ?: return
+                        if(text!=partial) { partial=text; publish(text,false) }
+                    }
                     override fun onEvent(eventType:Int,params:Bundle?) {}
                 })
                 sr.startListening(Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
                     .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL,RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
                     .putExtra(RecognizerIntent.EXTRA_LANGUAGE,"th-TH")
+                    .putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS,true)
                     .putExtra(RecognizerIntent.EXTRA_MAX_RESULTS,1)
                     .putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE,offline))
             } catch(_:Exception) {
@@ -127,17 +158,22 @@ internal fun VoiceCapture(stop:Boolean,level:(Int)->Unit,finish:(String)->Unit) 
     }
     LaunchedEffect(stop) {
         if(stop && !finished) {
-            if(listening) {
-                listening=false
-                meter(0)
-                runCatching { recognizer?.stopListening() }.onFailure { complete() }
-            } else complete()
+            if(restarting || !allowed) complete()
+            else {
+                if(listening) runCatching { recognizer?.stopListening() }
+                delay(1400)
+                complete()
+            }
         }
     }
-    LaunchedEffect(allowed,listening) {
+    LaunchedEffect(allowed,turn,listening) {
         if(allowed) {
             delay(if(listening) 60000L else 15000L)
-            complete(error="หมดเวลารับเสียง ลองอีกครั้ง")
+            if(!finished && !restarting) {
+                runCatching { recognizer?.stopListening() }
+                delay(1500)
+                next()
+            }
         }
     }
 }

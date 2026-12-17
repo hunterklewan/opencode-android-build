@@ -85,7 +85,7 @@
         if (code.dataset.inlineCodeKind==="path") code.removeAttribute("data-inline-code-kind");
         continue;
       }
-      if (!looksLikePath.test(path) && !path.startsWith("~/") && !path.startsWith("file:///")) continue;
+      if (!path.startsWith("res://") && !looksLikePath.test(path) && !path.startsWith("~/") && !path.startsWith("file:///")) continue;
       const link = document.createElement("a");
       setLink(link, path);
       code.before(link);
@@ -391,9 +391,9 @@
       location.href="opencode-video://play/"+id+"?path="+encodeURIComponent(path)+"&dir="+encodeURIComponent(dir);
     };
     const start=button("▶","เล่น "+name,play);
-    if (anchor.hasAttribute("data-oc-marker") && !anchor.dataset.localLink) {
-      anchor.onclick=start.onclick;
-      anchor.onkeydown=e=>{ if(e.key==="Enter") start.onclick(e); };
+    if (anchor.dataset.ocIcon==="audio" || (anchor.hasAttribute("data-oc-marker") && !anchor.dataset.localLink)) {
+      anchor.addEventListener("click",start.onclick,true);
+      anchor.addEventListener("keydown",e=>{ if(e.key==="Enter") start.onclick(e); },true);
     }
     card.append(start);start.className="oc-start";
     anchor.after(card);
