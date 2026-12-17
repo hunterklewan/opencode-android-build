@@ -74,7 +74,7 @@ if(portrait)document.body.insertAdjacentHTML('beforeend','<div data-slot="sessio
 window.ocTheme({preset:'winter'})
 const head=q('header')
 check(getComputedStyle(head).backgroundImage.includes('winter.webp'),'header image')
-check(portrait?head.offsetHeight>=78:head.offsetHeight<=64,'orientation')
+check(portrait?head.offsetHeight>=78:head.offsetHeight>=68&&head.offsetHeight<=86,'orientation')
 check(getComputedStyle(q('button'),'::before').pointerEvents==='none','ornaments')
 check(getComputedStyle(q('form')).backgroundImage.includes('svg'),'composer')
 check(portrait?getComputedStyle(q('[role=tab]')).backgroundImage.includes('svg'):!q('[role=tab]'),'tabs')
