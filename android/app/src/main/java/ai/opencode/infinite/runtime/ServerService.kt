@@ -51,6 +51,13 @@ class ServerService : Service() {
     override fun onCreate() {
         super.onCreate()
         startForeground(NOTIFICATION_ID, notification("Starting the local engine…"))
+        scope.launch {
+            AgentWatch.run(applicationContext) { count ->
+                if (!stopping.get() && ServerManager.isRunning()) {
+                    updateNotification(if(count>0) "Agent Watchdog · ตรวจสอบ $count งานใน Options" else "Engine running")
+                }
+            }
+        }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {

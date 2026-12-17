@@ -1,0 +1,175 @@
+package ai.opencode.infinite.runtime
+
+import android.content.Context
+import android.os.SystemClock
+import kotlinx.coroutines.*
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.MutableStateFlow
+import org.json.JSONArray
+import org.json.JSONObject
+import java.net.HttpURLConnection
+import java.net.URL
+
+internal data class AgentRow(val id:String, val label:String, val status:String,
+    val alert:Boolean=false, val retryAt:Long=0, val answer:String="", val recoverable:Boolean=false)
+internal data class WatchState(val rows:List<AgentRow> = emptyList(), val note:String="กำลังรอเซิร์ฟเวอร์",
+    val checked:Long=0, val busy:Boolean=false)
+
+internal object AgentWatch {
+    val mode = MutableStateFlow("Safe")
+    val state = MutableStateFlow(WatchState())
+    val expanded = MutableStateFlow(false)
+    private val signal = Channel<String>(Channel.CONFLATED)
+    fun refresh(id:String="") { signal.trySend(id) }
+    fun select(ctx:Context, value:String) {
+        ctx.getSharedPreferences("watch",0).edit().putString("mode",value).apply()
+        mode.value=value
+        state.value=WatchState()
+        refresh()
+    }
+    private data class Seen(val key:String,val since:Long,val count:Int)
+    suspend fun run(ctx:Context, notify:(Int)->Unit) {
+        mode.value=ctx.getSharedPreferences("watch",0).getString("mode","Safe") ?: "Safe"
+        val seen=mutableMapOf<String,Seen>()
+        var generation=-1
+        var alerts=0
+        var requested=""
+        while(currentCoroutineContext().isActive) {
+            val server=ServerManager.state.value
+            val selected=mode.value
+            if (generation!=server.generation || selected=="Off" || !server.running) {
+                seen.clear()
+                generation=server.generation
+                state.value=WatchState(note=if(selected=="Off") "ปิดการตรวจแล้ว" else "รอเซิร์ฟเวอร์")
+            }
+            if (selected!="Off" && server.running) {
+                state.value=state.value.copy(busy=true)
+                val result=try {
+                    scan(server,seen,selected,requested)
+                } catch(e:CancellationException) { throw e }
+                catch(_:Exception) {
+                    seen.clear()
+                    WatchState(note="อ่านสถานะไม่ได้ ลองตรวจอีกครั้ง")
+                }
+                if (selected==mode.value && ServerManager.state.value.generation==generation) state.value=result
+            }
+            val count=state.value.rows.count { it.alert }
+            if (alerts!=count) {
+                alerts=count
+                runCatching { notify(count) }
+            }
+            requested=if(selected=="Off") signal.receive() else
+                withTimeoutOrNull(if(server.running) 60000L else 5000L) { signal.receive() } ?: ""
+        }
+    }
+
+    private fun get(server:ServerState, path:String):JSONObject {
+        check(mode.value!="Off" && server.port>0 && ServerManager.state.value.generation==server.generation)
+        val c=URL("http://127.0.0.1:${server.port}/api/$path").openConnection() as HttpURLConnection
+        try {
+            c.instanceFollowRedirects=false
+            c.connectTimeout=1500
+            c.readTimeout=3500
+            c.setRequestProperty("Authorization","Basic ${ServerManager.authToken()}")
+            check(c.responseCode==200)
+            return c.inputStream.bufferedReader().use { reader ->
+                val buf=CharArray(8192)
+                val body=StringBuilder()
+                while(true) {
+                    val n=reader.read(buf)
+                    if(n<0) break
+                    check(body.length+n<=512*1024)
+                    body.append(buf,0,n)
+                }
+                JSONObject(body.toString())
+            }
+        } finally { c.disconnect() }
+    }
+    private fun JSONArray.items()=List(length()) { getJSONObject(it) }
+    private suspend fun scan(server:ServerState,seen:MutableMap<String,Seen>,selected:String,requested:String):WatchState {
+        val jobs=get(server,"experimental/job?status=running").getJSONArray("data").items()
+        val active=get(server,"session/active").getJSONObject("data")
+        val children=jobs.filter { it.optString("kind")=="subagent" }.associateBy { it.getString("childSessionID") }
+        val ids=(children.keys + active.keys().asSequence().toList()).filter { it.matches(Regex("[a-zA-Z0-9_-]+")) }
+        val shells=jobs.filter { it.optString("kind")=="shell" }
+        seen.keys.retainAll(ids.toSet()+shells.map { it.optString("shellID") })
+        val shellRows=shells.map { shell ->
+            currentCoroutineContext().ensureActive()
+            val id=shell.getString("shellID")
+            val owner=shell.getString("sessionID")
+            val started=shell.getJSONObject("time").getLong("started")
+            val age=((System.currentTimeMillis()-started)/60000).coerceAtLeast(0)
+            val size=runCatching {
+                require(id.matches(Regex("[a-zA-Z0-9_-]+")))
+                get(server,"shell/$id/output?limit=1").getJSONObject("data").getLong("size")
+            }.getOrNull()
+            val now=SystemClock.elapsedRealtime()
+            val key="$started/$size"
+            val prev=seen[id]
+            val entry=if(prev!=null && prev.key==key) prev.copy(count=prev.count+1) else Seen(key,now,1)
+            seen[id]=entry
+            val quiet=(now-entry.since)/60000
+            val idle=!active.has(owner)
+            val progress=if(size==null) "ไม่ทราบความคืบหน้า" else "ขนาด output คงที่ $quiet นาที"
+            val ownerState=if(idle) "เจ้าของงาน Idle" else "เจ้าของงานยังทำงาน"
+            val kind=if(shell.optString("command").contains("godot",true)) "Godot" else "Shell"
+            AgentRow(id,"$kind · ${owner.takeLast(8)}","$id
+$ownerState · รันมา $age นาที · $progress",
+                shellWarning(age,quiet,size!=null,idle))
+        }
+        val rows=ids.map { id ->
+            currentCoroutineContext().ensureActive()
+            val job=children[id]
+            val label=(job?.optString("agent") ?: "Session")+" · "+id.takeLast(8)
+            val background=jobs.any { it.optString("sessionID")==id }
+            try {
+                val msg=get(server,"session/$id/message?limit=1&order=desc").getJSONArray("data").getJSONObject(0)
+                val retry=msg.optJSONObject("retry")
+                val at=retry?.optLong("at") ?: 0L
+                val tool=msg.optJSONArray("content")?.items()?.any {
+                    it.optJSONObject("state")?.optString("status") in listOf("running","streaming")
+                }==true || (msg.optString("type")=="shell" && msg.optString("status")=="running")
+                val idle=msg.optString("type")=="idle"
+                val outcome=msg.optString("outcome")
+                val started=job?.optJSONObject("time")?.optLong("started") ?: 0L
+                val created=msg.optJSONObject("time")?.optLong("created") ?: 0L
+                val key="$started/${active.has(id)}/$background/${msg.toString().hashCode()}"
+                val now=SystemClock.elapsedRealtime()
+                val prev=seen[id]
+                val entry=if(prev!=null && prev.key==key) prev.copy(count=prev.count+1) else Seen(key,now,1)
+                seen[id]=entry
+                val minutes=(now-entry.since)/60000
+                val confirmed=canRecover(job!=null,active.has(id),background||tool,retry!=null,
+                    if(idle) outcome else "",started,created,entry.count,now-entry.since)
+                val warning=job!=null && !tool && !background && retry==null &&
+                    (confirmed || minutes>=10)
+                val status=when {
+                    retry!=null && at>System.currentTimeMillis() -> "รอ Reset"
+                    retry!=null -> "กำลังลองใหม่"
+                    background && !active.has(id) -> "Idle · มีงานเบื้องหลัง"
+                    background || tool -> "มีเครื่องมือหรืองานลูกกำลังทำงาน"
+                    active.has(id) -> "กำลังทำงาน"
+                    idle && outcome=="failed" -> "จบรอบด้วยข้อผิดพลาด"
+                    idle && outcome=="interrupted" -> "ถูกหยุด"
+                    confirmed -> "จบแล้ว แต่ Job ยังแสดงว่าทำงาน"
+                    else -> "รอตรวจสถานะอีกครั้ง"
+                }
+                val answer=if(confirmed && (selected=="Auto Recovery" || requested==id)) {
+                    runCatching {
+                        val last=get(server,"session/$id/message?limit=2&order=desc").getJSONArray("data")
+                        val a=last.getJSONObject(1)
+                        check(last.getJSONObject(0).getString("id")==msg.getString("id") &&
+                            a.getString("type")=="assistant" && a.getJSONObject("time").getLong("created")>=started)
+                        a.getJSONArray("content").items().filter { it.optString("type")=="text" }
+                            .joinToString("\n") { it.optString("text") }.take(4000).ifBlank { "ไม่มีข้อความสรุป" }
+                    }.getOrDefault("ดึงข้อความไม่ได้ กรุณาเปิดแชตงานลูก")
+                } else ""
+                AgentRow(id,label,status+" · ข้อมูลล่าสุดไม่เปลี่ยน $minutes นาที",warning,at,answer,confirmed)
+            } catch(_:Exception) {
+                seen.remove(id)
+                AgentRow(id,label,"ข้อมูลไม่ครบ ยังสรุปไม่ได้")
+            }
+        }
+        return WatchState(shellRows+rows,"เซสชัน ${rows.size} · Shell เบื้องหลัง ${shellRows.size}",System.currentTimeMillis())
+    }
+}

@@ -1,0 +1,57 @@
+package ai.opencode.infinite.ui
+
+import ai.opencode.infinite.runtime.AgentWatch
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.delay
+
+@Composable
+internal fun WatchPanel() {
+    val ctx=LocalContext.current
+    val view by AgentWatch.state.collectAsState()
+    val mode by AgentWatch.mode.collectAsState()
+    val expanded by AgentWatch.expanded.collectAsState()
+    val alerts=view.rows.count { it.alert }
+    ActionButton("Agent Watchdog · $mode"+if(alerts>0) " · ⚠ $alerts" else if(expanded) " ▴" else " ▾") {
+        AgentWatch.expanded.value=!expanded
+        if(!expanded && mode!="Off") AgentWatch.refresh()
+    }
+    if(!expanded) return
+    Text("ตรวจในเครื่องทุก 60 วินาที ไม่สั่ง continue ไม่หยุดงาน และไม่เรียกโมเดลเพิ่ม",color=Pal.muted)
+    Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween) {
+        for(choice in listOf("Off","Safe","Auto Recovery")) {
+            TextButton(onClick={ AgentWatch.select(ctx,choice) },contentPadding=PaddingValues(4.dp)) {
+                Text(if(mode==choice) "✓ $choice" else choice,color=if(mode==choice) Pal.accent else Pal.muted)
+            }
+        }
+    }
+    Text(when(mode) {
+        "Safe" -> "แจ้งเตือนเมื่อสถานะขัดกันหรือข้อมูลไม่เปลี่ยน 10 นาที"
+        "Auto Recovery" -> "ดึงคำตอบที่จบสำเร็จมาแสดงที่นี่ ไม่ส่งกลับแชตหลักอัตโนมัติ"
+        else -> "หยุดตรวจงาน"
+    },color=Pal.muted)
+    if(mode=="Off") return
+    Text("Shell เงียบ 10 นาที หรือรัน 30 นาทีขณะเจ้าของ Idle จะเตือนให้ตรวจ งานอาจยังปกติ",color=Pal.muted)
+    val checked=if(view.checked>0) android.text.format.DateFormat.format("HH:mm:ss",view.checked).toString() else ""
+    Text(view.note+"  "+checked,color=Pal.text)
+    ActionButton(if(view.busy) "กำลังตรวจ…" else "ตรวจสถานะอีกครั้ง",enabled=!view.busy) { AgentWatch.refresh() }
+    var now by remember { mutableStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(view) {
+        while(view.rows.any { it.retryAt>now }) { delay(1000); now=System.currentTimeMillis() }
+    }
+    for(row in view.rows.sortedByDescending { it.alert }) {
+        HorizontalDivider(color=Pal.border)
+        Text(row.label,color=Pal.text)
+        val remaining=((row.retryAt-now+999)/1000).coerceAtLeast(0)
+        val timer=if(row.retryAt>0) " · ${remaining/60}m ${remaining%60}s" else ""
+        SelectionContainer { Text(row.status+timer,color=if(row.alert || row.retryAt>0) Pal.warning else Pal.muted) }
+        if(row.answer.isNotEmpty()) SelectionContainer { Text(row.answer,color=Pal.text) }
+        else if(row.recoverable) TextButton(onClick={ AgentWatch.refresh(row.id) }) { Text("ดึงผลล่าสุดมาอ่าน") }
+    }
+    Spacer(Modifier.height(12.dp))
+}

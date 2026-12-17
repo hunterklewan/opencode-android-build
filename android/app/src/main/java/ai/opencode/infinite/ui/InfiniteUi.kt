@@ -30,6 +30,8 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import ai.opencode.infinite.runtime.AgentWatch
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -95,7 +97,7 @@ val InfiniteModes = listOf(
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun InfiniteBar(ui: InfiniteUi, controller: InfiniteController, onReloadUi: () -> Unit) {
+fun InfiniteBar(ui: InfiniteUi, controller: InfiniteController, onReloadUi: () -> Unit, onVoice: () -> Unit) {
     Column(Modifier.fillMaxWidth().background(Pal.bgDeep)) {
         HorizontalDivider(thickness = 0.5.dp, color = Pal.borderMuted)
         Row(
@@ -104,6 +106,8 @@ fun InfiniteBar(ui: InfiniteUi, controller: InfiniteController, onReloadUi: () -
         ) {
             Box(Modifier.weight(1f)) { ModeGroup(ui, controller) }
             Spacer(Modifier.width(8.dp))
+            BarButton("ไมค์", onClick = onVoice)
+            Spacer(Modifier.width(6.dp))
             StatusPill(ui) { controller.openSheet(Sheet.Status) }
         }
         Row(
@@ -132,7 +136,8 @@ private fun MoreMenu(ui: InfiniteUi, controller: InfiniteController, onReloadUi:
             modifier = Modifier.height(32.dp),
         ) {
             Box(Modifier.padding(horizontal = 10.dp), contentAlignment = Alignment.Center) {
-                Text("Options", color = Pal.text, fontSize = 12.sp)
+                val watch by AgentWatch.state.collectAsState()
+                Text(if (watch.rows.any { it.alert }) "Options ⚠" else "Options", color = Pal.text, fontSize = 12.sp)
             }
         }
         DropdownMenu(
@@ -158,6 +163,15 @@ private fun MoreMenu(ui: InfiniteUi, controller: InfiniteController, onReloadUi:
                 onClick = {
                     open = false
                     controller.openSheet(Sheet.Providers)
+                },
+            )
+            DropdownMenuItem(
+                text = { Text("Agent Watchdog", color = Pal.accent, fontSize = 13.sp) },
+                onClick = {
+                    open = false
+                    AgentWatch.expanded.value = true
+                    if (AgentWatch.mode.value != "Off") AgentWatch.refresh()
+                    controller.openSheet(Sheet.Settings)
                 },
             )
             DropdownMenuItem(
@@ -494,6 +508,7 @@ private fun SettingsSheet(ui: InfiniteUi, controller: InfiniteController, onRequ
     var autoResumeGoal by remember(ui.settingsSaveRevision) { mutableStateOf(opts.optBoolean("autoResumeGoal")) }
     var warpEngine by remember(ui.settingsSaveRevision) { mutableStateOf(opts.optString("warpEngine", "auto")) }
 
+    WatchPanel()
     ExtensionSettings()
     VisionSettings()
     DevicePanel(onRequestStorage)

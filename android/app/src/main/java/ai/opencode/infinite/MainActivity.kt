@@ -227,6 +227,40 @@ private fun App(controller: InfiniteController) {
         }
     }
 
+    var pickerTypes by remember { mutableStateOf<Array<String>?>(null) }
+    fun finishPick(uris: List<Uri>) {
+        val callback = pendingFile
+        pendingFile = null
+        pickerTypes = null
+        callback?.onReceiveValue(if (uris.isEmpty()) null else uris.take(if(pendingMultiple) uris.size else 1).toTypedArray())
+    }
+    val photoPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia()) { finishPick(it) }
+    val singlePhoto = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { finishPick(listOfNotNull(it)) }
+    pickerTypes?.let { types ->
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { finishPick(emptyList()) },
+            title = { Text("แนบในแชต") },
+            text = {
+                Column {
+                    androidx.compose.material3.TextButton(onClick = {
+                        pickerTypes = null
+                        val images = androidx.activity.result.PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                        try {
+                            if (pendingMultiple) photoPicker.launch(images) else singlePhoto.launch(images)
+                        } catch (_: RuntimeException) {
+                            try { filePicker.launch(arrayOf("image/*")) } catch (_: RuntimeException) { finishPick(emptyList()) }
+                        }
+                    }) { Text("รูปภาพ · เปิดแกลเลอรี") }
+                    androidx.compose.material3.TextButton(onClick = {
+                        pickerTypes = null
+                        try { filePicker.launch(types) } catch (_: RuntimeException) { finishPick(emptyList()) }
+                    }) { Text("ไฟล์ · เปิดตัวจัดการไฟล์") }
+                }
+            },
+            confirmButton = { androidx.compose.material3.TextButton(onClick = { finishPick(emptyList()) }) { Text("ยกเลิก") } }
+        )
+    }
+
     // Below Android 11 shared storage is a runtime permission; Android 11+ uses All files access.
     val storagePermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (granted) ServerService.restart(context)
@@ -286,6 +320,24 @@ private fun App(controller: InfiniteController) {
             if (words.isNotBlank() && inserted != "true") {
                 Toast.makeText(context, "ช่องแชตเปลี่ยนไป กรุณาพูดอีกครั้ง", Toast.LENGTH_SHORT).show()
             }
+        }
+    }
+    fun startVoice(view: WebView, id: String) {
+        if (view !== viewRef.get() || !WebRoutes.isServerPage(view.url.orEmpty(), ServerManager.currentPort())) return
+        if (!id.matches(Regex("[0-9a-f-]{36}")) || !voiceRequest.compareAndSet(null, view to id)) return
+        val speech = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+            .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+            .putExtra(RecognizerIntent.EXTRA_LANGUAGE, "th-TH")
+            .putExtra(RecognizerIntent.EXTRA_PROMPT, "พูดเพื่อเพิ่มข้อความในแชต")
+            .putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
+        val provider = listOf("com.google.android.tts", "com.google.android.googlequicksearchbox")
+            .firstOrNull { speech.setPackage(it).resolveActivity(context.packageManager) != null }
+        try {
+            if (provider == null) throw android.content.ActivityNotFoundException()
+            voiceLauncher.launch(speech.setPackage(provider))
+        } catch (_: RuntimeException) {
+            voiceRequest.set(null)
+            Toast.makeText(context, "เปิดบริการพิมพ์ด้วยเสียงของ Google ไม่ได้", Toast.LENGTH_LONG).show()
         }
     }
     // Delayed page-fix passes and evaluateJavascript callbacks can outlive the WebView after a
@@ -414,21 +466,7 @@ private fun App(controller: InfiniteController) {
                         if (!request.hasGesture() || url.host != "dictate" ||
                             !WebRoutes.isServerPage(view.url.orEmpty(), ServerManager.currentPort())) return true
                         val id = url.lastPathSegment ?: return true
-                        if (!id.matches(Regex("[0-9a-f-]{36}")) || !voiceRequest.compareAndSet(null, view to id)) return true
-                        val speech = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
-                            .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-                            .putExtra(RecognizerIntent.EXTRA_LANGUAGE, "th-TH")
-                            .putExtra(RecognizerIntent.EXTRA_PROMPT, "พูดเพื่อเพิ่มข้อความในแชต")
-                            .putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
-                        val provider = listOf("com.google.android.tts", "com.google.android.googlequicksearchbox")
-                            .firstOrNull { speech.setPackage(it).resolveActivity(context.packageManager) != null }
-                        try {
-                            if (provider == null) throw android.content.ActivityNotFoundException()
-                            voiceLauncher.launch(speech.setPackage(provider))
-                        } catch (_: RuntimeException) {
-                            voiceRequest.set(null)
-                            Toast.makeText(context, "เปิดบริการพิมพ์ด้วยเสียงของ Google ไม่ได้", Toast.LENGTH_LONG).show()
-                        }
+                        startVoice(view, id)
                         return true
                     }
                     if (url.scheme == "opencode-file") {
@@ -493,7 +531,9 @@ private fun App(controller: InfiniteController) {
                         ?.filter { it.contains("/") && it.isNotBlank() }
                         ?.toTypedArray()
                     return try {
-                        filePicker.launch(if (accept.isNullOrEmpty()) arrayOf("*/*") else accept)
+                        val types = if (accept.isNullOrEmpty()) arrayOf("*/*") else accept
+                        if (types.any { it == "*/*" || it.startsWith("image/") }) pickerTypes = types
+                        else filePicker.launch(types)
                         true
                     } catch (_: Throwable) {
                         pendingFile = null
@@ -511,6 +551,7 @@ private fun App(controller: InfiniteController) {
             if (viewRef.compareAndSet(view, null)) {
                 downloadBridge.close()
             }
+            pickerTypes = null
             pendingFile?.onReceiveValue(null)
             pendingFile = null
             try {
@@ -621,7 +662,15 @@ private fun App(controller: InfiniteController) {
             if (!server.running) EngineStarting(server)
             ErrorBanner(ui.error) { controller.clearError() }
         }
-        InfiniteBar(ui, controller, reloadUi)
+        InfiniteBar(ui, controller, reloadUi) {
+            if (WebRoutes.isServerPage(view.url.orEmpty(), ServerManager.currentPort())) {
+                val id = java.util.UUID.randomUUID().toString()
+                view.evaluateJavascript("window.ocVoicePrepare?.('$id')") { ready ->
+                    if (ready == "true") startVoice(view,id)
+                    else Toast.makeText(context, "เปิดช่องพิมพ์แชตก่อนใช้ไมค์", Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
     }
     InfiniteSheet(ui, controller, requestStorage)
 }

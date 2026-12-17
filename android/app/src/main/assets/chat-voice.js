@@ -2,12 +2,22 @@
   if (window.ocVoiceResult) return;
   const editorSelector = '[data-component="composer-editor"][contenteditable="true"]';
   let pending;
+  const retryStyle = document.createElement("style");
+  retryStyle.textContent = '[data-timeline-row="Retry"], [data-timeline-row="Retry"] * {color:#d6a342!important}';
+  document.head.append(retryStyle);
+  window.ocVoicePrepare = id => {
+    const visible = selector => Array.from(document.querySelectorAll(selector)).find(e => e.getClientRects().length && e.isContentEditable);
+    const editor = visible(editorSelector) || visible('form[data-component="composer"] [role="textbox"][contenteditable="true"], form [contenteditable="true"][aria-multiline="true"]');
+    if (!editor) return false;
+    pending = { id, editor, page: location.href };
+    return true;
+  };
   window.ocVoiceResult = (id, text) => {
     if (!pending || pending.id !== id) return false;
     const { editor, page } = pending;
     pending = null;
     if (!text) return true;
-    if (location.href !== page || !editor.isConnected || !editor.matches(editorSelector)) return false;
+    if (location.href !== page || !editor.isConnected || !editor.isContentEditable) return false;
     editor.focus();
     const range = document.createRange();
     range.selectNodeContents(editor);
@@ -19,8 +29,15 @@
     return document.execCommand("insertText", false, prefix + text);
   };
   function mount() {
-    for (const send of document.querySelectorAll('form [data-action="composer-submit"]')) {
+    for (const send of document.querySelectorAll('form [data-oci-attach], form [data-action="composer-submit"]')) {
       const form = send.closest("form");
+      const plus = form.querySelector("[data-oci-attach]");
+      if (plus && send !== plus) continue;
+      const existing = form.querySelector("[data-oc-voice]");
+      if (existing) {
+        if (plus && plus.nextElementSibling !== existing) plus.after(existing);
+        continue;
+      }
       if (!form.querySelector('[data-component="composer-editor"]')) continue;
       let mic = send.parentElement.querySelector(":scope > [data-oc-voice]");
       if (mic) continue;
@@ -41,13 +58,13 @@
         pending = { id, editor, page: location.href };
         location.href = "opencode-voice://dictate/" + id;
       };
-      send.before(mic);
+      if (send.hasAttribute("data-oci-attach")) send.after(mic); else send.before(mic);
     }
   }
   mount();
   new MutationObserver(records => {
     if (records.some(r => Array.from(r.addedNodes).some(n => n.nodeType === 1 &&
-      (n.matches('[data-action="composer-submit"],[data-component="composer-editor"]') ||
-       n.querySelector('[data-action="composer-submit"],[data-component="composer-editor"]'))))) mount();
+      (n.matches('[data-oci-attach],[data-action="composer-submit"],[data-component="composer-editor"]') ||
+       n.querySelector('[data-oci-attach],[data-action="composer-submit"],[data-component="composer-editor"]'))))) mount();
   }).observe(document.body, { childList:true, subtree:true });
 })();
