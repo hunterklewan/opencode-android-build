@@ -282,6 +282,7 @@ private fun App(controller: InfiniteController) {
     // fail closed. Keep the current URL in a plain atomic instead and update it from the main thread.
     val currentPage = remember { java.util.concurrent.atomic.AtomicReference<String?>(null) }
     val viewRef = remember { java.util.concurrent.atomic.AtomicReference<WebView?>(null) }
+    val designerBusy=remember { java.util.concurrent.atomic.AtomicBoolean(false) }
     val importer=remember { ai.opencode.infinite.ui.ExtensionImport(context) }
     val importScope=androidx.compose.runtime.rememberCoroutineScope()
     fun importAction(action:()->String) {
@@ -463,6 +464,8 @@ private fun App(controller: InfiniteController) {
                     super.onPageFinished(view, url)
                     if (WebRoutes.isServerPage(url, ServerManager.currentPort())) {
                         view.evaluateJavascript(context.assets.open("chat-voice.js").bufferedReader().use { it.readText() }, null)
+                        val theme=ai.opencode.infinite.runtime.Designer.saved(context)
+                        view.evaluateJavascript(context.assets.open("designer.js").bufferedReader().use { it.readText() }+"\nwindow.ocTheme?.($theme)",null)
                         view.evaluateJavascript(context.assets.open("activity-hide.js").bufferedReader().use { it.readText() }, null)
                         view.evaluateJavascript(context.assets.open("chat-file-links.js").bufferedReader().use { it.readText() }, null)
                     }
@@ -482,6 +485,29 @@ private fun App(controller: InfiniteController) {
                     // browser breaks embedded sign-in and preview panes.
                     if (!request.isForMainFrame) return false
                     val url = request.url
+                    if (url.scheme == "oc-design") {
+                        val action=url.host.orEmpty()
+                        if(request.hasGesture() && action in setOf("models","ask","save") &&
+                            WebRoutes.isServerPage(view.url.orEmpty(),ServerManager.currentPort())) {
+                            view.evaluateJavascript("window.ocDesignInput?.()") { raw ->
+                                if(!viewAlive.get() || !WebRoutes.isServerPage(view.url.orEmpty(),ServerManager.currentPort())) return@evaluateJavascript
+                                val input=runCatching { org.json.JSONObject(raw) }.getOrNull() ?: return@evaluateJavascript
+                                val ticket=input.optLong("ticket")
+                                importScope.launch {
+                                    val result=if(designerBusy.compareAndSet(false,true)) try {
+                                        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                            runCatching { ai.opencode.infinite.runtime.Designer.handle(context,action,input) }
+                                                .getOrElse { org.json.JSONObject().put("error","ทำรายการไม่ได้ ตรวจการเชื่อมต่อหรือโมเดล") }
+                                        }
+                                    } finally { designerBusy.set(false) }
+                                    else org.json.JSONObject().put("error","รอคำขอก่อนหน้าเสร็จแล้วลองอีกครั้ง")
+                                    if(viewAlive.get() && WebRoutes.isServerPage(view.url.orEmpty(),ServerManager.currentPort()))
+                                        view.evaluateJavascript("window.ocDesignResult?.($ticket,$result)",null)
+                                }
+                            }
+                        }
+                        return true
+                    }
                     if (url.scheme == "opencode-settings") {
                         if(request.hasGesture() && !importer.busy && WebRoutes.isServerPage(view.url.orEmpty(),ServerManager.currentPort())) {
                             when(url.host) {

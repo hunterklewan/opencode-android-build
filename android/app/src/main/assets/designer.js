@@ -1,0 +1,191 @@
+(() => {
+  if(window.ocTheme) return
+  const specs={
+    accent:['สีลิงก์','#83bbff'], bubble:['กล่องข้อความ','#292932'], panel:['ช่องพิมพ์','#202026'],
+    size:['ตัวอักษร · px',16,13,24], radius:['มุมโค้ง · px',16,0,32],
+    gap:['ระยะย่อหน้า · px',10,0,24], speed:['เลื่อนและจางเข้า · ms',180,0,600]
+  }
+  function css(t,scope) {
+    const rule=(sel,key,prop,unit='')=>{
+      const value=t[key]
+      if(typeof specs[key][1]==='string' ? !/^#[0-9a-f]{6}$/i.test(value) :
+         !Number.isInteger(value)||value<specs[key][2]||value>specs[key][3]) return ''
+      return scope+' '+sel+'{'+prop+':'+value+unit+'!important}'
+    }
+    const msg=':is([data-component="markdown"],[data-slot="user-message-text"])'
+    const box=':is([data-component="composer"],[data-slot="user-message-text"])'
+    return rule('[data-component="markdown"] a','accent','color')+
+      rule('[data-slot="user-message-text"]','bubble','background-color')+
+      rule('[data-component="composer"]','panel','background-color')+
+      rule(box,'radius','border-radius','px')+rule(msg,'size','font-size','px')+
+      rule('[data-component="markdown"] p','size','font-size','px')+
+      rule('[data-component="markdown"] p+p','gap','margin-top','px')+
+      (Number.isInteger(t.speed)&&t.speed>0&&t.speed<=600 ?
+        '@media(prefers-reduced-motion:no-preference){@keyframes ocIn{from{opacity:.45;transform:translateY(5px)}}'+
+        scope+' '+msg+'{animation:ocIn '+t.speed+'ms ease-out}}':'')
+  }
+  const live=document.createElement('style')
+  document.head.append(live)
+  let saved={}
+  window.ocTheme=t=>{saved=t; live.textContent=css(t,'body')}
+  function open(){
+    if(document.getElementById('oc-design')) return
+    const root=document.createElement('dialog')
+    root.id='oc-design'
+    root.innerHTML=`<style>
+    #oc-design{width:min(960px,96vw);height:auto;max-height:92vh;margin:auto;padding:18px;overflow:auto;background:#161618;color:#eee;border:1px solid #37373c;border-radius:18px;font:inherit;font-size:14px;color-scheme:dark}
+    #oc-design::backdrop{background:#0009}
+    #oc-design :is(button,select,textarea){font:inherit;color:inherit;background:#29292e;border:1px solid #393940;border-radius:10px;padding:8px 11px;max-width:100%;cursor:pointer}
+    #oc-design .primary{background:#a6cdff;color:#0f2542;font-weight:600}
+    #oc-design .line{display:flex;gap:8px;align-items:center;justify-content:space-between;flex-wrap:wrap}
+    #oc-design .grid{display:grid;grid-template-columns:minmax(0,1fr) 310px;gap:16px;margin:14px 0}
+    #oc-design .card{padding:14px;border-radius:14px;background:#202023;min-width:0}
+    #oc-design .demo{background:#101012;border-radius:12px;padding:16px;line-height:1.65;margin:12px auto}
+    #oc-design .demo p{margin:8px 0}
+    #oc-design .demo a{color:#98bcff}
+    #oc-design .demo div[dir]{background:#303034;border-radius:12px;padding:9px 14px;width:fit-content;margin:22px 0 20px auto}
+    #oc-design .demo footer{padding:15px;border:1px solid #393940;border-radius:12px;margin-top:36px}
+    #oc-design small{color:#babac5;font-size:12px}
+    #oc-design textarea,#oc-design select{width:100%;margin:6px 0}
+    #oc-design input{accent-color:#97caff;cursor:pointer}
+    #oc-design input[type=range]{width:100px}
+    #oc-design .option{min-height:39px;border-bottom:1px solid #333}
+    #oc-design output{display:block;white-space:pre-wrap;overflow-wrap:anywhere;max-height:120px;overflow:auto;color:#c6ddff;margin:8px 0}
+    #oc-design img{width:58px;height:43px;object-fit:cover;border-radius:5px;display:block}
+    #oc-design button:disabled{opacity:.45}
+    @media(max-width:720px){#oc-design .grid{grid-template-columns:1fr}#oc-design{padding:10px}#oc-design .demo footer{margin-top:10px}}
+    </style>
+    <div class=line><strong>✧　AI Designer　/　หน้าแชท</strong><button id=leave>ปิด ×</button></div>
+    <div class=grid><div class=card>
+    <div class=line><b>ตัวอย่างสด</b><button id=compare>ดูแบบเดิม</button><button id=play>เล่นอีกครั้ง</button></div>
+    <div class=demo><b>◫　โปรเจกต์ของฉัน</b><div dir=auto data-slot=user-message-text>ช่วยตรวจฉากเปิดเกมให้หน่อย</div>
+    <small>✓　ตรวจแล้ว 3 ไฟล์</small><section data-component=markdown><p>ฉากเปิดโหลดได้แล้วครับ</p><p>ปรับมุมกล้องไว้ใน <a>▧ main.tscn</a></p></section>
+    <footer data-component=composer>ถามอะไรก็ได้…<br><br>＋　♩　Boss ﹀　　　 ↑</footer></div>
+    <b>ภาพอ้างอิง</b><div id=pics style="display:flex;overflow:auto;gap:6px;margin:8px 0"></div>
+    <input hidden type=file multiple accept="image/*" id=files><button id=attach>＋ แนบภาพ</button>
+    <small>เลือกหนึ่งภาพเพื่อส่งเฉพาะชุดสีให้ AI · แตะซ้ำเพื่อเลิกเลือก</small>
+    </div><div class=card><b>คุยกับ AI</b><select aria-label="โมเดล"></select>
+    <output aria-live=polite></output><textarea maxlength=1200 rows=2 placeholder="เช่น ลิงก์สีม่วง กล่องมน เลื่อนเข้าเบา ๆ"></textarea>
+    <div class=line><button id=models>โหลดโมเดล</button><button id=ask class=primary>ลองปรับ ↗</button></div>
+    <p style="margin:14px 0 4px"><b>เลือกสิ่งที่จะใช้</b></p><div id=options></div>
+    <small>ตั้งเวลา 0 เพื่อปิดเอฟเฟกต์ · AI ใช้โควตาโมเดล</small></div></div>
+    <div class=line><button id=undo>ย้อนกลับ</button><button id=reset>ค่าเริ่มต้น</button><button id=save class=primary>ยืนยันใช้ธีม</button></div>`
+    document.body.append(root)
+    const $=s=>root.querySelector(s),preview=document.createElement('style')
+    root.append(preview)
+    const history=[],images=[],models=$('select'),msg=$('output')
+    let draft={...saved},original=false,picked=null,pending=null,timer
+    function log(s){msg.textContent=(msg.textContent+'\n'+s).slice(-1800);msg.scrollTop=msg.scrollHeight}
+    function snapshot(){history.push({...draft});if(history.length>24)history.shift();original=false}
+    function paint(){
+      preview.textContent=css(original?saved:draft,'#oc-design .demo')
+      $('#compare').textContent=original?'ดูแบบใหม่':'ดูแบบเดิม'
+    }
+    function render(){
+      $('#options').replaceChildren()
+      for(const [key,[name,val,min,max]] of Object.entries(specs)){
+        const row=document.createElement('div'),label=document.createElement('label'),check=document.createElement('input'),input=document.createElement('input'),num=document.createElement('small')
+        row.className='line option'
+        check.type='checkbox';check.checked=key in draft
+        input.type=min==null?'color':'range'
+        if(min!=null){input.min=min;input.max=max}
+        input.value=draft[key]??val
+        num.textContent=input.value
+        label.append(check,' '+name)
+        row.append(label,num,input);$('#options').append(row)
+        check.onchange=()=>{snapshot();if(check.checked)draft[key]=min==null?input.value:+input.value;else delete draft[key];paint()}
+        let editing=false
+        input.oninput=()=>{if(!editing)snapshot();editing=true;check.checked=true;num.textContent=input.value;draft[key]=min==null?input.value:+input.value;paint()}
+        input.onchange=()=>editing=false
+      }
+      paint()
+    }
+    function thumbs(){
+      $('#pics').replaceChildren()
+      for(const pic of images){
+        const b=document.createElement('button'),img=new Image()
+        img.src=pic.thumb;b.append(img,pic===picked?'✓ ชุดสี':'ภาพ '+(images.indexOf(pic)+1))
+        b.style.borderBottom='4px solid '+pic.colors[0]
+        b.onclick=()=>{picked=pic===picked?null:pic;thumbs()}
+        $('#pics').append(b)
+      }
+    }
+    $('#attach').onclick=()=>$('#files').click()
+    $('#files').onchange=async e=>{
+      const files=Array.from(e.target.files);e.target.value=''
+      for(const file of files){
+        if(!root.isConnected)break
+        if(images.length>=6){log('รองรับ 6 ภาพต่อครั้ง');break}
+        try{
+          if(file.size>12*1024*1024||!/^image\/(png|jpeg|webp)$/.test(file.type))throw Error()
+          const bmp=await createImageBitmap(file,{resizeWidth:96,resizeHeight:72})
+          const c=document.createElement('canvas');c.width=96;c.height=72
+          const ctx=c.getContext('2d');ctx.drawImage(bmp,0,0,96,72);bmp.close()
+          const data=ctx.getImageData(0,0,96,72).data,freq=new Map()
+          for(let i=0;i<data.length;i+=4){
+            if(data[i+3]<128)continue
+            const hex='#'+[0,1,2].map(k=>(data[i+k]&240).toString(16).padStart(2,'0')).join('')
+            freq.set(hex,(freq.get(hex)||0)+1)
+          }
+          const colors=[...freq.keys()].sort((a,b)=>freq.get(b)-freq.get(a)).slice(0,6)
+          if(!colors.length)throw Error()
+          picked={colors,thumb:c.toDataURL()};images.push(picked);thumbs()
+        }catch{log('อ่านภาพไม่ได้ ใช้ PNG, JPG หรือ WebP ไม่เกิน 12 MB')}
+      }
+    }
+    function unlock(){
+      clearTimeout(timer);pending=null
+      for(const el of root.querySelectorAll('button,input,textarea,select'))el.disabled=false
+    }
+    function send(action){
+      if(pending)return
+      if(original&&action==='save'){log('กดดูแบบใหม่ก่อนยืนยัน');return}
+      const request=$('textarea').value.trim()
+      if(action==='ask'&&!request){log('พิมพ์คำสั่งก่อน');return}
+      if(action==='ask')log('คุณ · '+request+(picked?' · ภาพ '+(images.indexOf(picked)+1):''))
+      pending={action,ticket:Date.now(),theme:{...draft},request,palette:picked?.colors.join(',')||'',model:models.value?JSON.parse(models.value):null}
+      for(const el of root.querySelectorAll('button,input,textarea,select'))el.disabled=el.id!=='leave'||action==='save'
+      log(action==='ask'?'กำลังออกแบบ…':action==='save'?'กำลังบันทึก…':'กำลังอ่านรายชื่อ…')
+      timer=setTimeout(()=>{unlock();log('หมดเวลารอ ลองอีกครั้ง')},action==='ask'?140000:20000)
+      location.href='oc-design://'+action
+    }
+    window.ocDesignInput=()=>pending
+    window.ocDesignResult=(ticket,res)=>{
+      if(ticket!==pending?.ticket)return
+      unlock()
+      if(res.error)log(res.error)
+      if(res.warning)log(res.warning)
+      if(res.models){
+        models.length=1
+        for(const m of res.models)models.add(new Option(m.name+' · '+m.providerID,JSON.stringify(m)))
+        log('พบ '+res.models.length+' โมเดล')
+      }
+      if(res.patch){snapshot();Object.assign(draft,res.patch);render();log(res.reply||'ตรวจตัวอย่างก่อนยืนยัน');$('textarea').value=''}
+      if(res.saved){window.ocTheme(res.saved);draft={...res.saved};original=false;render();log('✓ ใช้ธีมแล้ว')}
+    }
+    models.add(new Option('ค่าเริ่มต้นของ OpenCode',''))
+    for(const action of ['models','ask','save'])$('#'+action).onclick=()=>send(action)
+    $('#compare').onclick=()=>{original=!original;paint()}
+    $('#play').onclick=()=>{preview.textContent='';void $('.demo').offsetWidth;paint()}
+    $('#undo').onclick=()=>{draft=history.pop()||{...saved};original=false;render()}
+    $('#reset').onclick=()=>{snapshot();draft={};render()}
+    $('#leave').onclick=()=>root.close()
+    root.oncancel=e=>{if(pending?.action==='save')e.preventDefault()}
+    root.onclose=()=>{clearTimeout(timer);delete window.ocDesignInput;delete window.ocDesignResult;root.remove()}
+    render();root.showModal()
+  }
+  function mount(){
+    for(const parent of document.querySelectorAll('.settings-nav-groups,.settings-mobile-nav')){
+      if(parent.querySelector('[data-oc-designer]'))continue
+      const b=document.createElement('button')
+      b.type='button';b.dataset.ocDesigner='';b.textContent='✧ AI Designer'
+      b.style.cssText='font:inherit;color:inherit;padding:6px 10px;text-align:start;white-space:nowrap;border-radius:8px;cursor:pointer'
+      b.onclick=open;(parent.querySelector('.settings-nav-group')||parent).append(b)
+    }
+  }
+  mount()
+  new MutationObserver(records=>{
+    if(records.some(r=>Array.from(r.addedNodes).some(n=>n.nodeType===1&&
+      (n.matches('.settings-nav-groups,.settings-nav-group,.settings-mobile-nav')||n.querySelector('.settings-nav-group,.settings-mobile-nav')))))mount()
+  }).observe(document.body,{childList:true,subtree:true})
+})()
