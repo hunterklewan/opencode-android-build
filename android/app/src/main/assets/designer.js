@@ -24,13 +24,13 @@
     }
     const msg=':is([data-component="markdown"],[data-slot="user-message-text"])'
     const box=':is([data-component="composer"],[data-slot="user-message-text"])'
-    return (t.preset==='winter'?window.ocWinter(scope):'')+pattern(t,scope)+rule('[data-component="markdown"] a','accent','color')+
+    return (t.preset==='winter'?window.ocWinter(scope,t):'')+pattern(t,scope)+rule('[data-component="markdown"] a','accent','color')+
       rule('[data-slot="user-message-text"]','bubble','background-color')+
       rule('[data-component="composer"]','panel','background-color')+
       rule(box,'radius','border-radius','px')+rule(msg,'size','font-size','px')+
       rule('[data-component="markdown"] p','size','font-size','px')+
       rule('[data-component="markdown"] p+p','gap','margin-top','px')+
-      (Number.isInteger(t.speed)&&t.speed>0&&t.speed<=600 ?
+      ((t.preset!=='winter'||t.motion!==false)&&Number.isInteger(t.speed)&&t.speed>0&&t.speed<=600 ?
         '@media(prefers-reduced-motion:no-preference){@keyframes ocIn{from{opacity:.45;transform:translateY(5px)}}'+
         scope+' '+msg+'{animation:ocIn '+t.speed+'ms ease-out}}':'')
   }
@@ -80,6 +80,8 @@
     <div class=grid><div class=card>
     <div class=line><b>ตัวอย่างสด</b><button id=compare>ดูแบบเดิม</button><button id=play>เล่นอีกครั้ง</button></div>
     <button id=winter style="margin-top:8px;width:100%;background:#550d1d;color:#ffe2ac;border-color:#a06039">❄　คริสต์มาส · คืนหิมะ</button>
+    <details hidden id=season style="margin:10px 0"><summary style="cursor:pointer;color:#ffdc98">⚙ ตั้งค่าพรีเซ็ตคริสต์มาส</summary>
+    <div id=seasonControls></div><small>แถบล่างและของขวัญแสดงหลังยืนยันบน Android</small></details>
     <div class=demo><div class=winter-scene><b class=winter-title>◫　โปรเจกต์ของฉัน</b></div><div dir=auto data-slot=user-message-text>ช่วยตรวจฉากเปิดเกมให้หน่อย</div>
     <small>✓　ตรวจแล้ว 3 ไฟล์</small><section data-component=markdown><p>ฉากเปิดโหลดได้แล้วครับ</p><p>ปรับมุมกล้องไว้ใน <a>▧ main.tscn</a></p></section>
     <footer data-component=composer>ถามอะไรก็ได้…<br><br>＋　♩　Boss ﹀　　　 ↑</footer></div>
@@ -110,7 +112,27 @@
       preview.textContent=css(original?saved:draft,'#oc-design .demo')
       $('#compare').textContent=original?'ดูแบบใหม่':'ดูแบบเดิม'
     }
+    function seasonal(){
+      $('#season').hidden=draft.preset!=='winter'
+      const controls=$('#seasonControls')
+      controls.replaceChildren()
+      if(draft.preset!=='winter')return
+      const fields={motion:'เปิดแอนิเมชัน',snowfall:'หิมะตก',tempo:'ความเร็ว 1–3',density:'ความหนาแน่น 1–3',scene:'ฉากหมู่บ้าน',bow:'โบสีทอง',bulbs:'สายไฟ',hat:'หมวกซานต้า',flakes:'เกล็ดหิมะ',glow:'กรอบเรืองแสง',ribbon:'กระดิ่งและริบบิ้น',tabs:'แท็บหิมะ',tools:'กรอบเครื่องมือ',bar:'แถบควบคุม',gifts:'ของขวัญแนวตั้ง',night:'พื้นหลัง',rim:'สีขอบ',ruby:'สีปุ่ม',pine:'สีเน้นคำ'}
+      const defaults={tempo:2,density:2,night:'#010a13',rim:'#ff9779',ruby:'#b70615',pine:'#0c7748'}
+      for(const [key,name] of Object.entries(fields)){
+        const row=document.createElement('label'),input=document.createElement('input')
+        const value=draft[key]??defaults[key]??true
+        row.className='line option'
+        input.type=typeof value==='boolean'?'checkbox':typeof value==='number'?'range':'color'
+        input.dataset.winterKey=key
+        if(input.type==='checkbox')input.checked=value
+        else {input.min=1;input.max=3;input.value=value}
+        input.onchange=()=>{snapshot();draft[key]=input.type==='checkbox'?input.checked:input.type==='range'?+input.value:input.value;paint()}
+        row.append(name,input);controls.append(row)
+      }
+    }
     function render(){
+      seasonal()
       $('#options').replaceChildren()
       for(const [key,[name,val,min,max]] of Object.entries(specs)){
         const row=document.createElement('div'),label=document.createElement('label'),check=document.createElement('input'),input=document.createElement('input'),num=document.createElement('small')
@@ -214,7 +236,7 @@
         for(const m of res.models)models.add(new Option(m.name+' · '+m.providerID,JSON.stringify(m)))
         log('พบ '+res.models.length+' โมเดล')
       }
-      if(res.patch){snapshot();if(res.patch.motif)delete draft.preset;Object.assign(draft,res.patch);render();log(res.reply||'ตรวจตัวอย่างก่อนยืนยัน');$('textarea').value=''}
+      if(res.patch){snapshot();Object.assign(draft,res.patch);render();log(res.reply||'ตรวจตัวอย่างก่อนยืนยัน');$('textarea').value=''}
       if(res.saved){window.ocTheme(res.saved);draft={...res.saved};original=false;render();log('✓ ใช้ธีมแล้ว')}
     }
     models.add(new Option('ค่าเริ่มต้นของ OpenCode',''))

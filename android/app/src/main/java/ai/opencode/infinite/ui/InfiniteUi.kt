@@ -100,12 +100,14 @@ val InfiniteModes = listOf(
 private val WinterBar = androidx.compose.runtime.staticCompositionLocalOf { false }
 
 @Composable
-private fun winterSelected(): Boolean {
+private fun winterSelected(): Pair<Boolean,Boolean> {
     val context = LocalContext.current
     val store = remember(context) { context.getSharedPreferences("designer",0) }
     fun read() = runCatching {
-        org.json.JSONObject(store.getString("theme","{}") ?: "{}").optString("preset") == "winter"
-    }.getOrDefault(false)
+        val theme=org.json.JSONObject(store.getString("theme","{}") ?: "{}")
+        val winter=theme.optString("preset")=="winter"
+        (winter && theme.optBoolean("bar",true)) to (winter && theme.optBoolean("gifts",true))
+    }.getOrDefault(false to false)
     var selected by remember(store) { mutableStateOf(read()) }
     androidx.compose.runtime.DisposableEffect(store) {
         val listener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
@@ -129,7 +131,7 @@ private fun Modifier.winterSurface(active: Boolean = false): Modifier {
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun InfiniteBar(ui: InfiniteUi, controller: InfiniteController, onReloadUi: () -> Unit) {
-    val winter = winterSelected()
+    val (winter,gifts) = winterSelected()
     val config = androidx.compose.ui.platform.LocalConfiguration.current
     androidx.compose.runtime.CompositionLocalProvider(WinterBar provides winter) {
     Column(Modifier.fillMaxWidth().background(if(winter) Color(0xFF010812) else Pal.bgDeep)) {
@@ -154,7 +156,7 @@ fun InfiniteBar(ui: InfiniteUi, controller: InfiniteController, onReloadUi: () -
             MoreMenu(ui, controller, onReloadUi)
         }
         StatusLine(ui)
-        if (winter && config.orientation == android.content.res.Configuration.ORIENTATION_PORTRAIT &&
+        if (gifts && config.orientation == android.content.res.Configuration.ORIENTATION_PORTRAIT &&
             config.screenHeightDp > 540 && !WindowInsets.isImeVisible) {
             androidx.compose.foundation.Image(
                 painter = androidx.compose.ui.res.painterResource(ai.opencode.infinite.R.drawable.winter_gifts),

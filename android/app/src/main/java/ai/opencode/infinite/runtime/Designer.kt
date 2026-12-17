@@ -8,8 +8,19 @@ internal object Designer {
     private fun prefs(ctx:Context)=ctx.getSharedPreferences("designer",0)
     fun saved(ctx:Context)=prefs(ctx).getString("theme","{}") ?: "{}"
 
-    private fun clean(input:JSONObject):JSONObject {
+    private fun decorations(input:JSONObject):JSONObject {
         val out=JSONObject()
+        for(k in listOf("motion","snowfall","scene","bow","bulbs","hat","flakes","glow","ribbon","tabs","tools","bar","gifts"))
+            if(input.opt(k) is Boolean) out.put(k,input.getBoolean(k))
+        for(k in listOf("tempo","density"))
+            if(input.has(k)) out.put(k,input.optInt(k,2).coerceIn(1,3))
+        for(k in listOf("night","rim","ruby","pine"))
+            if(input.optString(k).matches(Regex("#[0-9a-fA-F]{6}")))out.put(k,input.getString(k))
+        return out
+    }
+
+    private fun clean(input:JSONObject):JSONObject {
+        val out=decorations(input)
         if(input.optString("preset")=="winter") out.put("preset","winter")
         for (k in listOf("accent","bubble","panel")) if(input.has(k)) {
             val hex=input.getString(k)
@@ -96,7 +107,7 @@ internal object Designer {
         }
         val result=JSONObject()
         try {
-            val prompt="""Design a dark OpenCode chat theme. Return ONLY JSON with changed fields and a short Thai reply. Allowed fields: accent (bright link color), bubble (dark user message), panel (dark composer) as #RRGGBB, size 13-24 px, radius 0-32 px, gap 0-24 px paragraph spacing, speed 0-600 ms fade and slide animation (0 off), reply (Thai). No code. Preserve unrequested fields. Current $theme. Reference colors $palette. User: $request"""
+            val prompt="""Design a dark OpenCode chat theme. Return ONLY JSON with changed fields and a short Thai reply. Allowed fields: accent (bright link color), bubble (dark user message), panel (dark composer) as #RRGGBB, size 13-24 px, radius 0-32 px, gap 0-24 px paragraph spacing, speed 0-600 ms fade and slide animation (0 off), reply (Thai). For winter preset also allow booleans motion (master animation), snowfall, scene (village), bow, bulbs, hat, flakes, glow, ribbon (bell), tabs, tools, bar, gifts, integer tempo and density 1 to 3, and #RRGGBB night (chat backdrop), rim (border), ruby (buttons), pine (bold text highlight). No code. Preserve unrequested fields. Current $theme. Reference colors $palette. User: $request"""
             body.put("prompt",prompt)
             val raw=if(input.has("image")) vision(server,body,input.getString("image"),result)
                 else ExtensionApi.request(server,"experimental/generate/text",body).getJSONObject("data").getString("text")
@@ -106,7 +117,7 @@ internal object Designer {
             if(start<0 || end<=start) return result.put("error","โมเดลตอบกลับโดยไม่มี JSON ธีม")
             val obj=JSONObject(text.substring(start,end+1))
             val source=obj.optJSONObject("theme") ?: obj.optJSONObject("patch") ?: obj
-            val patch=JSONObject()
+            val patch=if(theme.optString("preset")=="winter") decorations(source) else JSONObject()
             for(k in listOf("accent","bubble","panel","size","radius","gap","speed")) {
                 if(!source.has(k)) continue
                 val value=source.optString(k).trim()
