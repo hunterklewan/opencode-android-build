@@ -28,17 +28,28 @@
   document.head.append(live)
   let saved={}
   window.ocTheme=t=>{saved=t; live.textContent=css(t,'body')}
-  function open(){
+  let current
+  function open(event){
+    const settings=event.currentTarget.closest('.settings')
+    const content=settings?.querySelector('.settings-content')
+    if(!content)return
+    if(current&&!current.root.isConnected)current.close()
     if(document.getElementById('oc-design')) return
-    const root=document.createElement('dialog')
+    const root=document.createElement('section')
     root.id='oc-design'
     root.innerHTML=`<style>
-    #oc-design{width:min(960px,96vw);height:auto;max-height:92vh;margin:auto;padding:18px;overflow:auto;background:#161618;color:#eee;border:1px solid #37373c;border-radius:18px;font:inherit;font-size:14px;color-scheme:dark}
-    #oc-design::backdrop{background:#0009}
+    .settings.oc-designing .settings-content > :not(#oc-design){display:none!important}
+    .settings.oc-designing [data-oc-designer]{background:var(--v2-background-bg-selected,#38383b)}
+    .settings.oc-designing .settings-nav-groups [data-slot="tabs-v2-trigger-wrapper"]:has([data-selected]){background:transparent!important}
+    #oc-design{flex:1 1 0;min-height:0;min-width:0;width:100%;overflow:auto;overscroll-behavior:contain;padding:30px 6px 14px;container-type:inline-size;font:inherit;color:inherit}
+    #oc-design,#oc-design *{box-sizing:border-box}
+    #oc-design .actions{position:sticky;bottom:0;background:var(--v2-background-bg-base,#161618);padding:10px 0;z-index:1}
+    #oc-design .card{color:#eee;color-scheme:dark}
+    #oc-design .line button{font-size:13px}
     #oc-design :is(button,select,textarea){font:inherit;color:inherit;background:#29292e;border:1px solid #393940;border-radius:10px;padding:8px 11px;max-width:100%;cursor:pointer}
     #oc-design .primary{background:#a6cdff;color:#0f2542;font-weight:600}
     #oc-design .line{display:flex;gap:8px;align-items:center;justify-content:space-between;flex-wrap:wrap}
-    #oc-design .grid{display:grid;grid-template-columns:minmax(0,1fr) 310px;gap:16px;margin:14px 0}
+    #oc-design .grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(282px,44%);gap:12px;margin:14px 0}
     #oc-design .card{padding:14px;border-radius:14px;background:#202023;min-width:0}
     #oc-design .demo{background:#101012;border-radius:12px;padding:16px;line-height:1.65;margin:12px auto}
     #oc-design .demo p{margin:8px 0}
@@ -53,9 +64,9 @@
     #oc-design output{display:block;white-space:pre-wrap;overflow-wrap:anywhere;max-height:120px;overflow:auto;color:#c6ddff;margin:8px 0}
     #oc-design img{width:58px;height:43px;object-fit:cover;border-radius:5px;display:block}
     #oc-design button:disabled{opacity:.45}
-    @media(max-width:720px){#oc-design .grid{grid-template-columns:1fr}#oc-design{padding:10px}#oc-design .demo footer{margin-top:10px}}
+    @container (max-width:590px){#oc-design .grid{grid-template-columns:1fr}#oc-design .demo footer{margin-top:10px}}
     </style>
-    <div class=line><strong>✧　AI Designer　/　หน้าแชท</strong><button id=leave>ปิด ×</button></div>
+    <div class=line><strong>✧　AI Designer　/　หน้าแชท</strong><button id=leave>กลับ</button></div>
     <div class=grid><div class=card>
     <div class=line><b>ตัวอย่างสด</b><button id=compare>ดูแบบเดิม</button><button id=play>เล่นอีกครั้ง</button></div>
     <div class=demo><b>◫　โปรเจกต์ของฉัน</b><div dir=auto data-slot=user-message-text>ช่วยตรวจฉากเปิดเกมให้หน่อย</div>
@@ -69,8 +80,10 @@
     <div class=line><button id=models>โหลดโมเดล</button><button id=ask class=primary>ลองปรับ ↗</button></div>
     <p style="margin:14px 0 4px"><b>เลือกสิ่งที่จะใช้</b></p><div id=options></div>
     <small>ตั้งเวลา 0 เพื่อปิดเอฟเฟกต์ · AI ใช้โควตาโมเดล</small></div></div>
-    <div class=line><button id=undo>ย้อนกลับ</button><button id=reset>ค่าเริ่มต้น</button><button id=save class=primary>ยืนยันใช้ธีม</button></div>`
-    document.body.append(root)
+    <div class="line actions"><button id=undo>ย้อนกลับ</button><button id=reset>ค่าเริ่มต้น</button><button id=save class=primary>ยืนยันใช้ธีม</button></div>`
+    content.append(root)
+    settings.classList.add('oc-designing')
+    root.setAttribute('aria-label','AI Designer')
     const $=s=>root.querySelector(s),preview=document.createElement('style')
     root.append(preview)
     const history=[],images=[],models=$('select'),msg=$('output')
@@ -169,10 +182,28 @@
     $('#play').onclick=()=>{preview.textContent='';void $('.demo').offsetWidth;paint()}
     $('#undo').onclick=()=>{draft=history.pop()||{...saved};original=false;render()}
     $('#reset').onclick=()=>{snapshot();draft={};render()}
-    $('#leave').onclick=()=>root.close()
-    root.oncancel=e=>{if(pending?.action==='save')e.preventDefault()}
-    root.onclose=()=>{clearTimeout(timer);delete window.ocDesignInput;delete window.ocDesignResult;root.remove()}
-    render();root.showModal()
+    function navigate(e){
+      if(!root.contains(e.target)&&!e.target.closest('[data-oc-designer]'))close()
+    }
+    function close(){
+      clearTimeout(timer)
+      settings.removeEventListener('click',navigate,true)
+      settings.classList.remove('oc-designing')
+      delete window.ocDesignInput
+      if(pending?.action!=='save')delete window.ocDesignResult
+      else {
+        const ticket=pending.ticket
+        window.ocDesignResult=(id,res)=>{
+          if(id===ticket&&res.saved)window.ocTheme(res.saved)
+        }
+      }
+      root.remove()
+      current=null
+    }
+    current={root,close}
+    settings.addEventListener('click',navigate,true)
+    $('#leave').onclick=close
+    render()
   }
   function mount(){
     for(const parent of document.querySelectorAll('.settings-nav-groups,.settings-mobile-nav')){
@@ -185,6 +216,7 @@
   }
   mount()
   new MutationObserver(records=>{
+    if(current&&!current.root.isConnected)current.close()
     if(records.some(r=>Array.from(r.addedNodes).some(n=>n.nodeType===1&&
       (n.matches('.settings-nav-groups,.settings-nav-group,.settings-mobile-nav')||n.querySelector('.settings-nav-group,.settings-mobile-nav')))))mount()
   }).observe(document.body,{childList:true,subtree:true})

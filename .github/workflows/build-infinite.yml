@@ -21,6 +21,8 @@ jobs:
     timeout-minutes: 35
     steps:
       - uses: actions/checkout@v4
+      - name: Verify inline designer layout in Chrome
+        run: python3 ci/test-designer.py
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -217,6 +219,9 @@ jobs:
 
           ---
 
+          ## tools.11.18
+          AI Designer เปิดในแผงขวาของหน้าตั้งค่า เลือกหมวดอื่นทางซ้ายได้ทันที แผงแคบจะเรียงพรีวิวและเครื่องมือในแนวตั้ง
+
           ## tools.11.17
           ตั้งค่าหลัก → AI Designer ปรับหน้าแชท ดูตัวอย่างและยืนยันได้ เลือกโมเดลผ่านปุ่มโหลดโมเดล แนบภาพเพื่อดึงชุดสีในเครื่อง ส่งเฉพาะคำสั่ง ค่าธีมและชุดสีไปยังโมเดล คำขอ AI ใช้โควตาตามผู้ให้บริการ
 
@@ -311,7 +316,7 @@ jobs:
           EOF
           apk_url="https://github.com/$GITHUB_REPOSITORY/releases/download/tools-$GITHUB_RUN_ID/OpenCode-Infinite-Tools-arm64.apk"
           sed -i "s|@APK_URL@|$apk_url|g" "$notes"
-          gh release create "tools-$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest --title "OpenCode Infinite tools.11.17 · AI Designer" --notes-file "$notes" OpenCode-Infinite-Tools-arm64.apk OpenCode-Infinite-Tools-arm64.apk.sha256
+          gh release create "tools-$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest --title "OpenCode Infinite tools.11.18 · AI Designer in Settings" --notes-file "$notes" OpenCode-Infinite-Tools-arm64.apk OpenCode-Infinite-Tools-arm64.apk.sha256
   blender:
     if: inputs.blender
     runs-on: ubuntu-latest
