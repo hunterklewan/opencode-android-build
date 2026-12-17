@@ -509,18 +509,12 @@ private fun App(controller: InfiniteController) {
                         val id=url.lastPathSegment.orEmpty()
                         if(request.hasGesture() && id.matches(Regex("[a-zA-Z0-9-]{8,64}")) &&
                             WebRoutes.isServerPage(view.url.orEmpty(), ServerManager.currentPort())) {
-                            openChatFile(context,url.getQueryParameter("path").orEmpty(),url.getQueryParameter("dir").orEmpty(),view.url.orEmpty()) { file ->
+                            openInlineMedia(context,url.getQueryParameter("path").orEmpty(),url.getQueryParameter("dir").orEmpty(),view.url.orEmpty()) { file ->
                                 if(viewAlive.get() && WebRoutes.isServerPage(view.url.orEmpty(),ServerManager.currentPort())) {
                                     val src=videoStream.grant(file)
                                     view.evaluateJavascript("window.ocPlayVideo?.('$id','$src')",null)
                                 }
                             }
-                        }
-                        return true
-                    }
-                    if (url.scheme == "opencode-file") {
-                        if (request.hasGesture() && WebRoutes.isServerPage(view.url.orEmpty(), ServerManager.currentPort())) {
-                            openChatFile(context, url.getQueryParameter("path").orEmpty(), url.getQueryParameter("dir").orEmpty(),view.url.orEmpty())
                         }
                         return true
                     }

@@ -213,6 +213,9 @@ jobs:
 
           ---
 
+          ## tools.11.14
+          แตะชื่อไฟล์ในแชทเพื่อเปิดแท็บไฟล์เดิมของ OpenCode ในโปรเจกต์ เลิกค้นหาทั้งเครื่องและเปิดกล่องตัวอย่าง Android แยก ปุ่ม ▶ ยังเล่นในแชท
+
           ## tools.11.13
           ถอดระบบถามทุกแชตเพื่อสรุปไฟล์ชั่วคราวออกแล้ว เก็บไมค์ในช่องแชต แผงดูไฟล์ และการนำเข้าส่วนขยายไว้
 
@@ -295,7 +298,7 @@ jobs:
           EOF
           apk_url="https://github.com/$GITHUB_REPOSITORY/releases/download/tools-$GITHUB_RUN_ID/OpenCode-Infinite-Tools-arm64.apk"
           sed -i "s|@APK_URL@|$apk_url|g" "$notes"
-          gh release create "tools-$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest --title "OpenCode Infinite tools.11.13 · Compact voice and file previews" --notes-file "$notes" OpenCode-Infinite-Tools-arm64.apk OpenCode-Infinite-Tools-arm64.apk.sha256
+          gh release create "tools-$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest --title "OpenCode Infinite tools.11.14 · Chat links in workspace tabs" --notes-file "$notes" OpenCode-Infinite-Tools-arm64.apk OpenCode-Infinite-Tools-arm64.apk.sha256
   blender:
     if: inputs.blender
     runs-on: ubuntu-latest

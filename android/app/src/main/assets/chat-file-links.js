@@ -20,12 +20,8 @@
 
   const markdown = '[data-component="markdown"]';
   const looksLikePath = /^(?:\/(?!\/)|(?:\.\.?\/)?(?:[\p{L}\p{M}\d_.@-]+\/)+)[^\n]+$|^[\p{L}\p{M}\d_@.-]+\.[a-z\d]{1,12}(?::\d+(?::\d+)?)?$/iu;
-  document.addEventListener("click", event => {
-    const link = event.target.closest?.("a[data-oc-file]");
-    if (!link || !event.isTrusted) return;
-    event.stopImmediatePropagation();
-  }, true);
-
+  // Let the session Markdown handler open links in its existing file pane.
+  const shorthand = /[^/]\.{2,}\d+(?:$|\s)/;
   const types = {};
   for (const [name, exts] of Object.entries({
     image:"png jpg jpeg gif webp svg bmp heic heif avif ico", godot:"godot gd tscn tres gdshader res scn gdextension",
@@ -54,12 +50,21 @@
     const ext=clean.split(".").pop().toLowerCase();
     link.dataset.ocIcon=types[ext] || (clean.split("/").pop().includes(".") ? "document":"folder");
     link.dataset.ocFile = "";
-    link.href = "opencode-file://open?path=" + encodeURIComponent(path) + "&dir=" + encodeURIComponent(projectDirectory());
+    link.dataset.localLink = path;
+    link.dataset.ocDir = projectDirectory();
+    link.setAttribute("role","link");
+    link.tabIndex = 0;
+    link.removeAttribute("href");
     link.removeAttribute("target");
   }
 
   function update(region) {
-    for (const link of region.querySelectorAll("a[href]:not([data-oc-file])")) {
+    for (const link of region.querySelectorAll("a[data-local-link]:not([data-oc-file]), a[href]:not([data-oc-file])")) {
+      if (link.dataset.localLink) {
+        setLink(link,link.dataset.localLink);
+        continue;
+      }
+      if (link.hasAttribute("data-app-link")) continue;
       const href = link.getAttribute("href");
       if (!href) continue;
       if (/^https?:/i.test(href)) {
@@ -76,6 +81,10 @@
     for (const code of region.querySelectorAll("code")) {
       if (code.closest("a, pre")) continue;
       const path = code.textContent.trim();
+      if (shorthand.test(path)) {
+        if (code.dataset.inlineCodeKind==="path") code.removeAttribute("data-inline-code-kind");
+        continue;
+      }
       if (!looksLikePath.test(path) && !path.startsWith("~/") && !path.startsWith("file:///")) continue;
       const link = document.createElement("a");
       setLink(link, path);
@@ -93,6 +102,7 @@
       const fragment = document.createDocumentFragment();
       let offset = 0;
       for (const match of node.data.matchAll(paths)) {
+        if (shorthand.test(match[2])) continue;
         const start = match.index + match[1].length;
         fragment.append(node.data.slice(offset, start));
         const link = document.createElement("a");
@@ -374,19 +384,23 @@
       const target=anchor.querySelector("code") || anchor;
       if(!target.children.length) target.textContent=name;
     }
-    const start=button("▶","เล่น "+name,()=>{
+    const play=()=>{
       reset();
       const id=crypto.randomUUID();
       pending={id,card,start,name,page:location.href};
       location.href="opencode-video://play/"+id+"?path="+encodeURIComponent(path)+"&dir="+encodeURIComponent(dir);
-    });
+    };
+    const start=button("▶","เล่น "+name,play);
+    if (anchor.hasAttribute("data-oc-marker") && !anchor.dataset.localLink) {
+      anchor.onclick=start.onclick;
+      anchor.onkeydown=e=>{ if(e.key==="Enter") start.onclick(e); };
+    }
     card.append(start);start.className="oc-start";
     anchor.after(card);
   }
   function scan(root) {
     for(const a of root.querySelectorAll('a[data-oc-icon="video"],a[data-oc-icon="audio"]')) {
-      const url=new URL(a.href);
-      if(url.protocol==="opencode-file:") mount(a,url.searchParams.get("path")||"",url.searchParams.get("dir")||"");
+      if(a.dataset.localLink) mount(a,a.dataset.localLink,a.dataset.ocDir||"");
     }
     for(const item of root.querySelectorAll('[data-component="tool-part-wrapper"],[data-component="tool-output"]')) {
       if(item.querySelector("[data-oc-marker],.oc-movie")) continue;
@@ -396,7 +410,14 @@
       a.dataset.ocMarker="";a.dataset.ocFile="";
       a.dataset.ocIcon=/\.(mp4|webm|m4v)$/i.test(match[1])?"video":"audio";
       a.textContent=match[1].split("/").pop();
-      a.href="opencode-file://open?path="+encodeURIComponent(match[1]);
+      if(item.closest('[data-component="markdown"]')) {
+        a.dataset.localLink=match[1];
+        a.setAttribute("role","link");
+        a.tabIndex=0;
+      } else {
+        a.setAttribute("role","button");
+        a.tabIndex=0;
+      }
       a.style.color="#69aafa";
       item.append(a);
       mount(a,match[1],"");

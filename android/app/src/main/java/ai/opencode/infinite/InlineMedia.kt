@@ -1,0 +1,58 @@
+package ai.opencode.infinite
+
+import ai.opencode.infinite.runtime.ServerManager
+import android.content.Context
+import android.os.Environment
+import android.widget.*
+import androidx.activity.ComponentActivity
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
+
+internal fun openInlineMedia(context: Context, path: String, directory: String, page:String, video:(File)->Unit) {
+    val activity = context as? ComponentActivity ?: return
+    fun note(message: String) = Toast.makeText(context, message, Toast.LENGTH_LONG).show()
+    activity.lifecycleScope.launch {
+        val shared = Environment.getExternalStorageDirectory().canonicalFile
+        val workspace = ServerManager.workspace(context).canonicalFile
+        val home = File(context.filesDir,"home")
+        val tmp = File(context.filesDir,"usr/tmp")
+        val allowed = listOf(workspace,home,tmp,File(context.cacheDir,"tmp"))
+        fun inside(file:File, root:File) = file.toPath().startsWith(root.toPath())
+        fun permitted(f:File) = allowed.any { inside(f,it) } ||
+            (inside(f,shared) && !inside(f,File(shared,"Android")))
+        fun resolve(name:String):File = when {
+            name.startsWith("~/") -> File(home,name.drop(2))
+            name.startsWith("/sdcard/") -> File(shared,name.drop(8))
+            name.startsWith("/storage/self/primary/") -> File(shared,name.removePrefix("/storage/self/primary/"))
+            name.startsWith("/data/data/${context.packageName}/") ->
+                File(context.applicationInfo.dataDir,name.removePrefix("/data/data/${context.packageName}/"))
+            else -> File(name)
+        }
+        val name=path.trim().replace(Regex("(?:#[Ll][0-9]+(?:-[Ll]?[0-9]+)?|:[0-9]+(?::[0-9]+)?)$"),"")
+        if(name.isEmpty() || name.contains('\u0000')) return@launch note("พาธไม่ถูกต้อง")
+        val file=withContext(Dispatchers.IO) {
+            runCatching {
+                val names=listOf(name,name.replace(Regex("[\\u200B\\uFEFF]"),"").replace(Regex("\\s*/\\s*"),"/").trim()).distinct()
+                val roots=mutableListOf(directory)
+                if(!resolve(name).isAbsolute) {
+                    val id=Regex("/session/([a-zA-Z0-9_-]+)").find(page)?.groupValues?.get(1)
+                    if(id!=null) runCatching {
+                        val data=ai.opencode.infinite.runtime.AgentWatch.get(ServerManager.state.value,"session/$id").getJSONObject("data")
+                        roots.add(0,data.optJSONObject("location")?.optString("directory").orEmpty().ifBlank { data.optString("directory") })
+                    }
+                }
+                roots.add(workspace.path)
+                val options=roots.distinct().map { resolve(it) }.filter { it.isAbsolute && permitted(it.canonicalFile) }
+                    .flatMap { root -> names.map { n -> resolve(n).takeIf { it.isAbsolute } ?: File(root,n) } }
+                    .map { it.canonicalFile }.filter { permitted(it) }
+                options.firstOrNull { it.exists() } ?: options.lastOrNull()
+            }.getOrNull()
+        } ?: return@launch note("อ่านพาธไม่ได้หรืออยู่นอกพื้นที่ที่เปิดได้ · $name")
+        if(!file.isFile || !file.canRead()) return@launch note("เปิดสื่อไม่ได้ ตรวจพาธไฟล์ในโปรเจกต์")
+        if(playbackMime(file.extension)==null) return@launch note("ไม่รองรับไฟล์เสียงหรือวิดีโอชนิดนี้")
+        if(!activity.isFinishing && !activity.isDestroyed) video(file)
+    }
+}
