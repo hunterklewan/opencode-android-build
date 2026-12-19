@@ -15,6 +15,9 @@ serde_json = "1"
 tokio = { version = "1", features = ["rt-multi-thread"] }
 jni = "0.21"
 
+# Enable SOCKS on the same reqwest used by infinite-core's Android curl replacement.
+reqwest = { version = "0.12", default-features = false, features = ["blocking", "rustls-tls", "socks"] }
+
 [profile.release]
 opt-level = "s"
 lto = true

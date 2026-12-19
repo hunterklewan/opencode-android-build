@@ -131,6 +131,20 @@ jobs:
           stat -c 'Rust helper size %s' "$assist"
           grep -F 'PROTOCOL_VERSION: u32 = 9' web/packages/process-daemon/src/protocol.rs
           bash -n android/app/src/main/assets/oc-check
+      - name: Build standalone Tor diagnostic for ARM64
+        run: |
+          export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$ANDROID_HOME/ndk/27.3.13750724/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android26-clang"
+          export CC_aarch64_linux_android="$CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER"
+          export AR_aarch64_linux_android="$(dirname "$CC_aarch64_linux_android")/llvm-ar"
+          export CXX_aarch64_linux_android="$CC_aarch64_linux_android++"
+          export RUSTFLAGS="-C link-arg=-Wl,-z,max-page-size=16384"
+          CARGO_PROFILE_RELEASE_LTO=thin CARGO_PROFILE_RELEASE_CODEGEN_UNITS=8 cargo build --example tor_check --locked --release --target aarch64-linux-android --manifest-path android/engine-jni/Cargo.toml
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tor-check-arm64
+          path: android/engine-jni/target/aarch64-linux-android/release/examples/tor_check
+          retention-days: 1
+          if-no-files-found: error
       - name: บิลด์ APK
         working-directory: android
         run: bash gradlew :app:testDebugUnitTest --tests ai.opencode.infinite.runtime.RecoveryPolicyTest :app:assembleRelease -Parm64Only --console=plain
@@ -253,6 +267,9 @@ jobs:
           ติดตั้งทับแอปเดิมได้เลย **ไม่ต้องถอน** เพราะเซ็นด้วยคีย์เดิม
 
           ---
+
+          ## tools.11.33
+          - เปิด SOCKS5h ในตัวตรวจ HTTPS ของ Android และตรวจทางออกจริงเมื่อกลับมาใช้ Tor ที่เปิดอยู่
 
           ## tools.11.32
           - ใช้วงรอคิวจาก GitLab v2.67.0 และแสดงเหตุผลเมื่อ Auto จบรอบก่อนครบ Attempts
@@ -399,7 +416,7 @@ jobs:
           EOF
           apk_url="https://github.com/$GITHUB_REPOSITORY/releases/download/tools-$GITHUB_RUN_ID/OpenCode-Infinite-Tools-arm64.apk"
           sed -i "s|@APK_URL@|$apk_url|g" "$notes"
-          gh release create "tools-$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest --title "OpenCode Infinite tools.11.32 · Retry diagnostics" --notes-file "$notes" OpenCode-Infinite-Tools-arm64.apk OpenCode-Infinite-Tools-arm64.apk.sha256
+          gh release create "tools-$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest --title "OpenCode Infinite tools.11.33 · Android Tor" --notes-file "$notes" OpenCode-Infinite-Tools-arm64.apk OpenCode-Infinite-Tools-arm64.apk.sha256
   blender:
     if: inputs.blender
     runs-on: ubuntu-latest

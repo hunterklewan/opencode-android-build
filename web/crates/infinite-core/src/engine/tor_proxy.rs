@@ -138,22 +138,8 @@ pub(super) async fn start_tor() -> Value {
             },
             None => true,
         });
-    if !need_spawn {
-        // Warm Tor: the daemon survived the switch away and its SOCKS port answers. Coming back
-        // costs a connect() instead of another bootstrap, so there is no reason to probe the
-        // network again to say "active".
-        let warm = tokio::net::TcpStream::connect(("127.0.0.1", TOR_SOCKS))
-            .await
-            .is_ok();
-        if warm {
-            let ip = st()
-                .lock()
-                .ok()
-                .and_then(|g| g.known.get("TOR").cloned())
-                .unwrap_or_default();
-            return serde_json::json!({ "ok": true, "ip": ip, "message": "Tor active", "cached": true });
-        }
-    }
+    // A listening SOCKS port alone does not establish that the network is reachable.
+    // Reuse the child, but verify an HTTPS exit through it just like a cold start.
     if need_spawn {
         // A `tor.exe` from an earlier run (or from a harness) can still hold the SOCKS port. Our own
         // Tor would exit on bind and "Tor active" would then come from a process this app does not
