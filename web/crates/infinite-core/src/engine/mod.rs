@@ -1853,6 +1853,7 @@ pub(crate) async fn rotate_until_answer(max_tries: i64) -> Result<Value, String>
         return Ok(stopped_value(load_saved().mode));
     }
     let mut tries = 1;
+    let mut watch_reason = None;
     // Rotations or probes that failed in a row. Under Auto, two of them hand over to the next route
     // instead of spending every attempt on a route that is down.
     let mut fails = i64::from(state == "failed");
@@ -1884,6 +1885,7 @@ pub(crate) async fn rotate_until_answer(max_tries: i64) -> Result<Value, String>
         }
         if route_is_spent(fails, limit_streak, load_saved().auto_route) {
             if !forever {
+                watch_reason = Some(if fails >= 2 { "route_failed" } else { "route_limit" });
                 break;
             }
             if let Some(next) = auto_next(&command).await {
@@ -1923,6 +1925,7 @@ pub(crate) async fn rotate_until_answer(max_tries: i64) -> Result<Value, String>
             let _guard = switch_lock().lock().await;
             let current = load_saved().mode;
             if current.is_empty() || current == "NONE" {
+                watch_reason = Some("none");
                 break;
             }
             let rotated = rotate_cancellable(current.clone(), Some(cancel_at))
@@ -1996,6 +1999,9 @@ pub(crate) async fn rotate_until_answer(max_tries: i64) -> Result<Value, String>
     }
     net["checked"] = Value::Bool(true);
     net["tries"] = Value::from(tries as u64);
+    if let Some(reason) = watch_reason {
+        net["watchReason"] = Value::from(reason);
+    }
     let label = net["message"].as_str().unwrap_or_default().to_string();
     // Lantern often hands back the same exit: "new address" would be a lie the person can check.
     let same_ip = old_ip.is_some() && net["ip"].as_str() == old_ip.as_deref();

@@ -254,6 +254,9 @@ jobs:
 
           ---
 
+          ## tools.11.32
+          - ใช้วงรอคิวจาก GitLab v2.67.0 และแสดงเหตุผลเมื่อ Auto จบรอบก่อนครบ Attempts
+
           ## tools.11.31
           - คืนการตรวจเครือข่าย Rust ทุก 15 วินาที เพิ่มสถานะรอบลองใหม่และบันทึกสถานะหน้าจอใน Diagnostics
 
@@ -396,7 +399,7 @@ jobs:
           EOF
           apk_url="https://github.com/$GITHUB_REPOSITORY/releases/download/tools-$GITHUB_RUN_ID/OpenCode-Infinite-Tools-arm64.apk"
           sed -i "s|@APK_URL@|$apk_url|g" "$notes"
-          gh release create "tools-$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest --title "OpenCode Infinite tools.11.31 · Connection watchdog" --notes-file "$notes" OpenCode-Infinite-Tools-arm64.apk OpenCode-Infinite-Tools-arm64.apk.sha256
+          gh release create "tools-$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest --title "OpenCode Infinite tools.11.32 · Retry diagnostics" --notes-file "$notes" OpenCode-Infinite-Tools-arm64.apk OpenCode-Infinite-Tools-arm64.apk.sha256
   blender:
     if: inputs.blender
     runs-on: ubuntu-latest
