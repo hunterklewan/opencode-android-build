@@ -110,6 +110,10 @@ jobs:
           rustup target add aarch64-linux-android
           cargo test --manifest-path android/assist/Cargo.toml
           export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$ANDROID_HOME/ndk/27.3.13750724/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android26-clang"
+          export CC_aarch64_linux_android="$CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER"
+          export AR_aarch64_linux_android="$(dirname "$CC_aarch64_linux_android")/llvm-ar"
+          export CXX_aarch64_linux_android="$CC_aarch64_linux_android++"
+          test -x "$CC_aarch64_linux_android" && test -x "$AR_aarch64_linux_android"
           export CARGO_PROFILE_RELEASE_LTO=fat CARGO_PROFILE_RELEASE_CODEGEN_UNITS=1
           export RUSTFLAGS="-C link-arg=-Wl,-z,max-page-size=16384"
           CARGO_PROFILE_RELEASE_LTO=thin CARGO_PROFILE_RELEASE_CODEGEN_UNITS=8 cargo build --locked --release --target aarch64-linux-android --manifest-path android/engine-jni/Cargo.toml
