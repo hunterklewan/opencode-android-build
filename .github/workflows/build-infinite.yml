@@ -254,6 +254,10 @@ jobs:
 
           ---
 
+          ## tools.11.29
+          - Agent Watchdog ปิด Job ที่จบแล้วแบบรายตัวหรือทั้งหมด บังคับหยุดพร้อมยืนยัน
+          - เปิดปิดการจัดการอัตโนมัติและการส่งผลให้ Boss แยกกัน ค่าเริ่มต้นปิดทั้งคู่
+
           ## tools.11.28
           - พักลงทะเบียน WARP เมื่อ Cloudflare ตอบ 429 ลดการตรวจซ้ำใน Auto และใช้ WARP Plus หลัง Tor
           - ลดการคัดลอกข้อมูลเหตุการณ์แชท และแสดงคำเตือนเมื่อพบข้อความโควตาจากผู้ให้บริการ
@@ -386,7 +390,7 @@ jobs:
           EOF
           apk_url="https://github.com/$GITHUB_REPOSITORY/releases/download/tools-$GITHUB_RUN_ID/OpenCode-Infinite-Tools-arm64.apk"
           sed -i "s|@APK_URL@|$apk_url|g" "$notes"
-          gh release create "tools-$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest --title "OpenCode Infinite tools.11.28 · Android network recovery" --notes-file "$notes" OpenCode-Infinite-Tools-arm64.apk OpenCode-Infinite-Tools-arm64.apk.sha256
+          gh release create "tools-$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest --title "OpenCode Infinite tools.11.29 · Agent Watchdog" --notes-file "$notes" OpenCode-Infinite-Tools-arm64.apk OpenCode-Infinite-Tools-arm64.apk.sha256
   blender:
     if: inputs.blender
     runs-on: ubuntu-latest

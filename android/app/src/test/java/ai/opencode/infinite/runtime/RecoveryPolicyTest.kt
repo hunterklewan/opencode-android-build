@@ -4,6 +4,14 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class RecoveryPolicyTest {
+    @Test fun closeOnlySelectedOrEligibleJobs() {
+        assertFalse(shouldClose(true,false,true,true))
+        assertTrue(shouldClose(true,true,false,false))
+        assertFalse(shouldClose(false,true,false,true))
+        assertFalse(shouldClose(false,false,true,false))
+        assertTrue(shouldClose(false,false,true,true))
+        assertTrue(shouldClose(false,true,true,false))
+    }
     @Test fun onlyStableSuccessfulIdleChild() {
         fun ok(child:Boolean=true,active:Boolean=false,busy:Boolean=false,retry:Boolean=false,
             outcome:String="succeeded",created:Long=101L,samples:Int=2,elapsed:Long=60000L) =

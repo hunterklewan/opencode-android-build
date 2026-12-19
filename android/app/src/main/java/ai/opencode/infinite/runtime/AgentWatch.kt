@@ -11,7 +11,7 @@ import java.net.HttpURLConnection
 import java.net.URL
 
 internal data class AgentRow(val id:String, val label:String, val status:String,
-    val alert:Boolean=false, val retryAt:Long=0, val answer:String="", val recoverable:Boolean=false)
+    val alert:Boolean=false, val retryAt:Long=0, val answer:String="", val recoverable:Boolean=false, val target:WatchTarget?=null)
 internal data class WatchState(val rows:List<AgentRow> = emptyList(), val note:String="กำลังรอเซิร์ฟเวอร์",
     val checked:Long=0, val busy:Boolean=false)
 
@@ -21,13 +21,16 @@ internal object AgentWatch {
     val lastAction = MutableStateFlow("")
     private val attempts = mutableSetOf<String>()
     val expanded = MutableStateFlow(false)
-    private val signal = Channel<String>(Channel.CONFLATED)
-    fun refresh(id:String="") { signal.trySend(id) }
+    private val signal = Channel<WatchCommand>(Channel.UNLIMITED)
+    fun refresh(id:String="") { signal.trySend(WatchCommand(id)) }
     fun select(ctx:Context, value:String) {
         ctx.getSharedPreferences("watch",0).edit().putString("mode",value).apply()
         mode.value=value
         state.value=WatchState()
         refresh()
+    }
+    fun execute(targets:List<WatchTarget>,force:Boolean) {
+        signal.trySend(WatchCommand(targets=targets,force=force))
     }
     private data class Seen(val key:String,val since:Long,val count:Int)
     suspend fun run(ctx:Context, notify:(Int)->Unit) {
@@ -36,7 +39,7 @@ internal object AgentWatch {
         val seen=mutableMapOf<String,Seen>()
         var generation=-1
         var alerts=0
-        var requested=""
+        var command=WatchCommand()
         while(currentCoroutineContext().isActive) {
             val server=ServerManager.state.value
             val selected=mode.value
@@ -48,7 +51,7 @@ internal object AgentWatch {
             if (selected!="Off" && server.running) {
                 state.value=state.value.copy(busy=true)
                 val result=try {
-                    scan(server,seen,selected,requested,prefs)
+                    scan(server,seen,selected,command,prefs)
                 } catch(e:CancellationException) { throw e }
                 catch(_:Exception) {
                     seen.clear()
@@ -61,8 +64,8 @@ internal object AgentWatch {
                 alerts=count
                 runCatching { notify(count) }
             }
-            requested=if(selected=="Off") signal.receive() else
-                withTimeoutOrNull(if(server.running) 60000L else 5000L) { signal.receive() } ?: ""
+            command=if(selected=="Off") signal.receive() else
+                withTimeoutOrNull(if(server.running) 60000L else 5000L) { signal.receive() } ?: WatchCommand()
         }
     }
 
@@ -126,7 +129,7 @@ internal object AgentWatch {
         } finally { c.disconnect() }
     }
 
-    private suspend fun scan(server:ServerState,seen:MutableMap<String,Seen>,selected:String,requested:String,prefs:android.content.SharedPreferences):WatchState {
+    private suspend fun scan(server:ServerState,seen:MutableMap<String,Seen>,selected:String,command:WatchCommand,prefs:android.content.SharedPreferences):WatchState {
         val jobs=get(server,"experimental/job?status=running").getJSONArray("data").items()
         val active=get(server,"session/active").getJSONObject("data")
         val children=jobs.filter { it.optString("kind")=="subagent" }.associateBy { it.getString("childSessionID") }
@@ -165,7 +168,8 @@ internal object AgentWatch {
         val rows=ids.map { id ->
             currentCoroutineContext().ensureActive()
             val job=children[id]
-            val label=(job?.optString("agent") ?: "Session")+" · "+id.takeLast(8)
+            val label=(job?.optString("agent") ?: "Session")+" · "+id.takeLast(8)+
+                (job?.optString("description")?.take(60)?.let { " · $it" } ?: "")
             val background=jobs.any { it.optString("sessionID")==id }
             try {
                 val msg=get(server,"session/$id/message?limit=1&order=desc").getJSONArray("data").getJSONObject(0)
@@ -199,7 +203,7 @@ internal object AgentWatch {
                     confirmed -> "จบแล้ว แต่ Job ยังแสดงว่าทำงาน"
                     else -> "รอตรวจสถานะอีกครั้ง"
                 }
-                val answer=if(confirmed && (selected=="Auto Recovery" || requested==id)) {
+                val answer=if(confirmed && (selected=="Auto Recovery" || command.read==id)) {
                     runCatching {
                         val last=get(server,"session/$id/message?limit=2&order=desc").getJSONArray("data")
                         val a=last.getJSONObject(1)
@@ -209,12 +213,36 @@ internal object AgentWatch {
                             .joinToString("\n") { it.optString("text") }.take(4000).ifBlank { "ไม่มีข้อความสรุป" }
                     }.getOrDefault("ดึงข้อความไม่ได้ กรุณาเปิดแชตงานลูก")
                 } else ""
-                AgentRow(id,label,status+" · ข้อมูลล่าสุดไม่เปลี่ยน $minutes นาที",warning,at,answer,confirmed)
+                AgentRow(id,label,status+" · ข้อมูลล่าสุดไม่เปลี่ยน $minutes นาที",warning,at,answer,confirmed,
+                    WatchTarget(server.generation,id,job?.getString("id"),started,msg.getString("id"),
+                        job?.getString("sessionID"),created))
             } catch(_:Exception) {
                 seen.remove(id)
                 AgentRow(id,label,"ข้อมูลไม่ครบ ยังสรุปไม่ได้")
             }
         }
+        val auto=selected=="Auto Recovery" && prefs.getBoolean("cleanup",false)
+        val chosen=rows.filter { row ->
+            val target=row.target ?: return@filter false
+            val manual=target in command.targets
+            shouldClose(command.force,manual,row.recoverable,auto)
+        }
+        val results=mutableListOf<String>()
+        for(row in chosen) {
+            currentCoroutineContext().ensureActive()
+            val target=checkNotNull(row.target)
+            val manual=target in command.targets
+            if(mode.value!=selected || (!manual && !prefs.getBoolean("cleanup",false))) break
+            val result=try {
+                WatchActions.apply(server,target,command.force,prefs,selected,manual)
+            } catch(e:CancellationException) { throw e }
+              catch(_:Exception) { "ยังยืนยันผลไม่ได้ ตรวจอีกครั้ง" }
+            results.add(row.label+" · "+result)
+        }
+        if(results.isNotEmpty()) {
+            lastAction.value=results.joinToString("\n")
+            if(command.targets.isNotEmpty() || results.any { it.contains("ปิดแล้ว") || it.contains("ปิด Job แล้ว") }) refresh()
+        } else if(command.targets.isNotEmpty()) lastAction.value="สถานะเปลี่ยนแล้ว ข้ามคำสั่ง"
         return WatchState(shellRows+rows,"เซสชัน ${rows.size} · Shell เบื้องหลัง ${shellRows.size}",System.currentTimeMillis())
     }
 }

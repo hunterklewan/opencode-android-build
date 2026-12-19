@@ -20,3 +20,6 @@ internal fun disposableCandidate(path:String):Boolean {
     return temp && !file.startsWith('.') && file.substringAfterLast('.') in
         setOf("tmp","temp","part","pyc","log","png","jpg","webp","exr")
 }
+
+internal fun shouldClose(force:Boolean,selected:Boolean,finished:Boolean,auto:Boolean):Boolean =
+    if(force) selected else finished && (selected || auto)

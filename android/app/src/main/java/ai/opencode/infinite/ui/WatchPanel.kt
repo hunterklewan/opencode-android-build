@@ -1,6 +1,7 @@
 package ai.opencode.infinite.ui
 
 import ai.opencode.infinite.runtime.AgentWatch
+import ai.opencode.infinite.runtime.AgentRow
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.*
@@ -32,11 +33,38 @@ internal fun WatchPanel() {
     }
     Text(when(mode) {
         "Safe" -> "แจ้งเตือนเมื่อสถานะขัดกันหรือข้อมูลไม่เปลี่ยน 10 นาที"
-        "Auto Recovery" -> "ดึงคำตอบที่จบสำเร็จมาแสดงที่นี่ ไม่ส่งกลับแชตหลักอัตโนมัติ"
+        "Auto Recovery" -> "ตรวจผลที่จบสำเร็จและตั้งค่าปิดงานค้างด้านล่าง"
         else -> "หยุดตรวจงาน"
     },color=Pal.muted)
     if(mode=="Off") return
     if(mode=="Auto Recovery") GodotSettings() else Text("เลือก Auto Recovery เพื่อตั้งเวลาหยุด Godot",color=Pal.muted)
+    val prefs=remember { ctx.getSharedPreferences("watch",0) }
+    var cleanup by remember { mutableStateOf(prefs.getBoolean("cleanup",false)) }
+    var notify by remember { mutableStateOf(prefs.getBoolean("notifyBoss",false)) }
+    var stop by remember { mutableStateOf<AgentRow?>(null) }
+    val finished=view.rows.filter { it.recoverable }.mapNotNull { it.target }
+    if(mode=="Auto Recovery") {
+        TextButton(onClick={ cleanup=!cleanup; prefs.edit().putBoolean("cleanup",cleanup).apply(); AgentWatch.refresh() }) {
+            Text("ปิด Job ค้างอัตโนมัติ · "+if(cleanup) "เปิด" else "ปิด")
+        }
+    }
+    Text("เฉพาะงานลูกที่สำเร็จและนิ่งอย่างน้อย 1 นาที ระบบจะยกเลิก Job ที่ค้าง เก็บแชทและผลเดิมไว้",color=Pal.muted)
+    TextButton(onClick={ notify=!notify; prefs.edit().putBoolean("notifyBoss",notify).apply() }) {
+        Text("ส่งผลให้ Boss ที่ว่างหลังปิดงาน · "+if(notify) "เปิด" else "ปิด")
+    }
+    if(notify) Text("ส่งคำตอบสูงสุด 4,000 ตัวอักษรเข้าแชทหลัก อาจใช้โควต้าและเริ่มทำงานต่อ",color=Pal.warning)
+    ActionButton("ปิดงานที่จบแล้วทั้งหมด (${finished.size})",enabled=!view.busy && finished.isNotEmpty()) {
+        AgentWatch.execute(finished,false)
+    }
+    stop?.let { row ->
+        AlertDialog(onDismissRequest={stop=null},title={Text("บังคับหยุดงานนี้?")},
+            text={Text(row.label+"\n"+row.id+"\nงานที่ทำอยู่จะถูกขัดจังหวะ ประวัติแชทยังอยู่")},
+            confirmButton={TextButton(onClick={
+                row.target?.let { AgentWatch.execute(listOf(it),true) }
+                stop=null
+            }) { Text("ยืนยันหยุด") }},
+            dismissButton={TextButton(onClick={stop=null}) { Text("กลับ") }})
+    }
     val action by AgentWatch.lastAction.collectAsState()
     if(action.isNotBlank()) Text(action,color=Pal.accent)
     Text("Shell เงียบ 10 นาที หรือรัน 30 นาทีขณะเจ้าของ Idle จะเตือนให้ตรวจ งานอาจยังปกติ",color=Pal.muted)
@@ -53,6 +81,12 @@ internal fun WatchPanel() {
         val remaining=((row.retryAt-now+999)/1000).coerceAtLeast(0)
         val timer=if(row.retryAt>0) " · ${remaining/60}m ${remaining%60}s" else ""
         SelectionContainer { Text(row.status+timer,color=if(row.alert || row.retryAt>0) Pal.warning else Pal.muted) }
+        row.target?.let { target ->
+            Row {
+                if(row.recoverable) TextButton(enabled=!view.busy,onClick={AgentWatch.execute(listOf(target),false)}) { Text("ปิดงานที่จบแล้ว") }
+                TextButton(enabled=!view.busy,onClick={stop=row}) { Text("บังคับหยุด",color=Pal.warning) }
+            }
+        }
         if(row.answer.isNotEmpty()) SelectionContainer { Text(row.answer,color=Pal.text) }
         else if(row.recoverable) TextButton(onClick={ AgentWatch.refresh(row.id) }) { Text("ดึงผลล่าสุดมาอ่าน") }
     }
