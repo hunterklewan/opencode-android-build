@@ -575,16 +575,16 @@ private fun compact(value: Long): String = when {
 private fun SettingsSheet(ui: InfiniteUi, controller: InfiniteController, onRequestStorage: () -> Unit) {
     val opts = ui.options
     val context = LocalContext.current
-    var country by remember(ui.settingsSaveRevision) { mutableStateOf(opts.optString("country")) }
-    var attempts by remember(ui.settingsSaveRevision) { mutableStateOf(opts.optInt("attempts", 20).toString()) }
-    var rotateUrl by remember(ui.settingsSaveRevision) { mutableStateOf(opts.optString("rotateUrl")) }
-    var socks by remember(ui.settingsSaveRevision) { mutableStateOf(opts.optString("socks")) }
-    var vpnLocations by remember(ui.settingsSaveRevision) { mutableStateOf(opts.optString("vpnLocations")) }
-    var fast by remember(ui.settingsSaveRevision) { mutableStateOf(opts.optBoolean("fast")) }
-    var rotateForever by remember(ui.settingsSaveRevision) { mutableStateOf(opts.optBoolean("rotateForever")) }
-    var autoResumeGoal by remember(ui.settingsSaveRevision) { mutableStateOf(opts.optBoolean("autoResumeGoal")) }
-    var allowDirect by remember(ui.settingsSaveRevision) { mutableStateOf(opts.optBoolean("allowDirect", false)) }
-    var warpEngine by remember(ui.settingsSaveRevision) { mutableStateOf(opts.optString("warpEngine", "auto")) }
+    var country by remember(ui.settingsSaveRevision, ui.booted, opts.has("attempts")) { mutableStateOf(opts.optString("country")) }
+    var attempts by remember(ui.settingsSaveRevision, ui.booted, opts.has("attempts")) { mutableStateOf(opts.optInt("attempts", 20).toString()) }
+    var rotateUrl by remember(ui.settingsSaveRevision, ui.booted, opts.has("attempts")) { mutableStateOf(opts.optString("rotateUrl")) }
+    var socks by remember(ui.settingsSaveRevision, ui.booted, opts.has("attempts")) { mutableStateOf(opts.optString("socks")) }
+    var vpnLocations by remember(ui.settingsSaveRevision, ui.booted, opts.has("attempts")) { mutableStateOf(opts.optString("vpnLocations")) }
+    var fast by remember(ui.settingsSaveRevision, ui.booted, opts.has("attempts")) { mutableStateOf(opts.optBoolean("fast")) }
+    var rotateForever by remember(ui.settingsSaveRevision, ui.booted, opts.has("attempts")) { mutableStateOf(opts.optBoolean("rotateForever")) }
+    var autoResumeGoal by remember(ui.settingsSaveRevision, ui.booted, opts.has("attempts")) { mutableStateOf(opts.optBoolean("autoResumeGoal")) }
+    var allowDirect by remember(ui.settingsSaveRevision, ui.booted, opts.has("attempts")) { mutableStateOf(opts.optBoolean("allowDirect", false)) }
+    var warpEngine by remember(ui.settingsSaveRevision, ui.booted, opts.has("attempts")) { mutableStateOf(opts.optString("warpEngine", "auto")) }
 
     val page=settingsPage
     if(page==SettingsPage.Home) SettingsHome()
@@ -593,7 +593,9 @@ private fun SettingsSheet(ui: InfiniteUi, controller: InfiniteController, onRequ
     ExtensionSettings(page==SettingsPage.Extensions)
     VisionSettings(page==SettingsPage.Media)
     if(page==SettingsPage.Tools) DevicePanel(onRequestStorage)
-    if(page==SettingsPage.Network) {
+    if(page==SettingsPage.Network && (!ui.booted || !opts.has("attempts"))) {
+        Text("ยังอ่านการตั้งค่าเครือข่ายไม่ได้ รอให้ระบบพร้อมก่อนบันทึก", color=Pal.muted)
+    } else if(page==SettingsPage.Network) {
         Text("Rotation", color = Pal.text, fontSize = 13.sp, fontWeight = FontWeight.Medium)
         Spacer(Modifier.height(8.dp))
         Text("กด Save เพื่อใช้การตั้งค่า Rotation, WARP และ Advanced", color = Pal.muted, fontSize = 11.sp)
@@ -641,20 +643,17 @@ private fun SettingsSheet(ui: InfiniteUi, controller: InfiniteController, onRequ
                     ui.saved == "settings" -> "Saved"
                     else -> "Save"
                 },
-                enabled = ui.saving == null,
+                enabled = ui.saving == null && (attempts.toIntOrNull() ?: 0) in 15..50,
             ) {
                 val payload = JSONObject()
-                    .put("auto", ui.autoRotate)
                     .put("fast", fast)
                     .put("attempts", attempts.toIntOrNull() ?: 20)
                     .put("country", country)
-                    .put("custom", opts.optString("custom"))
                     .put("rotateUrl", rotateUrl)
                     .put("socks", socks)
                     .put("vpnLocations", vpnLocations)
                     .put("allowDirect", allowDirect)
                     .put("warpEngine", warpEngine)
-                    .put("warpStable", opts.optBoolean("warpStable"))
                     .put("rotateForever", rotateForever)
                     .put("autoResumeGoal", autoResumeGoal)
                 controller.saveSettings(payload)

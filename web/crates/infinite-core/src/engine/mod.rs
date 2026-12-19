@@ -336,9 +336,11 @@ pub(self) fn load_saved() -> Saved {
 }
 
 pub(self) fn save_saved(s: &Saved) {
-    if let Ok(mut guard) = st().lock() {
-        guard.saved = Some(s.clone());
-    }
+    let _ = write_saved(s);
+}
+
+fn write_saved(s: &Saved) -> Result<(), String> {
+    let mut guard = st().lock().unwrap_or_else(|p| p.into_inner());
     let path = settings_file();
     if let Some(p) = path.parent() {
         let _ = std::fs::create_dir_all(p);
@@ -372,9 +374,14 @@ pub(self) fn save_saved(s: &Saved) {
     let tmp = path.with_extension(format!("json.{}.tmp", std::process::id()));
     if std::fs::write(&tmp, &text).is_err() || std::fs::rename(&tmp, &path).is_err() {
         let _ = std::fs::remove_file(&tmp);
-        let _ = std::fs::write(&path, &text);
+        #[cfg(windows)]
+        std::fs::write(&path, &text).map_err(|e| e.to_string())?;
+        #[cfg(not(windows))]
+        return Err("Cannot save infinite.json".into());
     }
+    guard.saved = Some(s.clone());
     *SAVED_STAMP.lock().unwrap_or_else(|p| p.into_inner()) = settings_stamp();
+    Ok(())
 }
 
 static SAVED_STAMP: Mutex<Option<(std::time::SystemTime, u64)>> = Mutex::new(None);
@@ -742,7 +749,7 @@ pub async fn set_options(next: Value) -> Result<Value, String> {
     if let Some(b) = next["autoResumeGoal"].as_bool() {
         s.auto_resume_goal = b;
     }
-    save_saved(&s);
+    write_saved(&s)?;
     Ok(js::undefined())
 }
 

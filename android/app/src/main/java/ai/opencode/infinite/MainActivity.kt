@@ -79,7 +79,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
-    private val controller = InfiniteController()
+    private val controller by lazy { InfiniteController(getSharedPreferences("bar_display", 0)) }
 
     override fun onResume() {
         super.onResume()

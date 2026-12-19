@@ -2,8 +2,18 @@ package ai.opencode.infinite.runtime
 
 import org.junit.Assert.*
 import org.junit.Test
+import ai.opencode.infinite.engine.persistOptions
 
 class RecoveryPolicyTest {
+    @Test fun settingsReadBackAfterEmptyAcknowledgement() {
+        var disk = mapOf("fast" to 0, "attempts" to 35)
+        val saved = persistOptions({ disk.toMutableMap() }) { disk = it + ("fast" to 1) }
+        assertEquals(35, saved?.get("attempts"))
+        assertEquals(1, saved?.get("fast"))
+        assertNull(persistOptions<String>({ null }) { fail("must not write defaults") })
+        var reads=0
+        assertNull(persistOptions({ if(++reads==1) "current" else null }) {})
+    }
     @Test fun closeOnlySelectedOrEligibleJobs() {
         assertFalse(shouldClose(true,false,true,true))
         assertTrue(shouldClose(true,true,false,false))

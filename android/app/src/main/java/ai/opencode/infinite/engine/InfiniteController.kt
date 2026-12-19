@@ -67,9 +67,12 @@ data class InfiniteUi(
  * Drives the same `infinite-core` engine the Rune and Electron shells use. Every action maps to a
  * command the desktop shells call; Kotlin only sequences them and holds presentation state.
  */
-class InfiniteController {
+class InfiniteController(private val display: android.content.SharedPreferences) {
     private val io = Executors.newSingleThreadExecutor { Thread(it, "infinite-engine") }
-    private val _state = MutableStateFlow(InfiniteUi())
+    private val _state = MutableStateFlow(InfiniteUi(
+        verboseStatus = display.getBoolean("verboseStatus", false),
+        showAllModes = display.getBoolean("showAllModes", false),
+    ))
     val state: StateFlow<InfiniteUi> = _state.asStateFlow()
 
     @Volatile
@@ -102,8 +105,6 @@ class InfiniteController {
     @Volatile
     private var serverPassword: String? = null
 
-    @Volatile
-    private var lastOptions: JSONObject = JSONObject()
 
     fun attachServer(url: String, password: String) {
         serverUrl = url
@@ -132,7 +133,6 @@ class InfiniteController {
                 if (serverUrl != null) startWatch()
                 NativeEngine.requestOrNull("prepareMode")
                 val opts = NativeEngine.requestOrNull("getOptions") ?: JSONObject()
-                lastOptions = JSONObject(opts.toString())
                 val autoRoute = opts.optBoolean("autoRoute")
                 val checked = NativeEngine.requestOrNull("checkIp")
                 val stats = NativeEngine.requestOrNull("tokenStats")
@@ -390,7 +390,7 @@ class InfiniteController {
         val next = !before
         publish { it.copy(autoRotate = next) }
         submit {
-            val options = JSONObject(lastOptions.toString()).put("auto", next)
+            val options = JSONObject().put("auto", next)
             if (saveOptions(options) == null) {
                 publish { it.copy(autoRotate = before, error = "The engine did not save the auto-rotate setting.") }
             }
@@ -399,10 +399,12 @@ class InfiniteController {
 
     fun toggleShowAllModes() {
         publish { it.copy(showAllModes = !it.showAllModes) }
+        display.edit().putBoolean("showAllModes", _state.value.showAllModes).apply()
     }
 
     fun toggleVerboseStatus() {
         publish { it.copy(verboseStatus = !it.verboseStatus) }
+        display.edit().putBoolean("verboseStatus", _state.value.verboseStatus).apply()
     }
 
     fun saveSettings(update: JSONObject) {
@@ -410,9 +412,7 @@ class InfiniteController {
         val before = _state.value
         publish { it.copy(saving = "settings", saved = null, saveError = null) }
         submit {
-            val options = JSONObject(lastOptions.toString())
-            update.keys().forEach { key -> options.put(key, update.get(key)) }
-            val saved = saveOptions(options)
+            val saved = saveOptions(update)
             if (saved != null) {
                 publish { it.copy(saving = null, saved = "settings", saveError = null, settingsSaveRevision = it.settingsSaveRevision + 1) }
             } else {
@@ -640,14 +640,19 @@ class InfiniteController {
     }
 
     /** Saves engine options and publishes them. Returns the engine's copy, or null on failure. */
-    private fun saveOptions(options: JSONObject): JSONObject? {
+    private fun saveOptions(update: JSONObject): JSONObject? {
         val saved = try {
-            NativeEngine.requestOrNull("setOptions", options)
+            persistOptions(
+                read = { NativeEngine.request("getOptions").takeIf { it.has("attempts") && it.has("fast") && it.has("auto") } },
+                write = { current ->
+                    update.keys().forEach { key -> current.put(key, update.get(key)) }
+                    NativeEngine.request("setOptions", current)
+                },
+            )
         } catch (e: Exception) {
             publish { it.copy(error = e.message) }
-            return null
+            null
         } ?: return null
-        lastOptions = JSONObject(saved.toString())
         publish {
             it.copy(
                 options = saved,
