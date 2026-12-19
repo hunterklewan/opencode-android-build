@@ -420,16 +420,20 @@ def main():
                     path = root / dropped
                     if path.exists():
                         shutil.rmtree(path)
+    entries = sorted(root.rglob("*"), key=lambda item: len(item.parts), reverse=True)
     total = 0
-    for path in sorted(root.rglob("*"), key=lambda item: len(item.parts), reverse=True):
-        if path.is_dir():
+    for path in entries:
+        # A symlink to a directory reports is_dir() == True, but it is kept or
+        # removed like a file and must never be handed to rmdir.
+        if path.is_symlink() or not path.is_dir():
+            if path not in keep:
+                path.unlink()
+                continue
+            total += path.lstat().st_size
+    for path in entries:
+        if path.is_symlink() or not path.is_dir():
             continue
-        if path not in keep:
-            path.unlink()
-            continue
-        total += path.lstat().st_size
-    for path in sorted(root.rglob("*"), key=lambda item: len(item.parts), reverse=True):
-        if path.is_dir() and not any(path.iterdir()):
+        if not any(path.iterdir()):
             path.rmdir()
 
     blender = root / "bin/blender-4.5"
