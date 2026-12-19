@@ -2049,6 +2049,12 @@ pub async fn auto_connect() -> Result<Value, String> {
                 return Ok(v);
             }
             if v["ok"].as_bool() == Some(true) {
+                if cfg!(target_os = "android") && mode != "WARP_PLUS" {
+                    let Some(url) = upstream_url() else { continue; };
+                    let Some(ip) = net::exit_ip(Some(&url), "8", 10000).await else { continue; };
+                    if cut_after(start) || load_saved().mode != mode { return Ok(superseded()); }
+                    v["ip"] = Value::String(ip);
+                }
                 set_auto_route(true)?;
                 let said = v["message"].as_str().unwrap_or_default().to_string();
                 v["message"] = Value::String(format!("Auto: {} — {said}", probe::mode_label(mode)));

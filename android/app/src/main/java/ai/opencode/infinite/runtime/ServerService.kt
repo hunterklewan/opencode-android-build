@@ -45,12 +45,18 @@ class ServerService : Service() {
 
     @Volatile
     private var startFailures = 0
+    private val routes by lazy {
+        RouteWatch(applicationContext) {
+            !stopping.get() && !starting.get() && !restarting.get() && ServerManager.isRunning()
+        }
+    }
 
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onCreate() {
         super.onCreate()
         startForeground(NOTIFICATION_ID, notification("Starting the local engine…"))
+        scope.launch { routes.run() }
         scope.launch {
             AgentWatch.run(applicationContext) { count ->
                 if (!stopping.get() && ServerManager.isRunning()) {
@@ -64,6 +70,7 @@ class ServerService : Service() {
         when (intent?.action) {
             ACTION_STOP -> {
                 stopping.set(true)
+                routes.close()
                 Diagnostics.log("service", "stop requested")
                 startForeground(NOTIFICATION_ID, notification("Stopping the local engine…"))
                 // Never block the main thread on a process that may take seconds to exit.
@@ -199,6 +206,7 @@ class ServerService : Service() {
 
     override fun onDestroy() {
         stopping.set(true)
+        routes.close()
         scope.cancel()
         // The service owns the child; release it even when the process is going away. Both calls
         // are non-blocking so Service.onDestroy never waits on a process.

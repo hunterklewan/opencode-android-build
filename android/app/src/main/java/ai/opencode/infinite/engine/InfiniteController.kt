@@ -197,6 +197,8 @@ class InfiniteController {
         val queued = submit {
             try {
                 val checked = NativeEngine.requestOrNull("checkIp")
+                val actualMode = NativeEngine.string("getMode")
+                val auto = NativeEngine.requestOrNull("getOptions")?.optBoolean("autoRoute")
                 publish {
                     if (checked == null) {
                         // A check that did not run is not a connection. Never leave the previous
@@ -204,6 +206,9 @@ class InfiniteController {
                         it.copy(statusOk = false, statusMessage = "Status check failed")
                     } else {
                         it.copy(
+                            mode = actualMode ?: it.mode,
+                            autoRoute = auto ?: it.autoRoute,
+                            selected = if (auto == true) "AUTO" else actualMode ?: it.selected,
                             statusOk = checked.optBoolean("ok"),
                             // An empty IP means the connection is gone; keeping the last address
                             // made the bar claim an exit node that was no longer in use.
