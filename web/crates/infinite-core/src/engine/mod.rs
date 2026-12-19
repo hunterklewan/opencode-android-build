@@ -2024,13 +2024,16 @@ pub fn set_auto_route(on: bool) -> Result<Value, String> {
 // Connectivity fallback is separate from the quota recovery order.
 fn connection_order() -> Vec<&'static str> {
     let mut routes = vec!["WARP"];
-    if cfg!(target_os = "android") {
-        let dirs = crate::host::resource_dirs();
-        if dirs.iter().any(|p| p.join("libwarpplus.so").is_file()) { routes.push("WARP_PLUS"); }
-        if dirs.iter().any(|p| p.join("libtor.so").is_file()) { routes.push("TOR"); }
-    }
+    let android_dirs = if cfg!(target_os = "android") {
+        crate::host::resource_dirs()
+    } else {
+        Vec::new()
+    };
+    if android_dirs.iter().any(|p| p.join("libtor.so").is_file()) { routes.push("TOR"); }
     if psiphon_installed() { routes.push("PSIPHON"); }
     if lantern_installed() { routes.push("LANTERN"); }
+    // Leave the slowest helper until all other tunnels have failed.
+    if android_dirs.iter().any(|p| p.join("libwarpplus.so").is_file()) { routes.push("WARP_PLUS"); }
     routes
 }
 
