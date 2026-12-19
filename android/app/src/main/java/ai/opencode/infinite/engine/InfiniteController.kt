@@ -600,6 +600,14 @@ class InfiniteController(private val display: android.content.SharedPreferences)
     }
 
     fun onStatus(status: EngineStatus) {
+        val stage = when {
+            status.message.contains("trying again in 3 minutes") -> "retry scheduled"
+            status.message.startsWith("ลองใหม่ครบ") -> "retry exhausted"
+            status.message.contains("changing the IP") -> "rotation started"
+            status.rotating -> null
+            else -> "idle"
+        }
+        if (stage != null) Diagnostics.log("watch", "$stage recovering=${status.recovering} attempt=${status.attempt}")
         engineRotating = status.rotating || status.recovering == true
         publish {
             it.copy(

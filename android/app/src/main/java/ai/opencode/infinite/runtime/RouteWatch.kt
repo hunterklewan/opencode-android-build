@@ -54,6 +54,7 @@ internal class RouteWatch(context: Context, private val running: () -> Boolean) 
                 if (SystemClock.elapsedRealtime() < next || !eligible()) continue
                 val mode = NativeEngine.string("getMode") ?: continue
                 val checked = NativeEngine.requestOrNull("checkIp")
+                Diagnostics.log("route", "validated=${checked?.optBoolean("ok")} screenOn=${power.isInteractive} cpuHeld=${cpu.isHeld}")
                 if (checked?.optBoolean("ok") == true) {
                     failures = 0
                     next = SystemClock.elapsedRealtime() + 60000L

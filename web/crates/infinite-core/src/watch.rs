@@ -241,11 +241,6 @@ pub fn start_background_watch(
                 .ok()
                 .and_then(|v| v.as_str().map(|s| !s.is_empty()))
                 .unwrap_or(false);
-            // Android RouteWatch owns automatic tunnel health checks, including while the screen is off.
-            if cfg!(target_os = "android") && opts["autoRoute"].as_bool() == Some(true) && !own_list {
-                fails = 0;
-                continue;
-            }
             if mode == "NONE" || locked || (!auto && !own_list) {
                 continue;
             }
@@ -601,19 +596,19 @@ async fn trigger_rotate_async(
     // drain on the same spent IP and fail with the free limit. They stay pending, and since a
     // waiting chat sends no new limit event, the rotation itself is tried again a little later.
     if r["ok"].as_bool() != Some(true) {
-        let again = {
+        let (again, round) = {
             let mut g = wst_lock();
             let again = should_retry(&r, !pending_is_empty(), g.retries);
             if again {
                 g.retries += 1;
             }
-            again
+            (again, g.retries)
         };
         if let Some(g) = rec_guard {
             g.finish();
         }
         if again {
-            let msg = "no working address yet; waiting chats stay paused, trying again in 3 minutes".to_string();
+            let msg = format!("no working address yet; waiting chats stay paused, trying again in 3 minutes ({round}/{LIMIT_RETRIES})");
             let _ = auto_status(msg.clone(), None, None);
             on_update(StatusEvent {
                 rotating: false,
@@ -625,14 +620,21 @@ async fn trigger_rotate_async(
                 ip: r["ip"].as_str().map(ToOwned::to_owned),
             });
             runtime().spawn(retry_later(sidecar_url, restart_sidecar, on_update, _command_cli, cancel_at));
-        } else if !r.is_null() {
+        } else {
+            let exhausted = round >= LIMIT_RETRIES && !pending_is_empty()
+                && r["stopped"].as_bool() != Some(true) && r["superseded"].as_bool() != Some(true);
+            let message = if exhausted {
+                format!("ลองใหม่ครบ {LIMIT_RETRIES} รอบแล้ว • ตรวจการเชื่อมต่อและโควตาผู้ให้บริการ")
+            } else {
+                r["message"].as_str().filter(|m| !m.is_empty()).unwrap_or("การเชื่อมต่อไม่สำเร็จ").to_string()
+            };
             on_update(StatusEvent {
                 rotating: false,
                 recovering: Some(false),
                 attempt: r["tries"].as_u64(),
                 budget: (!forever).then_some(budget.max(1) as u64),
                 forever,
-                message: r["message"].as_str().unwrap_or("").into(),
+                message,
                 ip: r["ip"].as_str().map(ToOwned::to_owned),
             });
         }
