@@ -420,6 +420,13 @@ async fn route_diagnostics() -> Result<Value, String> {
             },
         ),
         (
+            "WARP_PLUS",
+            "WARP Plus",
+            false,
+            infinite_core::host::resource_dirs().iter().any(|dir| dir.join("libwarpplus.so").is_file()),
+            "Separate WARP Plus tunnel • manual selection",
+        ),
+        (
             "TOR",
             "Tor",
             false,

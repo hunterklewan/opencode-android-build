@@ -34,6 +34,7 @@ fn is_transport_retry(msg: &str) -> bool {
 pub(super) fn mode_label(m: &str) -> &str {
     match m {
         "WARP" => "WARP",
+        "WARP_PLUS" => "WARP Plus",
         "TOR" => "Tor",
         "PROXY" => "Proxy",
         "SOCKS" => "SOCKS5",

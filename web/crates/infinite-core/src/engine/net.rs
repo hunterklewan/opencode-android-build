@@ -551,7 +551,10 @@ fn handle_socks_client(mut client: TcpStream, local_port: u16, is_tor: bool) {
     let deadline = Instant::now() + Duration::from_millis(hold_ms);
 
     loop {
-        let (shost, sport, user, pass) = if is_tor {
+        let (shost, sport, user, pass) = if local_port == super::warp_plus::HTTP {
+            if !super::warp_plus::alive() { return; }
+            ("127.0.0.1".to_string(), super::warp_plus::SOCKS, None, None)
+        } else if is_tor {
             // The name picks the circuit (see `tor_user`); Tor ignores the password.
             ("127.0.0.1".to_string(), TOR_SOCKS, Some(super::tor_user()), Some("x".to_string()))
         } else {

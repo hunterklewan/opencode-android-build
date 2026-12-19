@@ -65,7 +65,9 @@ const RENDERER_QUIET_MS: f64 = 5_000.0;
 /// the probe deleted the session, and queueing it for a resume is what woke a dead session.
 const PROBE_DONE_MS: f64 = 5.0 * 60_000.0;
 const AUTO_RESUME_TEXT: &str = "The free usage limit was hit. The IP has been changed and the limit is gone. Continue the previous request from where it stopped, without repeating completed work.";
-const MODES: [&str; 9] = [
+mod warp_plus;
+const MODES: [&str; 10] = [
+    "WARP_PLUS",
     "WARP",
     "TOR",
     "PROXY",
@@ -100,6 +102,7 @@ pub(self) struct Saved {
     warp_engine: String,
     /// Opt-in WARP hardening: MTU/keepalive, wider endpoint pool, per-endpoint check, handshake timings.
     warp_stable: bool,
+    allow_direct: bool,
     /// Retry IP rotation indefinitely until a clean exit answers (stopped explicitly by user).
     rotate_forever: bool,
     /// Opt-in: automatically run `/goal resume` when a paused goal failed from free usage limit.
@@ -307,6 +310,7 @@ pub(self) fn load_saved() -> Saved {
                 Some("builtin") => "builtin".into(),
                 _ => "auto".into(),
             },
+            allow_direct: raw["allowDirect"].as_bool().unwrap_or(false),
             warp_stable: raw["warpStable"].as_bool().unwrap_or(false),
             rotate_forever: raw["rotateForever"].as_bool().unwrap_or(false),
             auto_resume_goal: raw["autoResumeGoal"].as_bool().unwrap_or(false),
@@ -356,6 +360,7 @@ pub(self) fn save_saved(s: &Saved) {
         "autoRoute": s.auto_route,
         "urnProxy": s.urn_proxy,
         "urnClient": s.urn_client,
+        "allowDirect": s.allow_direct,
         "warpStable": s.warp_stable,
         "rotateForever": s.rotate_forever,
         "autoResumeGoal": s.auto_resume_goal,
@@ -539,6 +544,7 @@ pub(self) fn decode_percent(s: &str) -> String {
 pub fn upstream_url() -> Option<String> {
     let s = load_saved();
     match s.mode.as_str() {
+        "WARP_PLUS" => Some(format!("http://127.0.0.1:{}", warp_plus::HTTP)),
         "WARP" => Some(warp_proxy()),
         "TOR" => Some(format!("http://127.0.0.1:{TOR_HTTP}")),
         "PROXY" => s.proxy,
@@ -582,6 +588,7 @@ pub fn get_options() -> Result<Value, String> {
         "warpEngine": s.warp_engine,
         "burned": s.burned.len(),
         "autoRoute": s.auto_route,
+        "allowDirect": s.allow_direct,
         "warpStable": s.warp_stable,
         "rotateForever": s.rotate_forever,
         "autoResumeGoal": s.auto_resume_goal,
@@ -720,6 +727,7 @@ pub async fn set_options(next: Value) -> Result<Value, String> {
         Some("builtin") => "builtin".into(),
         _ => "auto".into(),
     };
+    if let Some(b) = next["allowDirect"].as_bool() { s.allow_direct = b; }
     if let Some(b) = next["warpStable"].as_bool() {
         s.warp_stable = b;
     }
@@ -824,6 +832,10 @@ pub fn service_env() -> Result<Value, String> {
 pub async fn prepare_mode() -> Result<Value, String> {
     let mode = load_saved().mode;
     ensure_proxy_gate_for_mode(&mode);
+    if mode == "WARP_PLUS" {
+        tokio::spawn(async { let _ = warp_plus::connect().await; });
+        return Ok(js::undefined());
+    }
     if mode == "TOR" {
         let _ = auto_status("starting Tor…".into(), None, None);
         tokio::spawn(async {
@@ -980,6 +992,7 @@ pub async fn rotate(m: String) -> Result<Value, String> {
 pub(crate) async fn rotate_cancellable(m: String, cancel_at: Option<u64>) -> Result<Value, String> {
     match m.as_str() {
         "WARP" => Ok(warp::rotate_warp_cancellable(cancel_at).await),
+        "WARP_PLUS" => Ok(warp_plus::connect().await),
         "TOR" => Ok(rotate_tor().await),
         "PROXY" => Ok(rotate_proxy().await),
         "SOCKS" => Ok(rotate_socks().await),
@@ -997,6 +1010,7 @@ pub async fn apply_mode(next: String) -> Result<Value, String> {
     ensure_proxy_gate_for_mode(&next);
     let res = match next.as_str() {
         "WARP" => remember_result(connect_warp().await.0),
+        "WARP_PLUS" => remember_result(warp_plus::connect().await),
         "TOR" => remember_result(start_tor().await),
         "SOCKS" => {
             let has_socks = !load_saved().socks.trim().is_empty();
@@ -1045,7 +1059,7 @@ pub async fn apply_mode(next: String) -> Result<Value, String> {
 /// really has nothing to do, and to find tunnels a crashed run left behind.
 async fn tunnels_listening() -> bool {
     tokio::task::spawn_blocking(|| {
-        local_listening(TOR_SOCKS)
+        warp_plus::alive() || local_listening(TOR_SOCKS)
             || local_listening(WARP_DIRECT_PORT)
             || local_listening(PSIPHON_HTTP)
             || local_listening(LANTERN_HTTP)
@@ -1082,6 +1096,7 @@ async fn stop_system_vpns() {
 /// the proxy gate that sits in front of them. Leaving NONE stale was how a `tor.exe` outlived the
 /// mode it belonged to and kept answering on 19050 for the next mode that wanted it.
 async fn disconnect_tunnels() {
+    warp_plus::stop();
     if local_listening(TOR_SOCKS) || local_listening(TOR_CONTROL) {
         stop_tor().await;
     }
@@ -1490,6 +1505,8 @@ pub async fn leave_mode(previous: String, next: String) -> Result<Value, String>
         }
         warp_direct_stop().await;
         warp::restore_client_mode().await;
+    } else if previous == "WARP_PLUS" {
+        warp_plus::stop();
     } else if previous == "TOR" {
         // Tor is worth keeping warm across a switch to another tunnel: coming back is instant
         // instead of a fresh 7 second bootstrap. Going to NONE is a disconnect, so it dies.
@@ -1513,6 +1530,7 @@ pub async fn leave_mode(previous: String, next: String) -> Result<Value, String>
 
 /// Shuts down background child processes (`tor.exe`, `wireproxy.exe`) on desktop exit.
 pub fn shutdown_children() -> Result<Value, String> {
+    warp_plus::stop();
     // Quitting on WARP through the Cloudflare app gives the person their app back the way it was.
     // A thread of its own, because the caller may already be inside a runtime.
     if st().lock().ok().is_some_and(|g| g.warp_client_prev.is_some()) {
@@ -1540,6 +1558,7 @@ pub fn shutdown_children() -> Result<Value, String> {
 /// Port of `checkIp` (`infinite.ts:1201`).
 pub async fn check_ip() -> Result<Value, String> {
     let mode = load_saved().mode;
+    if mode == "WARP_PLUS" { return Ok(warp_plus::connect().await); }
     if mode == "TOR" {
         let _ = start_tor().await;
     }
@@ -2002,10 +2021,22 @@ pub fn set_auto_route(on: bool) -> Result<Value, String> {
     Ok(js::undefined())
 }
 
-/// "Auto": the first route of `AUTO_ORDER` that connects, and Direct when none does.
+// Connectivity fallback is separate from the quota recovery order.
+fn connection_order() -> Vec<&'static str> {
+    let mut routes = vec!["WARP"];
+    if cfg!(target_os = "android") {
+        let dirs = crate::host::resource_dirs();
+        if dirs.iter().any(|p| p.join("libwarpplus.so").is_file()) { routes.push("WARP_PLUS"); }
+        if dirs.iter().any(|p| p.join("libtor.so").is_file()) { routes.push("TOR"); }
+    }
+    if psiphon_installed() { routes.push("PSIPHON"); }
+    if lantern_installed() { routes.push("LANTERN"); }
+    routes
+}
+
 pub async fn auto_connect() -> Result<Value, String> {
     let start = switch_ticket();
-    for mode in AUTO_ORDER {
+    for mode in connection_order() {
         // A WARP that is still coming up often fails its first connect.
         for _ in 0..if mode == "WARP" { 2 } else { 1 } {
             // A None that cut in between two tries ends the search too: its ticket is older than the next try's.
@@ -2029,12 +2060,21 @@ pub async fn auto_connect() -> Result<Value, String> {
     if cut_after(start) {
         return Ok(superseded());
     }
+    if cfg!(target_os = "android") && !load_saved().allow_direct {
+        set_auto_route(true)?;
+        return Ok(serde_json::json!({"ok":false,"mode":load_saved().mode,
+            "message":"Auto: no tunnel connected. Direct fallback is disabled in Settings."}));
+    }
     let mut v = switch_mode("NONE".into()).await?;
     if v["superseded"].as_bool() == Some(true) {
         return Ok(v);
     }
     set_auto_route(true)?;
-    v["message"] = Value::String("Auto: no route connected, so the connection is direct.".into());
+    let ip = net::exit_ip(None, "8", 10000).await;
+    if cut_after(start) { return Ok(superseded()); }
+    v["ok"] = Value::Bool(ip.is_some());
+    v["message"] = Value::String(if ip.is_some() { "Auto → Direct • using your network IP" } else { "Auto → Direct • network unavailable" }.into());
+    if let Some(ip) = ip { v["ip"] = Value::String(ip); }
     v["mode"] = Value::String("NONE".into());
     Ok(v)
 }

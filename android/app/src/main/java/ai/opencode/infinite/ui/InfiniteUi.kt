@@ -86,6 +86,7 @@ data class ModeEntry(val id: String, val label: String)
 val InfiniteModes = listOf(
     ModeEntry("AUTO", "Auto"),
     ModeEntry("WARP", "WARP"),
+    ModeEntry("WARP_PLUS", "WARP Plus"),
     ModeEntry("TOR", "Tor"),
     ModeEntry("PROXY", "Proxy"),
     ModeEntry("SOCKS", "SOCKS5"),
@@ -491,6 +492,15 @@ private fun StatusSheet(ui: InfiniteUi, controller: InfiniteController) {
         ActionButton("Re-check") { controller.refreshStatus() }
     }
     Spacer(Modifier.height(8.dp))
+    Text("เลือกเส้นทางเอง • ปิด Auto เมื่อเชื่อมต่อสำเร็จ", color = Pal.muted, fontSize = 12.sp)
+    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        for (mode in InfiniteModes.filter { it.id in listOf("WARP", "WARP_PLUS", "TOR") }) {
+            ModeChip(mode.label, ui.mode == mode.id && ui.statusOk == true, ui.busy) {
+                controller.selectMode(mode.id)
+            }
+        }
+    }
+    Spacer(Modifier.height(8.dp))
     val context = LocalContext.current
     ActionButton("Copy diagnostics") {
         val clipboard = context.getSystemService(android.content.ClipboardManager::class.java)
@@ -573,6 +583,7 @@ private fun SettingsSheet(ui: InfiniteUi, controller: InfiniteController, onRequ
     var fast by remember(ui.settingsSaveRevision) { mutableStateOf(opts.optBoolean("fast")) }
     var rotateForever by remember(ui.settingsSaveRevision) { mutableStateOf(opts.optBoolean("rotateForever")) }
     var autoResumeGoal by remember(ui.settingsSaveRevision) { mutableStateOf(opts.optBoolean("autoResumeGoal")) }
+    var allowDirect by remember(ui.settingsSaveRevision) { mutableStateOf(opts.optBoolean("allowDirect", false)) }
     var warpEngine by remember(ui.settingsSaveRevision) { mutableStateOf(opts.optString("warpEngine", "auto")) }
 
     val page=settingsPage
@@ -595,6 +606,9 @@ private fun SettingsSheet(ui: InfiniteUi, controller: InfiniteController, onRequ
         DarkField("Rotate URL (optional)", rotateUrl) { rotateUrl = it }
 
         Spacer(Modifier.height(12.dp))
+        ToggleRow("Auto • อนุญาต Direct เมื่อทุกเส้นทางล้มเหลว", allowDirect) { allowDirect = it }
+        Text("Direct ใช้ IP จริงของเครือข่าย • กด Save เพื่อบันทึก", color = Pal.muted, fontSize = 12.sp)
+        Spacer(Modifier.height(10.dp))
         Text("WARP engine", color = Pal.text, fontSize = 13.sp, fontWeight = FontWeight.Medium)
         Spacer(Modifier.height(6.dp))
         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -638,6 +652,7 @@ private fun SettingsSheet(ui: InfiniteUi, controller: InfiniteController, onRequ
                     .put("rotateUrl", rotateUrl)
                     .put("socks", socks)
                     .put("vpnLocations", vpnLocations)
+                    .put("allowDirect", allowDirect)
                     .put("warpEngine", warpEngine)
                     .put("warpStable", opts.optBoolean("warpStable"))
                     .put("rotateForever", rotateForever)

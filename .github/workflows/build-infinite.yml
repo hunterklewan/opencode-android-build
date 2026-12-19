@@ -41,6 +41,25 @@ jobs:
           native=android/app/src/main/jniLibs/arm64-v8a
           mkdir -p "$native"
           unzip -j "$RUNNER_TEMP/upstream.apk" 'lib/arm64-v8a/*.so' -d "$native"
+      - name: Verify Tor and WARP Plus for ARM64
+        run: |
+          set -euo pipefail
+          native=android/app/src/main/jniLibs/arm64-v8a
+          dest=android/app/src/main/assets/network-licenses
+          mkdir -p "$dest"
+          curl -fsSL --retry 3 https://repo.maven.apache.org/maven2/info/guardianproject/tor-android/0.4.9.18.1/tor-android-0.4.9.18.1.aar -o "$RUNNER_TEMP/tor.aar"
+          curl -fsSL --retry 3 https://github.com/bepass-org/warp-plus/releases/download/v1.2.6/warp-plus_android-arm64.zip -o "$RUNNER_TEMP/plus.zip"
+          curl -fsSL --retry 3 https://raw.githubusercontent.com/guardianproject/tor-android/0.4.9.18.1/LICENSE -o "$dest/Tor-Android.txt"
+          echo "85083f2e4dcffdda46849b10cda81cbfaf7e484fb0fad3c23b91ee5f7c9ab061  $RUNNER_TEMP/tor.aar" | sha256sum -c -
+          echo "585f6f8579d8f5df0c26c874fc1730c4f4298085dbed815ad2d559c8a07c6af5  $RUNNER_TEMP/plus.zip" | sha256sum -c -
+          echo "ead918e4ca90496c08cae119d90ddd832753139c89d61d0718e8b48bc97d7802  $dest/Tor-Android.txt" | sha256sum -c -
+          unzip -p "$RUNNER_TEMP/tor.aar" jni/arm64-v8a/libtor.so > "$native/libtor.so"
+          unzip -p "$RUNNER_TEMP/plus.zip" warp-plus > "$native/libwarpplus.so"
+          unzip -p "$RUNNER_TEMP/plus.zip" LICENSE > "$dest/WARP-Plus.txt"
+          for f in "$native/libtor.so" "$native/libwarpplus.so"; do
+            readelf -h "$f" | grep AArch64
+            readelf -l "$f" | grep /system/bin/linker64
+          done
       - uses: android-actions/setup-android@v4
       - name: เพิ่ม CPython สำหรับ Android
         shell: bash
@@ -93,6 +112,8 @@ jobs:
           export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$ANDROID_HOME/ndk/27.3.13750724/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android26-clang"
           export CARGO_PROFILE_RELEASE_LTO=fat CARGO_PROFILE_RELEASE_CODEGEN_UNITS=1
           export RUSTFLAGS="-C link-arg=-Wl,-z,max-page-size=16384"
+          CARGO_PROFILE_RELEASE_LTO=thin CARGO_PROFILE_RELEASE_CODEGEN_UNITS=8 cargo build --locked --release --target aarch64-linux-android --manifest-path android/engine-jni/Cargo.toml
+          cp android/engine-jni/target/aarch64-linux-android/release/liboci_engine.so android/app/src/main/jniLibs/arm64-v8a/
           cargo build --locked --release --target aarch64-linux-android --manifest-path "$src/Cargo.toml" --target-dir "$src/target"
           cp "$src/target/aarch64-linux-android/release/opencode-pty" "$pty"
           readelf -h "$pty" | grep AArch64
@@ -169,6 +190,9 @@ jobs:
             exit 1
           fi
           unzip -tq "$out"
+          for f in libtor.so libwarpplus.so liboci_engine.so libwireproxy.so; do
+            unzip -p "$out" "lib/arm64-v8a/$f" | cmp - "android/app/src/main/jniLibs/arm64-v8a/$f"
+          done
           unzip -p "$out" assets/device/rish | grep -F RISH_APPLICATION_ID=com.oc.inf
           unzip -p "$out" assets/device/rish_shizuku.dex | cmp - android/app/src/main/assets/device/rish_shizuku.dex
           "$ANDROID_HOME/build-tools/34.0.0/aapt" dump permissions "$out" | grep MANAGE_EXTERNAL_STORAGE
@@ -223,6 +247,11 @@ jobs:
           ติดตั้งทับแอปเดิมได้เลย **ไม่ต้องถอน** เพราะเซ็นด้วยคีย์เดิม
 
           ---
+
+          ## tools.11.27
+          - Connection เพิ่ม WARP Plus และ Tor สำหรับ Android ARM64
+          - Auto ลองเส้นทางสำรองเมื่อเชื่อมต่อไม่ได้ เปิด Direct สำรองได้ที่ Settings แล้วกด Save
+          - [Tor Android](https://github.com/guardianproject/tor-android/tree/0.4.9.18.1) • [WARP Plus](https://github.com/bepass-org/warp-plus/tree/v1.2.6)
 
           ## tools.11.26
           - เพิ่มเลื่อนกวางที่ปุ่มเอเจนต์ย่อย ไฟสลับสี และกระดิ่งเคลื่อนไหว ปิดได้ในพรีเซ็ตคริสต์มาส
@@ -346,7 +375,7 @@ jobs:
           EOF
           apk_url="https://github.com/$GITHUB_REPOSITORY/releases/download/tools-$GITHUB_RUN_ID/OpenCode-Infinite-Tools-arm64.apk"
           sed -i "s|@APK_URL@|$apk_url|g" "$notes"
-          gh release create "tools-$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest --title "OpenCode Infinite tools.11.26 · Winter animations" --notes-file "$notes" OpenCode-Infinite-Tools-arm64.apk OpenCode-Infinite-Tools-arm64.apk.sha256
+          gh release create "tools-$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest --title "OpenCode Infinite tools.11.27 · Tor and WARP Plus" --notes-file "$notes" OpenCode-Infinite-Tools-arm64.apk OpenCode-Infinite-Tools-arm64.apk.sha256
   blender:
     if: inputs.blender
     runs-on: ubuntu-latest

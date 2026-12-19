@@ -726,6 +726,7 @@ class InfiniteController {
         fun modeLabel(mode: String): String = when (mode) {
             "AUTO" -> "Auto"
             "WARP" -> "WARP"
+            "WARP_PLUS" -> "WARP Plus"
             "TOR" -> "Tor"
             "PROXY" -> "Proxy"
             "SOCKS" -> "SOCKS5"

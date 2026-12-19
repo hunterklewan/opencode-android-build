@@ -97,7 +97,7 @@ object ServerManager {
     private fun initializeEnginePaths(ctx: Context) {
         try {
             // The engine spawns these two directly; Android's extracted libraries are not always +x.
-            for (name in listOf("libopencode.so", "libwireproxy.so", "libtor.so")) {
+            for (name in listOf("libopencode.so", "libwireproxy.so", "libtor.so", "libwarpplus.so")) {
                 File(ctx.applicationInfo.nativeLibraryDir, name).takeIf { it.isFile }?.setExecutable(true, false)
             }
             NativeEngine.request(
