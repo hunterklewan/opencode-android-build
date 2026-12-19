@@ -66,6 +66,7 @@ const RENDERER_QUIET_MS: f64 = 5_000.0;
 const PROBE_DONE_MS: f64 = 5.0 * 60_000.0;
 const AUTO_RESUME_TEXT: &str = "The free usage limit was hit. The IP has been changed and the limit is gone. Continue the previous request from where it stopped, without repeating completed work.";
 mod warp_plus;
+mod registration;
 const MODES: [&str; 10] = [
     "WARP_PLUS",
     "WARP",
@@ -2211,7 +2212,7 @@ pub fn diagnostics_logs() -> Result<Value, String> {
     )))
 }
 
-fn sse_event(block: &str) -> Option<Value> {
+pub(crate) fn sse_event(block: &str) -> Option<Value> {
     let data: String = block
         .split('\n')
         .filter(|l| l.starts_with("data:"))
@@ -2222,7 +2223,10 @@ fn sse_event(block: &str) -> Option<Value> {
 
 /// Port of `limitRetry` (`infinite.ts:1548`).
 pub fn limit_retry(block: String) -> Result<Value, String> {
-    let Some(ev) = sse_event(&block) else {
+    limit_retry_event(sse_event(&block).as_ref())
+}
+pub(crate) fn limit_retry_event(event: Option<&Value>) -> Result<Value, String> {
+    let Some(ev) = event else {
         return Ok(Value::Bool(false));
     };
     if ev["type"].as_str() != Some("session.retry.scheduled")
@@ -2239,7 +2243,10 @@ pub fn limit_retry(block: String) -> Result<Value, String> {
 
 /// Port of `limitSession` (`infinite.ts:1567`).
 pub fn limit_session(block: String) -> Result<Value, String> {
-    let Some(ev) = sse_event(&block) else {
+    limit_session_event(sse_event(&block).as_ref())
+}
+pub(crate) fn limit_session_event(event: Option<&Value>) -> Result<Value, String> {
+    let Some(ev) = event else {
         return Ok(js::undefined());
     };
     let t = ev["type"].as_str().unwrap_or("");
@@ -2276,22 +2283,25 @@ pub fn is_session_blocked(
     from_stream: bool,
     now: Option<f64>,
 ) -> Result<Value, String> {
+    session_blocked_ref(&session_id, from_stream, now)
+}
+pub(crate) fn session_blocked_ref(session_id: &str, from_stream: bool, now: Option<f64>) -> Result<Value, String> {
     if session_id.is_empty() {
         return Ok(Value::Bool(false));
     }
     let g = st().lock().map_err(|e| e.to_string())?;
-    if g.probing.contains(&session_id) {
+    if g.probing.contains(session_id) {
         return Ok(Value::Bool(true));
     }
     let t = now.unwrap_or_else(now_ms);
     if g.probe_done
-        .get(&session_id)
+        .get(session_id)
         .is_some_and(|&done| t - done < PROBE_DONE_MS)
     {
         return Ok(Value::Bool(true));
     }
     if !from_stream {
-        if let Some(&resumed) = g.resumed_at.get(&session_id)
+        if let Some(&resumed) = g.resumed_at.get(session_id)
             && t - resumed < RENDERER_QUIET_MS
         {
             return Ok(Value::Bool(true));

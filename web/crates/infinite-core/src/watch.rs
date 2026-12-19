@@ -5,7 +5,7 @@
 
 use crate::engine::{
     RecoveryGuard, StatusEvent, auto_status, check_ip, cleanup_probe_sessions, decide, get_mode,
-    get_options, hunt_ip, known_ip, leave_mode, limit_retry, limit_session, lock,
+    get_options, hunt_ip, known_ip, leave_mode, limit_retry_event, limit_session_event, sse_event, lock,
     pending_contains, pending_insert, pending_is_empty, pending_take_all, prepare_mode, proxy_env,
     resume_session, rotate_cancel_token, rotate_only, rotate_until_answer, rotation_cancelled,
     service_env, session_model, set_sidecar, set_status_hook, unlock_epoch,
@@ -241,6 +241,11 @@ pub fn start_background_watch(
                 .ok()
                 .and_then(|v| v.as_str().map(|s| !s.is_empty()))
                 .unwrap_or(false);
+            // Android RouteWatch owns automatic tunnel health checks, including while the screen is off.
+            if cfg!(target_os = "android") && opts["autoRoute"].as_bool() == Some(true) && !own_list {
+                fails = 0;
+                continue;
+            }
             if mode == "NONE" || locked || (!auto && !own_list) {
                 continue;
             }
@@ -317,11 +322,24 @@ pub fn start_background_watch(
                         while let Some(idx) = buffer.find("\n\n") {
                             let block = buffer[..idx].to_string();
                             buffer.drain(..idx + 2);
-                            if let Ok(Value::String(sid)) = limit_session(block.clone())
+                            let event = sse_event(&block);
+                            if let Some(ev) = event.as_ref() {
+                                if matches!(ev["type"].as_str(), Some("session.error" | "session.step.failed" | "session.retry.scheduled")) {
+                                    let err = if ev["data"]["error"].is_object() { &ev["data"]["error"] } else { &ev["properties"]["error"] };
+                                    if err["type"].as_str() != Some("provider.free-limit") &&
+                                        ["message","code","type"].iter().filter_map(|k| err[*k].as_str()).any(|text| {
+                                            let v = text.to_ascii_lowercase();
+                                            ["usage limit has been reached","usage_limit_reached","insufficient_quota","quotaexceeded","credit_balance_exhausted"].iter().any(|x| v.contains(*x))
+                                        }) {
+                                        let _ = auto_status("ผู้ให้บริการแจ้งลิมิต • ตรวจบัญชี Workspace และเวลารีเซ็ต".into(), None, None);
+                                    }
+                                }
+                            }
+                            if let Ok(Value::String(sid)) = limit_session_event(event.as_ref())
                                 && !sid.is_empty()
                             {
                                 trig_sse("limit reached".into(), sid, true);
-                            } else if limit_retry(block.clone()).ok().and_then(|v| v.as_bool()) == Some(true)
+                            } else if limit_retry_event(event.as_ref()).ok().and_then(|v| v.as_bool()) == Some(true)
                             {
                                 // Background swap on free-limit retry
                                 let should_swap = {
@@ -466,7 +484,7 @@ async fn trigger_rotate_async(
 ) {
     let now = now_ms();
     if !session_id.is_empty()
-        && super::engine::is_session_blocked(session_id.clone(), from_stream, Some(now))
+        && super::engine::session_blocked_ref(&session_id, from_stream, Some(now))
             .ok()
             .and_then(|v| v.as_bool())
             == Some(true)

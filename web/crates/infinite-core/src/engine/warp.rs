@@ -369,6 +369,12 @@ fn remembered_endpoint() -> Option<String> {
 
 pub(crate) async fn register_warp_profile() -> Result<Value, String> {
     use x25519_dalek::{PublicKey, StaticSecret};
+    static REG: std::sync::OnceLock<tokio::sync::Mutex<super::registration::Backoff>> = std::sync::OnceLock::new();
+    let mut backoff = REG.get_or_init(Default::default).lock().await;
+    let remaining = backoff.remaining(Instant::now());
+    if remaining > 0 {
+        return Err(format!("WARP registration on hold (HTTP 429) • {remaining}s remaining"));
+    }
     let secret = StaticSecret::random_from_rng(rand_core::OsRng);
     let pubkey = STANDARD.encode(PublicKey::from(&secret).as_bytes());
     let privkey = STANDARD.encode(secret.to_bytes());
@@ -415,6 +421,12 @@ pub(crate) async fn register_warp_profile() -> Result<Value, String> {
         Err(_) if stable => send_reg(true).await.map_err(|_| unreachable())?,
         Err(_) => return Err(unreachable()),
     };
+    if resp.status().as_u16() == 429 {
+        backoff.observe(429, resp.headers().get("retry-after").and_then(|v| v.to_str().ok()), Instant::now());
+        let msg = format!("Cloudflare HTTP 429 • พักลงทะเบียน WARP {} วินาที", backoff.remaining(Instant::now()));
+        let _ = super::auto_status(msg.clone(), None, None);
+        return Err(msg);
+    }
     let status = resp.status();
     let body: Value = resp.json().await.unwrap_or(Value::Null);
     let addr = body["config"]["interface"]["addresses"]["v4"]

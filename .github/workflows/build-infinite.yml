@@ -108,6 +108,8 @@ jobs:
           grep -F 'MAX_PTY_RING_BYTES: usize = 512' "$src/src/main.rs"
           sed -i '/^name = "opencode-pty"$/!b;n;s/2.4.2/2.4.6/' "$src/Cargo.lock"
           rustup target add aarch64-linux-android
+          rustc --edition 2024 --test web/crates/infinite-core/src/engine/registration.rs -o "$RUNNER_TEMP/registration-test"
+          "$RUNNER_TEMP/registration-test"
           cargo test --manifest-path android/assist/Cargo.toml
           export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$ANDROID_HOME/ndk/27.3.13750724/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android26-clang"
           export CC_aarch64_linux_android="$CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER"
@@ -252,6 +254,11 @@ jobs:
 
           ---
 
+          ## tools.11.28
+          - พักลงทะเบียน WARP เมื่อ Cloudflare ตอบ 429 ลดการตรวจซ้ำใน Auto และใช้ WARP Plus หลัง Tor
+          - ลดการคัดลอกข้อมูลเหตุการณ์แชท และแสดงคำเตือนเมื่อพบข้อความโควตาจากผู้ให้บริการ
+          - ยังใช้เซิร์ฟเวอร์ Android เดิม ไม่ได้เปลี่ยนแพ็กเกจหรือคีย์เซ็น
+
           ## tools.11.27
           - Connection เพิ่ม WARP Plus และ Tor สำหรับ Android ARM64
           - Auto ลองเส้นทางสำรองเมื่อเชื่อมต่อไม่ได้ เปิด Direct สำรองได้ที่ Settings แล้วกด Save
@@ -379,7 +386,7 @@ jobs:
           EOF
           apk_url="https://github.com/$GITHUB_REPOSITORY/releases/download/tools-$GITHUB_RUN_ID/OpenCode-Infinite-Tools-arm64.apk"
           sed -i "s|@APK_URL@|$apk_url|g" "$notes"
-          gh release create "tools-$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest --title "OpenCode Infinite tools.11.27 · Tor and WARP Plus" --notes-file "$notes" OpenCode-Infinite-Tools-arm64.apk OpenCode-Infinite-Tools-arm64.apk.sha256
+          gh release create "tools-$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest --title "OpenCode Infinite tools.11.28 · Android network recovery" --notes-file "$notes" OpenCode-Infinite-Tools-arm64.apk OpenCode-Infinite-Tools-arm64.apk.sha256
   blender:
     if: inputs.blender
     runs-on: ubuntu-latest
