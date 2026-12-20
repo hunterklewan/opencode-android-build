@@ -85,7 +85,7 @@ private suspend fun servePane(dir: File, execute: suspend (JSONObject) -> String
 
 @Suppress("SetJavaScriptEnabled")
 @Composable
-internal fun BrowserPane(modifier: Modifier, visible: Boolean, close: () -> Unit) {
+internal fun BrowserPane(modifier: Modifier, visible: Boolean, minimize: () -> Unit, close: () -> Unit) {
     val ctx = LocalContext.current
     var address by remember { mutableStateOf("") }
     var loading by remember { mutableStateOf(false) }
@@ -153,7 +153,7 @@ internal fun BrowserPane(modifier: Modifier, visible: Boolean, close: () -> Unit
         }
     }
     fun back() {
-        if (started && instance.value.canGoBack()) instance.value.goBack() else close()
+        if (started && instance.value.canGoBack()) instance.value.goBack() else minimize()
     }
     DisposableEffect(instance) { onDispose {
         if (instance.isInitialized()) {
@@ -215,6 +215,7 @@ internal fun BrowserPane(modifier: Modifier, visible: Boolean, close: () -> Unit
                 val url = address.trim().let { if ("://" in it) it else "https://$it" }
                 if (validPage(url)) navigate(url) else warning="ใช้ URL แบบ HTTPS"
             }) { Text("ไป") }
+            TextButton(onClick=minimize,contentPadding=PaddingValues(0.dp),modifier=Modifier.width(48.dp)) { Text("ย่อ") }
             TextButton(onClick=close,modifier=Modifier.width(42.dp)) { Text("×") }
         }
         Row(verticalAlignment=Alignment.CenterVertically) {
@@ -225,7 +226,11 @@ internal fun BrowserPane(modifier: Modifier, visible: Boolean, close: () -> Unit
         }
         if (loading) LinearProgressIndicator(Modifier.fillMaxWidth())
         Box(Modifier.weight(1f).fillMaxWidth()) {
-            if (started) AndroidView(factory={instance.value},modifier=Modifier.fillMaxSize())
+            if (started) AndroidView(factory={
+                val page = instance.value
+                (page.parent as? android.view.ViewGroup)?.removeView(page)
+                page
+            },modifier=Modifier.fillMaxSize())
             if (!started || failure.isNotEmpty() || (loading && epoch == 0)) {
                 Column(Modifier.fillMaxSize().background(Color(0xff10141c)).padding(12.dp),
                     verticalArrangement=Arrangement.Center, horizontalAlignment=Alignment.CenterHorizontally) {
@@ -270,7 +275,8 @@ internal fun WebView.bindBrowserSlot(update: (BrowserSlot?) -> Unit) {
                     "show" -> {
                         val bounds = event.getJSONArray("rect")
                         fun edge(i: Int) = bounds.getDouble(i).toFloat().also { require(it in 0f..1f) }
-                        update(BrowserSlot(edge(0),edge(1),edge(2),edge(3)))
+                        val portrait = (height > width || resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_PORTRAIT) && event.optBoolean("portrait")
+                        update(BrowserSlot(edge(0),edge(1),edge(2),edge(3),portrait))
                     }
                     else -> Unit
                 }
@@ -281,7 +287,7 @@ internal fun WebView.bindBrowserSlot(update: (BrowserSlot?) -> Unit) {
 
 // Measure only the tab. An invalid or transient full-screen rectangle must never cover chat.
 @Composable
-internal fun BrowserTab(slot: BrowserSlot, close: () -> Unit) {
+internal fun BrowserTab(slot: BrowserSlot, minimize: () -> Unit, close: () -> Unit) {
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val w = constraints.maxWidth
         val h = constraints.maxHeight
@@ -298,6 +304,6 @@ internal fun BrowserTab(slot: BrowserSlot, close: () -> Unit) {
         LaunchedEffect(shown) {
             Diagnostics.log("browser","shown=$shown tab=${width}x$height at $x,$y host=${w}x$h")
         }
-        BrowserPane(size,shown,close)
+        BrowserPane(size,shown,minimize,close)
     }
 }

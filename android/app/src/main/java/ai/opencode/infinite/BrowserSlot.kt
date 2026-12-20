@@ -1,7 +1,7 @@
 package ai.opencode.infinite
 
-internal data class BrowserSlot(val left:Float, val top:Float, val right:Float, val bottom:Float) {
-    val visible get() = left >= 0.1f && right > left && bottom > top
+internal data class BrowserSlot(val left:Float, val top:Float, val right:Float, val bottom:Float, val portrait:Boolean = false) {
+    val visible get() = (left >= 0.1f || (portrait && top > 0f)) && right > left && bottom > top
 }
 
 // The host may receive the same stream as the AndroidView above it. Decide only

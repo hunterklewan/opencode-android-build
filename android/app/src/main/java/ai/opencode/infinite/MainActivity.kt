@@ -434,7 +434,7 @@ private fun App(controller: InfiniteController) {
                 override fun onPageStarted(view: WebView, url: String, favicon: android.graphics.Bitmap?) {
                     videoStream.clear()
                     super.onPageStarted(view, url, favicon)
-                    browserSlot = null
+                    browserSlot = browserSlot?.let { BrowserSlot(0f,0f,0f,0f) }
                     // `currentPage` is what the download bridge checks; it must be updated even for
                     // a remote URL so a page that is not the local app cannot write files.
                     currentPage.set(url)
@@ -789,7 +789,10 @@ private fun App(controller: InfiniteController) {
                 AndroidView(factory = { view }, modifier = Modifier.fillMaxSize())
             }
             browserSlot?.let { slot ->
-                BrowserTab(slot) {
+                BrowserTab(slot, minimize = {
+                    browserSlot = BrowserSlot(0f,0f,0f,0f)
+                    if (viewAlive.get()) view.evaluateJavascript("window.ocBrowserTab?.minimize()", null)
+                }) {
                     browserSlot = null
                     if (viewAlive.get()) view.evaluateJavascript("window.ocBrowserTab?.clear()", null)
                 }

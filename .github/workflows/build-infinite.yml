@@ -275,6 +275,9 @@ jobs:
 
           ---
 
+          ## tools.11.39
+          - ย่อเบราว์เซอร์และกลับมาหน้าเดิมจากแท็บใหม่ได้ พักการควบคุม AI เมื่อย่อ
+
           ## tools.11.38
           - กันการแตะทะลุแท็บเบราว์เซอร์ AI ไปยังปุ่มตรวจสอบ เทอร์มินัล และเปิดไฟล์
 
@@ -439,7 +442,7 @@ jobs:
           EOF
           apk_url="https://github.com/$GITHUB_REPOSITORY/releases/download/tools-$GITHUB_RUN_ID/OpenCode-Infinite-Tools-arm64.apk"
           sed -i "s|@APK_URL@|$apk_url|g" "$notes"
-          gh release create "tools-$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest --title "OpenCode Infinite tools.11.38 · Browser touch" --notes-file "$notes" OpenCode-Infinite-Tools-arm64.apk OpenCode-Infinite-Tools-arm64.apk.sha256
+          gh release create "tools-$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest --title "OpenCode Infinite tools.11.39 · Browser minimize" --notes-file "$notes" OpenCode-Infinite-Tools-arm64.apk OpenCode-Infinite-Tools-arm64.apk.sha256
   blender:
     if: inputs.blender
     runs-on: ubuntu-latest

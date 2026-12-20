@@ -27,15 +27,24 @@
     const msg=JSON.stringify(value)
     if(msg!==previous) { previous=msg; window.OCBrowserSlot.postMessage(msg) }
   }
-  function clear() {
+  let parked=false
+  function park(value) {
+    parked=value
+    for(const label of document.querySelectorAll("[data-oc-web-title]")) {
+      const title=value ? "กลับไปที่เบราว์เซอร์ AI" : "เบราว์เซอร์ AI"
+      if(label.textContent!==title) label.textContent=title
+    }
+  }
+  function release(keep) {
+    park(keep)
     owner?.removeAttribute("data-oc-browser")
     unlock(body)
     body?.removeAttribute("data-oc-web-body")
     owner=body=null
     resize.disconnect()
-    send({state:"close"})
+    send({state:keep ? "pause" : "close"})
   }
-  window.ocBrowserTab={clear}
+  window.ocBrowserTab={clear:()=>release(false),minimize:()=>release(true)}
   function install(pane,tab,panel) {
     const list=panel.querySelector("[data-scrollable] > div") || panel.querySelector("button")?.parentElement
     if(!list || list.querySelector("[data-oc-web-launch]")) return
@@ -46,20 +55,22 @@
     button.type="button"
     button.dataset.ocWebLaunch=""
     button.className=last.className
-    button.innerHTML='<span style="display:flex;gap:8px;align-items:center;font-size:13px;font-weight:440"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="12" cy="12" r="10"/><ellipse cx="12" cy="12" rx="4" ry="10"/><path d="M2 12h20"/></svg>เบราว์เซอร์ AI</span>'
+    button.innerHTML='<span style="display:flex;gap:8px;align-items:center;font-size:13px;font-weight:440"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="12" cy="12" r="10"/><ellipse cx="12" cy="12" rx="4" ry="10"/><path d="M2 12h20"/></svg><span data-oc-web-title>เบราว์เซอร์ AI</span></span>'
     button.onclick=()=>{
       const target=pane.querySelector('[role=tab][aria-selected=true]')
       if(!target) return
       if(owner && owner!==target) { owner.click(); return }
+      park(false)
       owner=target
       owner.dataset.ocBrowser=""
       queue()
     }
     last.after(button)
+    if(parked) park(true)
   }
   function sync() {
     frame=0
-    if(owner && !owner.isConnected) clear()
+    if(owner && !owner.isConnected) release(true)
     let active=null
     for(const pane of document.querySelectorAll('[data-pane-content], [data-slot=session-side-pane] [data-component^=tabs]:not([data-pane-content])')) {
       const tab=pane.querySelector('[role=tab][aria-selected=true]')
@@ -89,11 +100,12 @@
     const bottom=Math.min(innerHeight,r.bottom,bounds?.bottom||innerHeight)
     // During layout transitions a panel can briefly report the whole viewport.
     // Leave the launcher available and wait for a stable split instead of covering chat.
-    if(x<innerWidth*.1) return send({state:"pause"})
+    const portrait=(innerHeight>innerWidth || screen.orientation?.type?.startsWith("portrait")) && y>0
+    if(!portrait && x<innerWidth*.1) return send({state:"pause"})
     if(end-x<120 || bottom-y<100 || document.hidden ||
        Array.from(document.querySelectorAll('dialog[open],[role=dialog]:not([hidden]):not([aria-hidden=true]),[role=menu]:not([hidden]):not([aria-hidden=true])')).some(d=>d.getBoundingClientRect().height>0))
       return send({state:"pause"})
-    send({state:"show",rect:[x/innerWidth,y/innerHeight,end/innerWidth,bottom/innerHeight]})
+    send({state:"show",portrait,rect:[x/innerWidth,y/innerHeight,end/innerWidth,bottom/innerHeight]})
   }
   new MutationObserver(queue).observe(document.body,{childList:true,subtree:true,attributes:true,attributeFilter:["aria-selected","hidden","inert","open","aria-hidden"]})
   for(const type of ["resize","transitionend","animationend","visibilitychange","pointerup"]) window.addEventListener(type,queue,true)
