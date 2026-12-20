@@ -63,7 +63,7 @@ tools.extend([
     schema("browser_key","Dispatch text as synthetic Canvas keyboard events on approved game. Use test data only.",dict(text="string")),
     schema("browser_key_down","Canvas keydown e.g. Enter, w, ArrowRight",dict(key="string")),
     schema("browser_key_up","Canvas keyup",dict(key="string")),
-    schema("browser_click_xy","Dispatch synthetic pointer and mouse input at viewport CSS pixels on approved game",dict(x="integer",y="integer")),
+    schema("browser_click_xy","Tap CSS pixels in approved game. Visible tab uses Android touch, hidden uses synthetic mouse. Verify outcome.",dict(x="integer",y="integer")),
     schema("browser_network","Recent resource timing entries with sanitized URLs and status when exposed. Not a complete network trace.",{}),
     schema("browser_console_raw","Recent sanitized console messages for the approved test page.",{}),
     schema("browser_open","Navigate the AI Browser to HTTPS or http://127.0.0.1:8082/ (other local targets require user selection). Ask user to open Browser and enable AI first. Read after loading.",dict(url="string")),

@@ -462,6 +462,42 @@ internal fun BrowserPane(session: String, modifier: Modifier, visible: Boolean, 
                     if(!ready() || generation != epoch || loading)
                         throw BrowserNotice("Page or visibility changed. Check browser_status and refresh IDs.")
                 }
+                suspend fun tap(pos:Offset):String {
+                    guard()
+                    if(!foreground() || pos.x<0f || pos.x>=1f || pos.y<0f || pos.y>=1f || !pos.x.isFinite() || !pos.y.isFinite())
+                        throw BrowserNotice("Target outside visible viewport. Read page again.")
+                    val w=web.width
+                    val h=web.height
+                    if(w<1 || h<1)throw BrowserNotice("Browser is resizing")
+                    cursor=pos
+                    shotView=""
+                    web.requestFocus()
+                    val down=android.os.SystemClock.uptimeMillis()
+                    fun emit(type:Int):Boolean {
+                        val ev=android.view.MotionEvent.obtain(down,android.os.SystemClock.uptimeMillis(),type,pos.x*w,pos.y*h,0)
+                        ev.source=android.view.InputDevice.SOURCE_TOUCHSCREEN
+                        return try { web.dispatchTouchEvent(ev) } finally { ev.recycle() }
+                    }
+                    var done=false
+                    try {
+                        if(!emit(android.view.MotionEvent.ACTION_DOWN))throw BrowserNotice("WebView rejected touch down")
+                        delay(64)
+                        guard()
+                        if(!foreground() || w!=web.width || h!=web.height)throw BrowserNotice("Tap cancelled during resize")
+                        val accepted=emit(android.view.MotionEvent.ACTION_UP)
+                        done=true
+                        Diagnostics.log("browser","$action touch accepted=$accepted viewport=${w}x$h")
+                        return if(accepted)"Touch dispatched once. Verify result before retrying." else "Touch up not handled. Check page before retrying."
+                    } finally {
+                        if(!done && web.isAttachedToWindow)emit(android.view.MotionEvent.ACTION_CANCEL)
+                    }
+                }
+                suspend fun tapTarget(command:String):String {
+                    val raw=web.js(command)
+                    if(!raw.startsWith("["))throw BrowserNotice(if(raw.contains("Ambiguous"))"Ambiguous label. Use browser_read IDs." else "Target missing, covered or moved. Refresh browser_read.")
+                    val point=JSONArray(raw)
+                    return tap(Offset(point.getDouble(0).toFloat(),point.getDouble(1).toFloat()))
+                }
                 if(action=="browser_screenshot" || action=="browser_canvas_shot"){
                     if(web.width<=0 || web.height<=0) throw BrowserNotice("Viewport is not laid out yet.")
                     val full = action=="browser_screenshot"
@@ -559,6 +595,10 @@ internal fun BrowserPane(session: String, modifier: Modifier, visible: Boolean, 
                         guard()
                         return@servePane "Replayed ${steps.size} moves. Check resulting game state."
                     }
+                    if(action=="browser_click_xy" && foreground()){
+                        val point=JSONObject().put("x",request.getInt("x")).put("y",request.getInt("y"))
+                        return@servePane tapTarget("($script)('point',$point)")
+                    }
                     if(action=="browser_click_image" || action=="browser_drag_image" || action=="browser_multitouch"){
                         if(shotView.isEmpty() || web.js(viewSignature)!=shotView)throw BrowserNotice("Page moved. Take a fresh browser_screenshot.")
                         guard()
@@ -575,6 +615,7 @@ internal fun BrowserPane(session: String, modifier: Modifier, visible: Boolean, 
                             return Offset((px+.5f)/w,(py+.5f)/h)
                         }
                         val start=point("x","y")
+                        if(action=="browser_click_image" && foreground())return@servePane tap(start)
                         cursor=start
                         shotView=""
                         if(action=="browser_drag_image" || action=="browser_multitouch"){
@@ -722,6 +763,7 @@ internal fun BrowserPane(session: String, modifier: Modifier, visible: Boolean, 
                     val operation=request.getString("op")
                     val value=request.getString("text")
                     val args=JSONObject().put("label",label).put("op",operation)
+                    if(operation=="click" && foreground())return@servePane tapTarget("($script)('aim_label',$args)")
                     val raw=web.js("($script)('browser_target',$args,${JSONObject.quote(value)})")
                     guard()
                     if(raw=="null")throw BrowserNotice("Unsupported or protected field")
@@ -733,6 +775,7 @@ internal fun BrowserPane(session: String, modifier: Modifier, visible: Boolean, 
                 val arg = if (target) request.getInt("id") else request.optInt("pixels").coerceIn(-3000,3000)
                 val text = request.optString("text","")
                 require(text.length<=2000)
+                if(action=="browser_click" && foreground())return@servePane tapTarget("($script)('aim',$arg)")
                 if(target) {
                     val pos = JSONArray(web.js("($script)('aim',$arg)"))
                     cursor = Offset(pos.getDouble(0).toFloat().coerceIn(0f,1f),pos.getDouble(1).toFloat().coerceIn(0f,1f))

@@ -43,14 +43,20 @@
     delete window[key]
     return "Scrolled"
   }
-  const direct=action==="browser_target"
+  const vw=window.visualViewport?.width||innerWidth, vh=window.visualViewport?.height||innerHeight
+  if(action==="point"){
+    const {x,y}=arg
+    if(!Number.isFinite(x)||!Number.isFinite(y)||x<0||y<0||x>=vw||y>=vh||!document.elementFromPoint(x,y))return null
+    return [x/vw,y/vh]
+  }
+  const direct=action==="browser_target" || action==="aim_label"
   if (action === "browser_read" || direct) {
     const norm=s=>String(s||"").trim().replace(/\s+/g," ").normalize("NFC").toLowerCase()
     if(direct && (!norm(arg.label)||!["locate","click","fill","select"].includes(arg.op)))return null
     const targets = []
     const labels = []
     for (const el of document.querySelectorAll('a[href],button,summary,[role="button"],input,textarea,select')) {
-      if (el.disabled) continue
+      if (el.matches(":disabled,[aria-disabled=true],[inert]")) continue
       const b = el.getBoundingClientRect()
       const x = b.left + b.width/2, y = b.top + b.height/2
       if (!el.contains(document.elementFromPoint(x,y))) continue
@@ -66,6 +72,7 @@
     if(direct){
       if(targets.length!==1)return targets.length?"Ambiguous label. Use browser_read IDs.":"No visible exact match"
       const t=targets[0]
+      if(action==="aim_label")return [t.x/vw,t.y/vh]
       if(arg.op==="locate")return JSON.stringify({x:t.x,y:t.y,kind:t.el.tagName,viewport:[innerWidth,innerHeight]})
       if(arg.op==="fill" && namesSensitive(t.el))return null
       action="browser_"+arg.op
@@ -84,7 +91,7 @@
   if (el.disabled || item.href !== el.href || item.label !== el.innerText ||
       Math.abs(b.left+b.width/2-x)>2 || Math.abs(b.top+b.height/2-y)>2 ||
       !el.contains(document.elementFromPoint(x,y))) return null
-  if (action === "aim") return [x/innerWidth,y/innerHeight]
+  if (action === "aim") return [x/vw,y/vh]
   if(action==="browser_fill" || action==="browser_select"){
     if(el.readOnly || /password|passcode|one-time|otp|token|credit|cc-|secret|cvv|รหัส/i.test([el.autocomplete,el.name,el.id,el.placeholder,el.getAttribute("aria-label")].join(" ")))return null
     if(action==="browser_select"){
