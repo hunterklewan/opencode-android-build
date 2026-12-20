@@ -29,13 +29,6 @@
     })()
     return "started"
   }
-  if(action==="browser_network"){
-    const entries=performance.getEntries().filter(e=>['resource','navigation'].includes(e.entryType))
-    return JSON.stringify(entries.slice(-50).map(e=>{
-      const url=new URL(e.name)
-      return {url:(url.origin+url.pathname).slice(0,180),method:e.entryType==="navigation"?"GET":null,status:e.responseStatus||null,type:e.initiatorType}
-    }))
-  }
   const canvas=[...document.querySelectorAll("canvas")].filter(c=>c.getBoundingClientRect().width>0 && c.getBoundingClientRect().height>0)
     .sort((a,b)=>b.clientWidth*b.clientHeight-a.clientWidth*a.clientHeight)[0]
   if(action==="releaseHold"){window[key]?.();return "Released"}

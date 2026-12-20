@@ -244,6 +244,7 @@ internal fun BrowserPane(session: String, modifier: Modifier, visible: Boolean, 
     var approved by remember { mutableStateOf("") }
     val rawEvents = remember { ArrayDeque<String>() }
     val canvasScript = remember { ctx.assets.open("browser-canvas.js").bufferedReader().use { it.readText() } }
+    val network = remember { ctx.assets.open("browser-network.js").bufferedReader().use { it.readText() } }
     val game = remember { ctx.assets.open("browser-game.js").bufferedReader().use { it.readText() } }
     fun local(value: String) = testOrigin(value, ServerManager.currentPort())
     fun validPage(value: String): Boolean {
@@ -407,7 +408,15 @@ internal fun BrowserPane(session: String, modifier: Modifier, visible: Boolean, 
         (!started || (instance.value.isAttachedToWindow && instance.value.isShown && !paneRect.isEmpty))
     fun pageAvailable()=started && !loading && failure.isEmpty() && instance.value.width>0 && instance.value.height>0
     BackHandler(enabled = visible) { if(devTools)devTools=false else back() }
-    LaunchedEffect(enabled) { if (!enabled) { cursor = null } }
+    LaunchedEffect(enabled, privateInput, started, loading, epoch, failure) {
+        if (!enabled) cursor = null
+        if (started && !loading) {
+            val page=instance.value
+            val observe=enabled && !privateInput && failure.isEmpty() && validPage(page.url.orEmpty())
+            if(observe) page.evaluateJavascript("($devScript)('start')",null)
+            else page.evaluateJavascript("($devScript)('stop')",null)
+        }
+    }
     LaunchedEffect(Unit) {
         try {
             servePane(File(ctx.filesDir,"vision"),session) { request ->
@@ -430,6 +439,7 @@ internal fun BrowserPane(session: String, modifier: Modifier, visible: Boolean, 
                     return@servePane JSONObject()
                     .put("mode",mode).put("windowFocused",host.hasWindowFocus())
                     .put("pageReady",available).put("canDrag",available && foreground() && allowGame)
+                    .put("networkEnabled",available && validPage(instance.value.url.orEmpty()))
                     .put("gameEnabled",allowGame && started && approved.isNotEmpty() && local(instance.value.url.orEmpty())==approved)
                     .put("sessionSuffix",session.takeLast(6))
                     .put("privateInput",privateInput).put("enabled",enabled).put("visible",shown).put("foreground",foreground()).put("background",background).put("ready",ready())
@@ -562,7 +572,12 @@ internal fun BrowserPane(session: String, modifier: Modifier, visible: Boolean, 
                     val image=viewportJpeg(web,null,false) ?: throw BrowserNotice("Blank browser frame. Restore the browser or retry after rendering.")
                     return@servePane captured(image,"software")
                 }
-                if(action in listOf("browser_record_moves","browser_replay_moves","browser_multitouch","browser_frame_diff","browser_drag_image","browser_click_image","browser_hold","browser_eval","browser_key","browser_key_down","browser_key_up","browser_click_xy","browser_network","browser_console_raw")){
+                if(action=="browser_network"){
+                    val raw=web.js("($network)()")
+                    guard()
+                    return@servePane JSONArray("[$raw]").getString(0)
+                }
+                if(action in listOf("browser_record_moves","browser_replay_moves","browser_multitouch","browser_frame_diff","browser_drag_image","browser_click_image","browser_hold","browser_eval","browser_key","browser_key_down","browser_key_up","browser_click_xy","browser_console_raw")){
                     val origin=local(web.url.orEmpty())
                     if(!allowGame || origin==null || approved!=origin) throw BrowserNotice("Tap Game on this local test page to allow test tools.")
                     if(action=="browser_console_raw") return@servePane JSONArray(rawEvents.toList()).toString()
@@ -734,7 +749,6 @@ internal fun BrowserPane(session: String, modifier: Modifier, visible: Boolean, 
                     val mode=if(action=="browser_picked")"picked" else request.getString("mode")
                     if(action=="browser_monitor"){
                         require(mode in listOf("start","stop","report","perf"))
-                        if(!allowGame || approved.isEmpty() || local(web.url.orEmpty())!=approved)throw BrowserNotice("Enable Game on approved local page")
                     }
                     val raw=web.js("($devScript)('$mode')")
                     guard()
@@ -819,6 +833,12 @@ internal fun BrowserPane(session: String, modifier: Modifier, visible: Boolean, 
             TextButton(onClick=minimize,contentPadding=PaddingValues(0.dp),modifier=Modifier.width(48.dp)) { Text("ย่อ") }
         }
         Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
+                if(!privateInput && local(address.trim())!=null) TextButton(onClick={
+                    allowGame=!allowGame
+                    approved=local(address.trim()).orEmpty()
+                    rawEvents.clear()
+                    warning=if(allowGame)"JS + Canvas" else ""
+                }) { Text(if(allowGame)"หยุด Game" else "Game + JS") }
             Row(Modifier.weight(1f).height(38.dp).horizontalScroll(rememberScrollState()),verticalAlignment=Alignment.CenterVertically) {
                 if(started && !privateInput) TextButton(onClick={devTools=!devTools}) { Text(if(devTools)"ปิด DevTools" else "DevTools") }
                 if(started && !privateInput) TextButton(onClick={requestPrivateInput()}) { Text("กรอกรหัส") }
@@ -841,13 +861,6 @@ internal fun BrowserPane(session: String, modifier: Modifier, visible: Boolean, 
                     Text("ทำงานเบื้องหลัง",color=Color.LightGray)
                     Spacer(Modifier.width(8.dp))
                 }
-                if(!privateInput && local(address.trim())!=null) TextButton(onClick={
-                    allowGame=!allowGame
-                    if(!allowGame && started)instance.value.evaluateJavascript("($devScript)('stop')",null)
-                    approved=local(address.trim()).orEmpty()
-                    rawEvents.clear()
-                    warning=if(allowGame)"JS + Canvas" else ""
-                }) { Text(if(allowGame)"หยุด JS" else "Game + JS") }
                 TextButton(onClick={
                     cleanupScope.launch {
                         val n=withContext(Dispatchers.IO) { clearBrowserImages(ctx.filesDir,true) }
@@ -860,7 +873,7 @@ internal fun BrowserPane(session: String, modifier: Modifier, visible: Boolean, 
         }
         if(devTools && visible && started && !privateInput) {
             var report by remember { mutableStateOf("") }
-            LaunchedEffect(panel,epoch) {
+            LaunchedEffect(panel,epoch,enabled) {
                 report=""
                 while(isActive){
                     val web=instance.value
@@ -870,14 +883,23 @@ internal fun BrowserPane(session: String, modifier: Modifier, visible: Boolean, 
                             if(panel=="Storage") {
                                 val files=File(ctx.filesDir,"vision/capture-cache").listFiles().orEmpty()
                                 "รูปชั่วคราว ${files.size} · ${files.sumOf{it.length()}/1024} KB"
-                            } else if(panel=="WS" && (!allowGame || approved.isEmpty() || local(web.url.orEmpty())!=approved)) "เปิด Game + JS บนเว็บทดสอบก่อน"
+                            } else if(panel=="WS" && !enabled) "เปิด AI เพื่อดู WS"
                             else {
                                 val raw=web.js("($devScript)('$mode')")
                                 runCatching{JSONArray("[$raw]").getString(0).takeLast(600)}.getOrDefault("รอข้อมูล")
                             }
                         }
                         "Console" -> events.toList().takeLast(5).joinToString("  •  ").ifEmpty { "ไม่มีคำเตือน" }
-                        "Network" -> failures.toList().takeLast(6).joinToString("  •  ").ifEmpty { "ยังไม่พบ HTTP error" }
+                        "Network" -> if(!enabled || !validPage(web.url.orEmpty())) "เปิด AI เพื่อดู Network" else {
+                            val raw=web.js("($network)()")
+                            runCatching {
+                                val rows=JSONArray(JSONArray("[$raw]").getString(0))
+                                (maxOf(0,rows.length()-5) until rows.length()).joinToString("  •  ") { i ->
+                                    val row=rows.getJSONObject(i)
+                                    "${row.optInt("status",0).takeIf { it>0 } ?: "?"} ${row.optString("url").takeLast(65)}"
+                                }.ifEmpty { "รอรายการโหลด" }
+                            }.getOrDefault("รอข้อมูล")
+                        }
                         "Page" -> {
                             val data=web.js("JSON.stringify([document.visibilityState,innerWidth,innerHeight,document.querySelectorAll('canvas').length,performance.getEntriesByType('resource').length,!!navigator.gpu])")
                             runCatching {
@@ -893,7 +915,7 @@ internal fun BrowserPane(session: String, modifier: Modifier, visible: Boolean, 
             }
             Row(Modifier.height(34.dp).horizontalScroll(rememberScrollState())) {
                 if(panel=="Elements")TextButton(onClick={instance.value.evaluateJavascript("($devScript)('pick')",null)}) {Text("เลือกจุด")}
-                if(panel=="WS" && allowGame && approved.isNotEmpty() && local(instance.value.url.orEmpty())==approved){
+                if(panel=="WS" && enabled && validPage(instance.value.url.orEmpty())){
                     for(op in listOf("start","stop"))TextButton(onClick={instance.value.evaluateJavascript("($devScript)('$op')",null)}) {Text(op)}
                 }
                 for(name in listOf("Status","Elements","Page","Console","Network","WS","Performance","QA","Storage")) TextButton(onClick={panel=name},contentPadding=PaddingValues(horizontal=8.dp)){
