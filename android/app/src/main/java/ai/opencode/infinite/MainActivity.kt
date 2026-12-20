@@ -401,7 +401,7 @@ private fun App(controller: InfiniteController) {
                 val action = event.actionMasked
                 if (gate.filter(action == android.view.MotionEvent.ACTION_DOWN,
                         action == android.view.MotionEvent.ACTION_UP || action == android.view.MotionEvent.ACTION_CANCEL,
-                        browserSlots.values.firstOrNull { it.visible }, event.x, event.y, host.width, host.height)) return@setOnTouchListener true
+                        browserSlots.values.firstOrNull { it.visible && !it.portrait }, event.x, event.y, host.width, host.height)) return@setOnTouchListener true
                 if (event.actionMasked == android.view.MotionEvent.ACTION_UP) lastTapY[0] = event.y.toInt()
                 false
             }

@@ -82,6 +82,14 @@ try {
     await until('window.state==="close"')
     for(const selector of ['#review','#term','#files'])await tap(selector)
     assert.deepEqual(await js('window.hits'),['chat','other','tab','review','term','files'])
+    await js(`document.body.insertAdjacentHTML("beforeend",'<div data-component="tool-result-images" style="width:400px"><button data-slot="tool-result-image"><img></button></div>');true`)
+    await until('!!document.querySelector("[data-oc-shot-size]")')
+    const widths=await js(`Array.from({length:4},()=>{
+      document.querySelector("[data-oc-shot-size]").click()
+      return document.querySelector("[data-slot=tool-result-image]").getBoundingClientRect().width
+    }).sort((a,b)=>a-b)`)
+    assert.deepEqual(widths,[160,240,320,400])
+    console.log('Image widths passed',widths)
     console.log('Touch passed',width,height)
   }
   const agent=readFileSync(new URL('../app/src/main/assets/browser-agent.js',import.meta.url),'utf8')

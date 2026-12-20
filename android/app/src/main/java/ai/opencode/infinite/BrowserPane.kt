@@ -1,6 +1,12 @@
 package ai.opencode.infinite
 
 import android.net.LocalServerSocket
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.unit.sp
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.boundsInWindow
@@ -501,9 +507,14 @@ internal fun BrowserPane(session: String, modifier: Modifier, visible: Boolean, 
     }
     if (!visible && !(enabled && background)) return
     Column(modifier.background(Color(0xff10141c)).padding(start=2.dp)) {
-        if(!compact || !started) Row(verticalAlignment=Alignment.CenterVertically) {
+        if(!compact || !started) Row(Modifier.height(38.dp),verticalAlignment=Alignment.CenterVertically) {
             TextButton(onClick={ back() },modifier=Modifier.width(42.dp)) { Text("←") }
-            OutlinedTextField(address,{address=it},Modifier.weight(1f),singleLine=true,placeholder={Text("https://")})
+            BasicTextField(address,{address=it},Modifier.weight(1f).background(Color(0xff202734),RoundedCornerShape(8.dp)).padding(horizontal=8.dp,vertical=6.dp),
+                singleLine=true,textStyle=MaterialTheme.typography.bodySmall.copy(color=Color.White,fontSize=12.sp),
+                cursorBrush=SolidColor(Color.White),decorationBox={ field ->
+                    if(address.isEmpty())Text("https://",fontSize=12.sp,color=Color.Gray)
+                    field()
+                })
             TextButton(onClick={
                 val url = address.trim().let { if ("://" in it) it else if(it.startsWith("127.0.0.1:") || it.startsWith("localhost:")) "http://$it" else "https://$it" }
                 if (validPage(url) || local(url)!=null) {
@@ -514,7 +525,7 @@ internal fun BrowserPane(session: String, modifier: Modifier, visible: Boolean, 
             TextButton(onClick=minimize,contentPadding=PaddingValues(0.dp),modifier=Modifier.width(48.dp)) { Text("ย่อ") }
             TextButton(onClick=close,modifier=Modifier.width(42.dp)) { Text("×") }
         }
-        Row(Modifier.horizontalScroll(rememberScrollState()),verticalAlignment=Alignment.CenterVertically) {
+        Row(Modifier.height(38.dp).horizontalScroll(rememberScrollState()),verticalAlignment=Alignment.CenterVertically) {
             if(started) {
                 TextButton(onClick={ zoom=zoomSteps.lastOrNull { it<zoom } ?: zoom },enabled=zoom>40,modifier=Modifier.width(44.dp),contentPadding=PaddingValues(0.dp)) { Text("−") }
                 TextButton(onClick={ zoom=100 },contentPadding=PaddingValues(0.dp)) { Text("$zoom%") }
@@ -630,12 +641,23 @@ internal fun BrowserTab(session: String, slot: BrowserSlot, minimize: () -> Unit
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val w = constraints.maxWidth
         val h = constraints.maxHeight
-        val x = (slot.left*w).roundToInt()
-        val y = (slot.top*h).roundToInt()
-        val width = (slot.right*w).roundToInt()-x
-        val height = (slot.bottom*h).roundToInt()-y
-        val shown = slot.visible && width > 0 && height > 0
-        val density = LocalDensity.current
+        val density=LocalDensity.current
+        val floating=slot.visible && slot.portrait
+        var docked by remember { mutableStateOf(false) }
+        var origin by remember { mutableStateOf(Offset(.10f,.12f)) }
+        var extent by remember { mutableStateOf(Offset(.86f,.50f)) }
+        val bar=with(density){36.dp.roundToPx()}
+        val minW=with(density){300.dp.roundToPx()}.coerceAtMost(w)
+        val minH=with(density){235.dp.roundToPx()}.coerceAtMost(h)
+        val fw=(extent.x*w).roundToInt().coerceIn(minW,w)
+        val fh=(extent.y*h).roundToInt().coerceIn(minH,h)
+        val left=(origin.x*w).roundToInt().coerceIn(0,w-fw)
+        val top=(origin.y*h).roundToInt().coerceIn(0,h-fh)
+        val x=if(floating) left else (slot.left*w).roundToInt()
+        val y=if(floating) top+bar else (slot.top*h).roundToInt()
+        val width=if(floating) fw else (slot.right*w).roundToInt()-x
+        val height=if(floating) fh-bar else (slot.bottom*h).roundToInt()-y
+        val shown=slot.visible && width>0 && height>0 && !(floating && docked)
         var lastSize by remember { mutableStateOf(androidx.compose.ui.unit.IntSize.Zero) }
         if (shown) SideEffect { lastSize = androidx.compose.ui.unit.IntSize(width,height) }
         val pageWidth = if (shown) width else lastSize.width.coerceAtLeast(1)
@@ -647,7 +669,34 @@ internal fun BrowserTab(session: String, slot: BrowserSlot, minimize: () -> Unit
         LaunchedEffect(shown) {
             Diagnostics.log("browser","shown=$shown tab=${width}x$height at $x,$y host=${w}x$h")
         }
-        BrowserPane(session,size,shown,minimize,close)
+        BrowserPane(session,size,shown,if(floating) ({ docked=true }) else minimize,close)
+        if(floating && docked) {
+            Button(onClick={docked=false},modifier=Modifier.align(Alignment.CenterEnd).width(48.dp),contentPadding=PaddingValues(0.dp)){ Text("‹ เว็บ") }
+        } else if(floating && shown) {
+            Row(Modifier.absoluteOffset { IntOffset(left,top) }.size(with(density){fw.toDp()},36.dp)
+                .background(Color(0xff21334a),RoundedCornerShape(topStart=10.dp,topEnd=10.dp)),
+                verticalAlignment=Alignment.CenterVertically) {
+                Text("⠿  Browser AI",color=Color.White,fontSize=13.sp,
+                    modifier=Modifier.weight(1f).fillMaxHeight().pointerInput(w,h,fw,fh){
+                        detectDragGestures { change,d ->
+                            change.consume()
+                            origin=Offset((origin.x*w+d.x).coerceIn(0f,(w-fw).toFloat())/w,
+                                (origin.y*h+d.y).coerceIn(0f,(h-fh).toFloat())/h)
+                        }
+                    }.padding(8.dp))
+                TextButton(onClick={docked=true},contentPadding=PaddingValues(0.dp)){Text("ซ่อน")}
+                TextButton(onClick=close,contentPadding=PaddingValues(0.dp)){Text("×")}
+            }
+            Box(Modifier.absoluteOffset { IntOffset(left+fw-bar,top+fh-bar) }.size(36.dp)
+                .background(Color(0xcc21334a),RoundedCornerShape(topStart=12.dp))
+                .pointerInput(w,h,left,top) {
+                    detectDragGestures { change,d ->
+                        change.consume()
+                        extent=Offset((extent.x*w+d.x).coerceIn(minW.toFloat(),(w-left).toFloat())/w,
+                            (extent.y*h+d.y).coerceIn(minH.toFloat(),(h-top).toFloat())/h)
+                    }
+                },contentAlignment=Alignment.Center){ Text("◢",color=Color.White) }
+        }
     }
 }
 

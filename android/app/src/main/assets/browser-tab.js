@@ -6,8 +6,36 @@
     [role=tab][data-oc-browser] > * { display:none!important }
     [role=tab][data-oc-browser]::before { content:"Browser AI";font:500 14px system-ui;color:#8bc6ff }
 
+    [data-component="tool-result-images"]{width:100%;max-width:100%;min-width:0}
+    [data-slot="tool-result-image"]:has(img){width:var(--oc-shot-width,80%)!important;height:auto!important;aspect-ratio:auto!important;max-width:100%;flex:none}
+    [data-slot="tool-result-image"] img{object-fit:contain!important;height:auto!important;width:100%!important}
+    [data-oc-shot-size]{color:#91caff;background:transparent;border:0;padding:4px 8px;font:12px system-ui;align-self:center}
   `
   document.head.append(style)
+  const levels=[40,60,80,100]
+  let size=80
+  try {size=levels.find(x=>x===Number(localStorage.getItem("oc-shot-size"))) || 80} catch {}
+  function applySize(){
+    document.documentElement.style.setProperty("--oc-shot-width",size+"%")
+    for(const b of document.querySelectorAll("[data-oc-shot-size]"))b.textContent="ขนาดภาพ "+size+"%"
+  }
+  applySize()
+  function imageControls(){
+    for(const group of document.querySelectorAll('[data-component="tool-result-images"]')){
+      if(group.querySelector("[data-oc-shot-size]") || !group.querySelector("img"))continue
+      const b=document.createElement("button")
+      b.dataset.ocShotSize=""
+      b.type="button"
+      b.textContent="ขนาดภาพ "+size+"%"
+      b.onclick=e=>{
+        e.stopPropagation()
+        size=levels[(levels.indexOf(size)+1)%levels.length]
+        try {localStorage.setItem("oc-shot-size",String(size))} catch {}
+        applySize()
+      }
+      group.append(b)
+    }
+  }
   const current=()=>(location.protocol==="file:" ? location.hash : location.pathname).match(/\/session\/(ses_[a-zA-Z0-9_-]{1,80})(?:\/|$)/)?.[1] || ""
   let session=current(), owner, body, previous="", frame=0
   const saved=new Map()
@@ -22,7 +50,7 @@
   function switchSession(){
     const next=current()
     if(next===session)return
-    if(owner) send({state:"pause"})
+    if(owner || saved.has(session)) send({state:"pause"})
     detach()
     session=next
     previous=""
@@ -96,6 +124,7 @@
   }
   function sync() {
     frame=0
+    imageControls()
     switchSession()
     if(owner && !owner.isConnected) {
       detach()
@@ -117,7 +146,14 @@
       if(owner===tab) active=panel
       else install(pane,tab,panel)
     }
-    if(!owner) return
+    if(session && saved.get(session)==="open" && (!owner || !active) &&
+       (innerHeight>innerWidth || screen.orientation?.type?.startsWith("portrait")) &&
+       !document.hidden && !document.querySelector('dialog[open],[role=dialog]:not([hidden]):not([aria-hidden=true])')){
+      unlock(body)
+      body=null
+      return send({state:"show",portrait:true,rect:[.2,.1,.98,.55]})
+    }
+    if(!owner) { if(saved.has(session))send({state:"pause"}); return }
     if(active!==body) {
       unlock(body)
       body?.removeAttribute("data-oc-web-body")
