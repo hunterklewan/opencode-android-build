@@ -1,6 +1,11 @@
 package ai.opencode.infinite
 
 import android.net.LocalServerSocket
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.platform.LocalView
@@ -121,17 +126,13 @@ private fun restoreCanvas(dst:android.graphics.Bitmap, src:android.graphics.Bitm
     } finally { layer.recycle() }
 }
 
-private fun viewportRect(web: WebView): android.graphics.Rect? {
-    val visible = android.graphics.Rect()
-    if (!web.isShown || !web.hasWindowFocus() || web.windowVisibility != android.view.View.VISIBLE ||
-        !web.getLocalVisibleRect(visible) || visible.width()!=web.width || visible.height()!=web.height) return null
-    val pos=IntArray(2)
-    web.getLocationInWindow(pos)
-    return android.graphics.Rect(pos[0],pos[1],pos[0]+web.width,pos[1]+web.height)
+private fun viewportRect(web:WebView,pane:android.graphics.Rect):android.graphics.Rect? {
+    if(!web.isShown || !web.hasWindowFocus() || web.windowVisibility!=android.view.View.VISIBLE || pane.isEmpty)return null
+    return android.graphics.Rect(pane)
 }
 
-private suspend fun viewportJpeg(web: WebView, window: android.view.Window?, surface: Boolean, layer:android.graphics.Bitmap?=null, bounds:android.graphics.RectF?=null): String? {
-    val rect = if(surface) viewportRect(web) ?: return null else null
+private suspend fun viewportJpeg(web: WebView, window: android.view.Window?, surface: Boolean, layer:android.graphics.Bitmap?=null, bounds:android.graphics.RectF?=null, pane:(()->android.graphics.Rect?)?=null): String? {
+    val rect = if(surface) viewportRect(web,pane?.invoke() ?: return null) ?: return null else null
     val scale = minOf(1f, 1600f / maxOf(web.width,web.height))
     val bitmap = android.graphics.Bitmap.createBitmap((web.width*scale).roundToInt().coerceAtLeast(1),
         (web.height*scale).roundToInt().coerceAtLeast(1),android.graphics.Bitmap.Config.ARGB_8888)
@@ -143,7 +144,7 @@ private suspend fun viewportJpeg(web: WebView, window: android.view.Window?, sur
                         android.os.Handler(android.os.Looper.getMainLooper()))
                 } catch (_: IllegalArgumentException) { continuation.resume(-1) }
             }
-            if(result!=android.view.PixelCopy.SUCCESS || viewportRect(web)!=rect)return null
+            if(result!=android.view.PixelCopy.SUCCESS || viewportRect(web,pane?.invoke() ?: return null)!=rect)return null
         } else {
             if(surface)return null
             val canvas = android.graphics.Canvas(bitmap)
@@ -206,6 +207,11 @@ internal fun BrowserPane(session: String, modifier: Modifier, visible: Boolean, 
     LaunchedEffect(cleanupMessage) {
         if(cleanupMessage.isNotEmpty()) { delay(3000); cleanupMessage="" }
     }
+    val zoomSteps=remember { listOf(40,50,60,75,85,100) }
+    var zoom by remember { mutableIntStateOf(100) }
+    var compact by remember { mutableStateOf(false) }
+    val paneRect=remember { android.graphics.Rect() }
+    val paneBounds:()->android.graphics.Rect? = { if(!paneRect.isEmpty) paneRect else null }
     var address by remember { mutableStateOf("") }
     var loading by remember { mutableStateOf(false) }
     var enabled by remember { mutableStateOf(false) }
@@ -339,7 +345,7 @@ internal fun BrowserPane(session: String, modifier: Modifier, visible: Boolean, 
                 if(action=="browser_status") return@servePane JSONObject()
                     .put("enabled",enabled).put("visible",shown).put("foreground",foreground()).put("background",background).put("ready",ready())
                     .put("loading",loading).put("started",started)
-                    .put("lastCapture",lastCapture)
+                    .put("lastCapture",lastCapture).put("zoomPercent",zoom)
                     .put("viewportWidth",if(started) instance.value.width else 0)
                     .put("viewportHeight",if(started) instance.value.height else 0)
                     .put("capture",ready() && started && !loading && failure.isEmpty() &&
@@ -394,7 +400,7 @@ internal fun BrowserPane(session: String, modifier: Modifier, visible: Boolean, 
                                 guard()
                                 if(full) {
                                     val live=foreground()
-                                    val merged=viewportJpeg(web,ctx.browserWindow() ?: host.context.browserWindow(),live,frame,bounds)
+                                    val merged=viewportJpeg(web,ctx.browserWindow() ?: host.context.browserWindow(),live,frame,bounds,paneBounds)
                                     if(merged!=null && (!live || foreground()))return@servePane captured(merged,"composite")
                                 }
                                 return@servePane captured(withContext(Dispatchers.Default){encodeBrowserFrame(frame)},"canvas")
@@ -404,7 +410,7 @@ internal fun BrowserPane(session: String, modifier: Modifier, visible: Boolean, 
                     guard()
                     if(!full)throw BrowserNotice("No readable canvas PNG. Try browser_screenshot.")
                     if(foreground()) {
-                        val image=viewportJpeg(web,ctx.browserWindow() ?: host.context.browserWindow(),true)
+                        val image=viewportJpeg(web,ctx.browserWindow() ?: host.context.browserWindow(),true,pane=paneBounds)
                         if(image!=null && foreground())return@servePane captured(image,"surface")
                     }
                     if(blank)throw BrowserNotice("Empty canvas PNG. Restore the browser and retry after rendering.")
@@ -495,7 +501,7 @@ internal fun BrowserPane(session: String, modifier: Modifier, visible: Boolean, 
     }
     if (!visible && !(enabled && background)) return
     Column(modifier.background(Color(0xff10141c)).padding(start=2.dp)) {
-        Row(verticalAlignment=Alignment.CenterVertically) {
+        if(!compact || !started) Row(verticalAlignment=Alignment.CenterVertically) {
             TextButton(onClick={ back() },modifier=Modifier.width(42.dp)) { Text("←") }
             OutlinedTextField(address,{address=it},Modifier.weight(1f),singleLine=true,placeholder={Text("https://")})
             TextButton(onClick={
@@ -509,6 +515,13 @@ internal fun BrowserPane(session: String, modifier: Modifier, visible: Boolean, 
             TextButton(onClick=close,modifier=Modifier.width(42.dp)) { Text("×") }
         }
         Row(Modifier.horizontalScroll(rememberScrollState()),verticalAlignment=Alignment.CenterVertically) {
+            if(started) {
+                TextButton(onClick={ zoom=zoomSteps.lastOrNull { it<zoom } ?: zoom },enabled=zoom>40,modifier=Modifier.width(44.dp),contentPadding=PaddingValues(0.dp)) { Text("−") }
+                TextButton(onClick={ zoom=100 },contentPadding=PaddingValues(0.dp)) { Text("$zoom%") }
+                TextButton(onClick={ zoom=zoomSteps.firstOrNull { it>zoom } ?: zoom },enabled=zoom<100,modifier=Modifier.width(44.dp),contentPadding=PaddingValues(0.dp)) { Text("+") }
+                TextButton(onClick={ compact=!compact }) { Text(if(compact)"แสดง URL" else "พับ URL") }
+                if(compact) TextButton(onClick=minimize) { Text("ย่อ") }
+            }
             TextButton(onClick={ enabled = !enabled; warning="" }) {
                 Text(if(enabled) "หยุด AI" else "เปิด AI",color=Color(0xff78baff))
             }
@@ -533,12 +546,28 @@ internal fun BrowserPane(session: String, modifier: Modifier, visible: Boolean, 
         }
         if(cleanupMessage.isNotEmpty()) Text(cleanupMessage,color=Color.White)
         if (loading) LinearProgressIndicator(Modifier.fillMaxWidth())
-        Box(Modifier.weight(1f).fillMaxWidth()) {
+        Box(Modifier.weight(1f).fillMaxWidth().clipToBounds().onGloballyPositioned { coords ->
+            val r=coords.boundsInWindow()
+            paneRect.set(kotlin.math.ceil(r.left).toInt(),kotlin.math.ceil(r.top).toInt(),
+                kotlin.math.floor(r.right).toInt(),kotlin.math.floor(r.bottom).toInt())
+        }) {
             if (started) AndroidView(factory={
                 val page = instance.value
                 (page.parent as? android.view.ViewGroup)?.removeView(page)
                 page
-            },modifier=Modifier.fillMaxSize())
+            },modifier=Modifier.fillMaxSize().layout { measurable,c ->
+                val w=c.maxWidth
+                val h=c.maxHeight
+                val factor=maxOf(zoom/100f,maxOf(w,h)/6144f).coerceAtMost(1f)
+                val page=measurable.measure(Constraints.fixed((w/factor).roundToInt(),(h/factor).roundToInt()))
+                layout(w,h) {
+                    page.placeWithLayer(0,0) {
+                        transformOrigin=TransformOrigin(0f,0f)
+                        scaleX=factor
+                        scaleY=factor
+                    }
+                }
+            })
             if (!started || failure.isNotEmpty() || (loading && epoch == 0)) {
                 Column(Modifier.fillMaxSize().background(Color(0xff10141c)).padding(12.dp),
                     verticalArrangement=Arrangement.Center, horizontalAlignment=Alignment.CenterHorizontally) {
