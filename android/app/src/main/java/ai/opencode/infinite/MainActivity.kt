@@ -1,5 +1,6 @@
 package ai.opencode.infinite
 
+import androidx.compose.foundation.layout.fillMaxHeight
 import android.Manifest
 import android.annotation.SuppressLint
 import android.content.ClipData
@@ -754,6 +755,7 @@ private fun App(controller: InfiniteController) {
         }
     }
 
+    var browserOpen by remember { mutableStateOf(false) }
     val reloadUi: () -> Unit = {
         if (server.running) {
             // Keep the user where they are. The old version loaded the home URL, so tapping
@@ -776,8 +778,11 @@ private fun App(controller: InfiniteController) {
         Box(Modifier.fillMaxWidth().weight(1f)) {
             // Keying by generation is what makes renderer-crash recovery visible: AndroidView does
             // not call its factory again when only the captured view changes.
-            key(webGeneration) {
-                AndroidView(factory = { view }, modifier = Modifier.fillMaxSize())
+            Row(Modifier.fillMaxSize()) {
+                key(webGeneration) {
+                    AndroidView(factory = { view }, modifier = Modifier.weight(1f).fillMaxHeight())
+                }
+                if (browserOpen) BrowserPane(Modifier.weight(1.15f).fillMaxHeight()) { browserOpen = false }
             }
             pickerTypes?.let { types ->
                 ai.opencode.infinite.ui.AttachmentPopup(lastTapY[0], dismiss = { finishPick(emptyList()) },
@@ -811,7 +816,7 @@ private fun App(controller: InfiniteController) {
                 }
             }
         }) { insertVoice(it) }
-        InfiniteBar(ui, controller, reloadUi)
+        InfiniteBar(ui, controller, reloadUi, browserOpen) { browserOpen = !browserOpen }
     }
     InfiniteSheet(ui, controller, requestStorage)
 }

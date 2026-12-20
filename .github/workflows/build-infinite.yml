@@ -110,6 +110,7 @@ jobs:
           rustup target add aarch64-linux-android
           rustc --edition 2024 --test web/crates/infinite-core/src/engine/registration.rs -o "$RUNNER_TEMP/registration-test"
           "$RUNNER_TEMP/registration-test"
+          node --check android/app/src/main/assets/browser-agent.js
           rustc --edition 2024 --test web/crates/infinite-core/src/engine/round_policy.rs -o "$RUNNER_TEMP/round-policy-test"
           "$RUNNER_TEMP/round-policy-test"
           cargo test --manifest-path android/assist/Cargo.toml
@@ -270,6 +271,9 @@ jobs:
 
           ---
 
+          ## tools.11.35
+          - Browser ด้านขวาพร้อมเคอร์เซอร์ AI เปิดปิดการควบคุมได้ในแถบเว็บ
+
           ## tools.11.34
           - Network เพิ่มโหมดลองใหม่เป็นรอบ แยกสถานะเครือข่ายขัดข้องกับลิมิตของผู้ให้บริการ
           - แก้ผลตรวจเก่าค้างและไม่ปลุกแชทเมื่อการทดสอบล้มเหลว
@@ -422,7 +426,7 @@ jobs:
           EOF
           apk_url="https://github.com/$GITHUB_REPOSITORY/releases/download/tools-$GITHUB_RUN_ID/OpenCode-Infinite-Tools-arm64.apk"
           sed -i "s|@APK_URL@|$apk_url|g" "$notes"
-          gh release create "tools-$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest --title "OpenCode Infinite tools.11.34 · Recovery rounds" --notes-file "$notes" OpenCode-Infinite-Tools-arm64.apk OpenCode-Infinite-Tools-arm64.apk.sha256
+          gh release create "tools-$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest --title "OpenCode Infinite tools.11.35 · AI Browser" --notes-file "$notes" OpenCode-Infinite-Tools-arm64.apk OpenCode-Infinite-Tools-arm64.apk.sha256
   blender:
     if: inputs.blender
     runs-on: ubuntu-latest

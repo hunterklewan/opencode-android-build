@@ -131,7 +131,7 @@ private fun Modifier.winterSurface(active: Boolean = false): Modifier {
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun InfiniteBar(ui: InfiniteUi, controller: InfiniteController, onReloadUi: () -> Unit) {
+fun InfiniteBar(ui: InfiniteUi, controller: InfiniteController, onReloadUi: () -> Unit, browser: Boolean, toggleBrowser: () -> Unit) {
     val (winter,gifts) = winterSelected()
     val config = androidx.compose.ui.platform.LocalConfiguration.current
     androidx.compose.runtime.CompositionLocalProvider(WinterBar provides winter) {
@@ -143,6 +143,8 @@ fun InfiniteBar(ui: InfiniteUi, controller: InfiniteController, onReloadUi: () -
         ) {
             Box(Modifier.weight(1f)) { ModeGroup(ui, controller) }
             Spacer(Modifier.width(8.dp))
+            BarButton(if (browser) "ปิดเว็บ" else "Browser", onClick = toggleBrowser)
+            Spacer(Modifier.width(6.dp))
             StatusPill(ui) { controller.openSheet(Sheet.Status) }
         }
         Row(
