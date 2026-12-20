@@ -28,7 +28,7 @@ tools.extend([
     schema("browser_site","Inspect current page storage key names, document metadata, response status and resource summary. No values or authentication headers.",{}),
     schema("browser_cookies","Inspect current site cookie names/count in the browser profile. No values.",{}),
     schema("browser_canvas_shot","Capture the largest visible game canvas directly as JPEG. Omit path for inline only (default, no file). Use path=auto for a temporary JPEG. Only specify a new absolute .jpg path for an explicit user request to keep a permanent copy.",dict(path="string")),
-    schema("browser_screenshot","Capture only the active AI browser viewport while AI is enabled. Avoid sensitive pages.",{}),
+    schema("browser_screenshot","Capture this session browser even when minimized with background enabled. Check browser_status.lastCapture after capture. canvas excludes HTML overlays, software may omit GPU layers. Avoid sensitive pages.",{}),
     schema("browser_back","Go back in this tab.",{}),
     schema("browser_forward","Go forward in this tab.",{}),
     schema("browser_reload","Reload current web page.",{}),

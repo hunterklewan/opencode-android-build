@@ -174,6 +174,7 @@ internal fun BrowserPane(session: String, modifier: Modifier, visible: Boolean, 
     val shown by rememberUpdatedState(visible)
     var cursor by remember { mutableStateOf<Offset?>(null) }
     var warning by remember { mutableStateOf("") }
+    var lastCapture by remember { mutableStateOf("none") }
     var epoch by remember { mutableIntStateOf(0) }
     val script = remember { ctx.assets.open("browser-agent.js").bufferedReader().use { it.readText() } }
     val host = LocalView.current
@@ -210,6 +211,7 @@ internal fun BrowserPane(session: String, modifier: Modifier, visible: Boolean, 
                     r.isForMainFrame && !validPage(r.url.toString())
                 override fun onPageStarted(v: WebView, url: String, icon: android.graphics.Bitmap?) {
                     failure = ""
+                    lastCapture = "none"
                     events.clear()
                     rawEvents.clear()
                     if(local(url)!=approved) { approved=""; allowGame=false }
@@ -267,6 +269,8 @@ internal fun BrowserPane(session: String, modifier: Modifier, visible: Boolean, 
         if (!visible) cursor = null
         if (started) {
             val web = instance.value
+            // Keep tiles only for an attached, minimized AI pane.
+            web.settings.offscreenPreRaster = !visible && enabled && background
             if (visible || (enabled && background)) web.onResume() else {
                 web.clearFocus()
                 web.onPause()
@@ -283,7 +287,12 @@ internal fun BrowserPane(session: String, modifier: Modifier, visible: Boolean, 
                 fun ready() = browserAllowed(enabled, background, foreground())
                 if(action=="browser_status") return@servePane JSONObject()
                     .put("enabled",enabled).put("visible",shown).put("foreground",foreground()).put("background",background).put("ready",ready())
-                    .put("loading",loading).put("started",started).put("capture",ready()).toString()
+                    .put("loading",loading).put("started",started)
+                    .put("lastCapture",lastCapture)
+                    .put("viewportWidth",if(started) instance.value.width else 0)
+                    .put("viewportHeight",if(started) instance.value.height else 0)
+                    .put("capture",ready() && started && !loading && failure.isEmpty() &&
+                        instance.value.width>0 && instance.value.height>0).toString()
                 if(!enabled) throw BrowserNotice("Browser open. Enable AI in the tab once.")
                 if(!ready()) throw BrowserNotice("Browser paused. Restore its tab and foreground OpenCode. AI permission is retained.")
                 if (action == "browser_open") {
@@ -308,12 +317,21 @@ internal fun BrowserPane(session: String, modifier: Modifier, visible: Boolean, 
                 if(action=="browser_screenshot" || action=="browser_canvas_shot"){
                     if(web.width<=0 || web.height<=0) throw BrowserNotice("Viewport is not laid out yet.")
                     val full = action=="browser_screenshot"
+                    val captureWidth=web.width
+                    val captureHeight=web.height
+                    fun captured(image:String, source:String):String {
+                        guard()
+                        if(web.width!=captureWidth || web.height!=captureHeight)
+                            throw BrowserNotice("Viewport resized. Retry capture.")
+                        lastCapture=source
+                        Diagnostics.log("browser","capture $source ${captureWidth}x$captureHeight")
+                        return image
+                    }
                     if(full && foreground()){
                         val image=viewportJpeg(web,(ctx as? android.app.Activity)?.window,true)
                         guard()
                         if(image!=null && foreground()) {
-                            Diagnostics.log("browser","capture surface")
-                            return@servePane image
+                            return@servePane captured(image,"surface")
                         }
                     }
                     val key="oc"+UUID.randomUUID().toString().replace("-","")
@@ -323,16 +341,25 @@ internal fun BrowserPane(session: String, modifier: Modifier, visible: Boolean, 
                         if(state=="\"ready\"") {
                             val image=web.readChunks(key,3000000,::guard)
                             if(!image.startsWith("/9j/")) throw BrowserNotice("Invalid canvas JPEG")
-                            Diagnostics.log("browser","capture canvas")
-                            return@servePane image
+                            return@servePane captured(image,"canvas")
                         }
-                        if(!full || state!="\"missing\"") throw BrowserNotice("Canvas unavailable: "+state.take(60))
+                        if(!full || (foreground() && state!="\"missing\"")) throw BrowserNotice("Canvas unavailable: "+state.take(60))
                     } finally {
                         if(epoch==generation)web.evaluateJavascript("delete window['$key']",null)
                     }
-                    val image=viewportJpeg(web,null,false) ?: throw BrowserNotice("No frame")
+                    // Hidden WebViews may not receive a compositor callback until shown again.
+                    kotlinx.coroutines.withTimeoutOrNull(350L) {
+                        suspendCancellableCoroutine<Unit> { pending ->
+                            web.postVisualStateCallback(0L,object : WebView.VisualStateCallback() {
+                                override fun onComplete(requestId:Long) {
+                                    if(pending.isActive) pending.resume(Unit)
+                                }
+                            })
+                        }
+                    }
                     guard()
-                    return@servePane image
+                    val image=viewportJpeg(web,null,false) ?: throw BrowserNotice("No frame")
+                    return@servePane captured(image,"software")
                 }
                 if(action in listOf("browser_eval","browser_key","browser_key_down","browser_key_up","browser_click_xy","browser_network","browser_console_raw")){
                     val origin=local(web.url.orEmpty())
@@ -524,8 +551,8 @@ internal fun BrowserTab(session: String, slot: BrowserSlot, minimize: () -> Unit
         val pageWidth = if (shown) width else lastSize.width.coerceAtLeast(1)
         val pageHeight = if (shown) height else lastSize.height.coerceAtLeast(1)
         val size = with(density) {
-            Modifier.absoluteOffset { if (shown) IntOffset(x,y) else IntOffset(w+1,0) }
-                .size(pageWidth.toDp(), pageHeight.toDp()).clipToBounds()
+            Modifier.absoluteOffset { if (shown) IntOffset(x,y) else IntOffset(w+pageWidth+1,0) }
+                .requiredSize(pageWidth.toDp(), pageHeight.toDp()).clipToBounds()
         }
         LaunchedEffect(shown) {
             Diagnostics.log("browser","shown=$shown tab=${width}x$height at $x,$y host=${w}x$h")
