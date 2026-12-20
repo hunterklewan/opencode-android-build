@@ -222,6 +222,8 @@ internal fun BrowserPane(session: String, modifier: Modifier, visible: Boolean, 
     val bookmarks=remember { ctx.getSharedPreferences("browser-return",0) }
     val restore=remember(session){bookmarks.getString(session,"").orEmpty()}
     var address by remember { mutableStateOf(restore) }
+    val moves=remember { mutableListOf<Pair<String,Long>>() }
+    var recording by remember { mutableStateOf(false) }
     val failures=remember { ArrayDeque<String>() }
     var loading by remember { mutableStateOf(false) }
     var privateInput by remember { mutableStateOf(false) }
@@ -287,6 +289,8 @@ internal fun BrowserPane(session: String, modifier: Modifier, visible: Boolean, 
                 override fun onPageStarted(v: WebView, url: String, icon: android.graphics.Bitmap?) {
                     failure = ""
                     lastCapture = "none"
+                    moves.clear()
+                    recording=false
                     events.clear()
                     rawEvents.clear()
                     if(local(url)!=approved) { approved=""; allowGame=false }
@@ -335,6 +339,8 @@ internal fun BrowserPane(session: String, modifier: Modifier, visible: Boolean, 
         val page=instance.value
         enabled=false
         privateInput=true
+        moves.clear()
+        recording=false
         allowGame=false
         rawEvents.clear()
         cursor=null
@@ -486,13 +492,40 @@ internal fun BrowserPane(session: String, modifier: Modifier, visible: Boolean, 
                     val image=viewportJpeg(web,null,false) ?: throw BrowserNotice("Blank browser frame. Restore the browser or retry after rendering.")
                     return@servePane captured(image,"software")
                 }
-                if(action in listOf("browser_frame_diff","browser_drag_image","browser_click_image","browser_hold","browser_eval","browser_key","browser_key_down","browser_key_up","browser_click_xy","browser_network","browser_console_raw")){
+                if(action in listOf("browser_record_moves","browser_replay_moves","browser_multitouch","browser_frame_diff","browser_drag_image","browser_click_image","browser_hold","browser_eval","browser_key","browser_key_down","browser_key_up","browser_click_xy","browser_network","browser_console_raw")){
                     val origin=local(web.url.orEmpty())
                     if(!allowGame || origin==null || approved!=origin) throw BrowserNotice("Tap Game on this local test page to allow test tools.")
                     if(action=="browser_console_raw") return@servePane JSONArray(rawEvents.toList()).toString()
                     val key="oc"+UUID.randomUUID().toString().replace("-","")
                     require(request.toString().length<12000)
-                    if(action=="browser_click_image" || action=="browser_drag_image"){
+                    if(action=="browser_record_moves"){
+                        when(request.getString("mode")){
+                            "start" -> { moves.clear();recording=true }
+                            "stop" -> recording=false
+                            "clear" -> { recording=false;moves.clear() }
+                            "status" -> Unit
+                            else -> throw BrowserNotice("Use start, stop, clear or status")
+                        }
+                        return@servePane "recording=$recording steps=${moves.size} ms=${moves.sumOf{it.second}}"
+                    }
+                    if(action=="browser_replay_moves"){
+                        recording=false
+                        if(moves.isEmpty())throw BrowserNotice("No recorded moves in this page")
+                        val steps=moves.toList()
+                        for((keys,ms) in steps){
+                            guard()
+                            if(!allowGame||origin!=approved)throw BrowserNotice("Replay stopped")
+                            val args=JSONObject().put("keys",keys).put("ms",ms).put("origin",origin)
+                            try {
+                                val result=web.js("($game)('browser_hold',$args,'$key')")
+                                if(result=="null")throw BrowserNotice("No canvas")
+                                delay(ms)
+                            } finally { if(epoch==generation)web.evaluateJavascript("window['$key']?.()",null) }
+                        }
+                        guard()
+                        return@servePane "Replayed ${steps.size} moves. Check resulting game state."
+                    }
+                    if(action=="browser_click_image" || action=="browser_drag_image" || action=="browser_multitouch"){
                         if(shotView.isEmpty() || web.js(viewSignature)!=shotView)throw BrowserNotice("Page moved. Take a fresh browser_screenshot.")
                         guard()
                         if(lastCapture !in listOf("surface","software","composite") || web.width!=shotSize.width || web.height!=shotSize.height)
@@ -510,13 +543,25 @@ internal fun BrowserPane(session: String, modifier: Modifier, visible: Boolean, 
                         val start=point("x","y")
                         cursor=start
                         shotView=""
-                        if(action=="browser_drag_image"){
+                        if(action=="browser_drag_image" || action=="browser_multitouch"){
+                            val second=if(action=="browser_multitouch")point("tapX","tapY") else null
                             if(!foreground())throw BrowserNotice("Restore browser for a touch drag")
                             val end=point("endX","endY")
                             val ms=request.getLong("ms")
                             require(ms in 50L..3000L)
                             val down=android.os.SystemClock.uptimeMillis()
+                            var held=false
                             fun touch(type:Int,pos:Offset):Boolean {
+                                if(second!=null && (held || type==android.view.MotionEvent.ACTION_POINTER_DOWN)){
+                                    val points=arrayOf(pos,second)
+                                    val ids=Array(2){i-> android.view.MotionEvent.PointerProperties().apply { id=i;toolType=android.view.MotionEvent.TOOL_TYPE_FINGER } }
+                                    val coords=Array(2){i->android.view.MotionEvent.PointerCoords().apply{
+                                        x=points[i].x*web.width;y=points[i].y*web.height;pressure=1f;this.size=1f
+                                    }}
+                                    val code=if(type==android.view.MotionEvent.ACTION_POINTER_DOWN || type==android.view.MotionEvent.ACTION_POINTER_UP)type or (1 shl android.view.MotionEvent.ACTION_POINTER_INDEX_SHIFT) else type
+                                    val multi=android.view.MotionEvent.obtain(down,android.os.SystemClock.uptimeMillis(),code,2,ids,coords,0,0,1f,1f,0,0,android.view.InputDevice.SOURCE_TOUCHSCREEN,0)
+                                    return try {web.dispatchTouchEvent(multi)} finally {multi.recycle()}
+                                }
                                 val event=android.view.MotionEvent.obtain(down,android.os.SystemClock.uptimeMillis(),type,pos.x*web.width,pos.y*web.height,0)
                                 event.source=android.view.InputDevice.SOURCE_TOUCHSCREEN
                                 return try { web.dispatchTouchEvent(event) } finally { event.recycle() }
@@ -530,10 +575,18 @@ internal fun BrowserPane(session: String, modifier: Modifier, visible: Boolean, 
                                     guard()
                                     if(!foreground() || !allowGame || approved!=origin || web.width!=shotSize.width || web.height!=shotSize.height)throw BrowserNotice("Drag interrupted")
                                     val t=((android.os.SystemClock.uptimeMillis()-down).toFloat()/ms).coerceIn(0f,1f)
-                                    pos=start+(end-start)*t
+                                    pos=start+(end-start)*(if(second==null)t else (t*4).coerceAtMost(1f))
+                                    if(second!=null && !held && t>=0.25f) {
+                                        touch(android.view.MotionEvent.ACTION_POINTER_DOWN,pos)
+                                        held=true
+                                    }
                                     cursor=pos
                                     touch(android.view.MotionEvent.ACTION_MOVE,pos)
                                 } while(t<1f)
+                                if(held) {
+                                    touch(android.view.MotionEvent.ACTION_POINTER_UP,end)
+                                    held=false
+                                }
                                 touch(android.view.MotionEvent.ACTION_UP,end)
                                 finished=true
                                 return@servePane "Drag dispatched"
@@ -548,6 +601,14 @@ internal fun BrowserPane(session: String, modifier: Modifier, visible: Boolean, 
                         try { delay(request.getLong("ms").coerceIn(50L,3000L)) }
                         finally { if(epoch==generation)web.evaluateJavascript("window['$key']?.()",null) }
                         guard()
+                        if(recording && allowGame && approved==origin){
+                            val ms=request.getLong("ms")
+                            if(moves.size>=12 || moves.sumOf{it.second}+ms>4500L) {
+                                recording=false
+                                return@servePane "Movement dispatched. Recorder full, last move excluded."
+                            }
+                            moves.add(request.getString("keys") to ms)
+                        }
                         return@servePane "Movement interval elapsed; release requested"
                     }
                     if(action!="browser_eval") return@servePane JSONArray("[$result]").getString(0)
