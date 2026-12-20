@@ -214,6 +214,7 @@ internal fun BrowserPane(session: String, modifier: Modifier, visible: Boolean, 
         if(cleanupMessage.isNotEmpty()) { delay(3000); cleanupMessage="" }
     }
     val zoomSteps=remember { listOf(40,50,60,75,85,100) }
+    var fit by remember { mutableStateOf(true) }
     var zoom by remember { mutableIntStateOf(100) }
     var compact by remember { mutableStateOf(false) }
     val paneRect=remember { android.graphics.Rect() }
@@ -351,7 +352,7 @@ internal fun BrowserPane(session: String, modifier: Modifier, visible: Boolean, 
                 if(action=="browser_status") return@servePane JSONObject()
                     .put("enabled",enabled).put("visible",shown).put("foreground",foreground()).put("background",background).put("ready",ready())
                     .put("loading",loading).put("started",started)
-                    .put("lastCapture",lastCapture).put("zoomPercent",zoom)
+                    .put("lastCapture",lastCapture).put("fitScreen",fit).put("zoomPercent",if(fit) 0 else zoom)
                     .put("viewportWidth",if(started) instance.value.width else 0)
                     .put("viewportHeight",if(started) instance.value.height else 0)
                     .put("capture",ready() && started && !loading && failure.isEmpty() &&
@@ -527,9 +528,10 @@ internal fun BrowserPane(session: String, modifier: Modifier, visible: Boolean, 
         }
         Row(Modifier.height(38.dp).horizontalScroll(rememberScrollState()),verticalAlignment=Alignment.CenterVertically) {
             if(started) {
-                TextButton(onClick={ zoom=zoomSteps.lastOrNull { it<zoom } ?: zoom },enabled=zoom>40,modifier=Modifier.width(44.dp),contentPadding=PaddingValues(0.dp)) { Text("−") }
-                TextButton(onClick={ zoom=100 },contentPadding=PaddingValues(0.dp)) { Text("$zoom%") }
-                TextButton(onClick={ zoom=zoomSteps.firstOrNull { it>zoom } ?: zoom },enabled=zoom<100,modifier=Modifier.width(44.dp),contentPadding=PaddingValues(0.dp)) { Text("+") }
+                TextButton(onClick={ fit=!fit }) { Text(if(fit)"✓ พอดีจอ" else "พอดีจอ") }
+                TextButton(onClick={ zoom=if(fit)40 else zoomSteps.lastOrNull { it<zoom } ?: zoom; fit=false },enabled=fit || zoom>40,modifier=Modifier.width(44.dp),contentPadding=PaddingValues(0.dp)) { Text("−") }
+                TextButton(onClick={ fit=false; zoom=100 },contentPadding=PaddingValues(0.dp)) { Text(if(fit)"100%" else "$zoom%") }
+                TextButton(onClick={ zoom=if(fit)50 else zoomSteps.firstOrNull { it>zoom } ?: zoom; fit=false },enabled=fit || zoom<100,modifier=Modifier.width(44.dp),contentPadding=PaddingValues(0.dp)) { Text("+") }
                 TextButton(onClick={ compact=!compact }) { Text(if(compact)"แสดง URL" else "พับ URL") }
                 if(compact) TextButton(onClick=minimize) { Text("ย่อ") }
             }
@@ -557,7 +559,15 @@ internal fun BrowserPane(session: String, modifier: Modifier, visible: Boolean, 
         }
         if(cleanupMessage.isNotEmpty()) Text(cleanupMessage,color=Color.White)
         if (loading) LinearProgressIndicator(Modifier.fillMaxWidth())
-        Box(Modifier.weight(1f).fillMaxWidth().clipToBounds().onGloballyPositioned { coords ->
+        val metrics=ctx.resources.displayMetrics
+        val wide=maxOf(metrics.widthPixels,metrics.heightPixels)
+        val shortEdge=minOf(metrics.widthPixels,metrics.heightPixels)
+        val fitWidth=wide.coerceIn(1,4096)
+        val fitHeight=(shortEdge.toFloat()*fitWidth/wide.coerceAtLeast(1)).roundToInt().coerceAtLeast(1)
+        val useFit=fit && started
+        Box(Modifier.weight(1f).fillMaxWidth().wrapContentSize(Alignment.Center)
+            .then(if(useFit)Modifier.aspectRatio(fitWidth.toFloat()/fitHeight) else Modifier.fillMaxSize())
+            .clipToBounds().onGloballyPositioned { coords ->
             val r=coords.boundsInWindow()
             paneRect.set(kotlin.math.ceil(r.left).toInt(),kotlin.math.ceil(r.top).toInt(),
                 kotlin.math.floor(r.right).toInt(),kotlin.math.floor(r.bottom).toInt())
@@ -570,12 +580,14 @@ internal fun BrowserPane(session: String, modifier: Modifier, visible: Boolean, 
                 val w=c.maxWidth
                 val h=c.maxHeight
                 val factor=maxOf(zoom/100f,maxOf(w,h)/6144f).coerceAtMost(1f)
-                val page=measurable.measure(Constraints.fixed((w/factor).roundToInt(),(h/factor).roundToInt()))
+                val pw=if(useFit) fitWidth else (w/factor).roundToInt()
+                val ph=if(useFit) fitHeight else (h/factor).roundToInt()
+                val page=measurable.measure(Constraints.fixed(pw,ph))
                 layout(w,h) {
                     page.placeWithLayer(0,0) {
                         transformOrigin=TransformOrigin(0f,0f)
-                        scaleX=factor
-                        scaleY=factor
+                        scaleX=w.toFloat()/pw.coerceAtLeast(1)
+                        scaleY=h.toFloat()/ph.coerceAtLeast(1)
                     }
                 }
             })
