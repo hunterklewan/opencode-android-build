@@ -2,6 +2,19 @@
 import base64, json, os, re, subprocess, sys
 from pathlib import Path
 
+def jpeg_size(data):
+    if data[:2] != b"\xff\xd8":
+        return
+    i = 2
+    while i + 9 <= len(data) and data[i] == 255:
+        marker = data[i+1]
+        size = int.from_bytes(data[i+2:i+4], "big")
+        if size < 2 or marker == 218:
+            return
+        if marker in (192, 193, 194) and size >= 7:
+            return int.from_bytes(data[i+7:i+9], "big"), int.from_bytes(data[i+5:i+7], "big")
+        i += size + 2
+
 root = Path(__file__).resolve().parent
 control = "--control" in sys.argv
 screen = "--screen" in sys.argv
@@ -115,6 +128,10 @@ def browser(name,a,session):
             result=json.loads(f.readline(8388608 if name in ("browser_screenshot","browser_canvas_shot","browser_eval") else 131072))
         if name in ("browser_screenshot","browser_canvas_shot") and "image" in result:
             items=[dict(type="image",mimeType="image/jpeg",data=result["image"])]
+            dims=jpeg_size(base64.b64decode(result["image"][:87384]))
+            if dims:
+                hint="Use full frame pixels for browser_click_image. Retake after navigation." if name=="browser_screenshot" and result.get("captureSource")!="canvas" else "Canvas only. Use browser_screenshot before browser_click_image."
+                items.append(dict(type="text",text=f"width={dims[0]} height={dims[1]}. {hint}"))
             if name=="browser_canvas_shot" and a.get("path"):
                 path=Path(a["path"])
                 if a["path"]!="auto" and (not path.is_absolute() or path.suffix.lower() not in (".jpg",".jpeg")):

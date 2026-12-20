@@ -184,6 +184,7 @@ private suspend fun servePane(dir: File, session: String, execute: suspend (JSON
                         val reply = try {
                             val result = withTimeout(7000) { withContext(Dispatchers.Main) { execute(request) } }
                             JSONObject().put(if(request.optString("action") in listOf("browser_screenshot","browser_canvas_shot")) "image" else "text",result)
+                                .put("captureSource",request.optString("_captureSource"))
                         } catch (e: BrowserNotice) {
                             JSONObject().put("error",e.detail)
                         } catch (_: Exception) {
@@ -515,6 +516,7 @@ internal fun BrowserPane(session: String, modifier: Modifier, visible: Boolean, 
                         shotView=signature
                         shotSize=androidx.compose.ui.unit.IntSize(captureWidth,captureHeight)
                         lastCapture=source
+                        request.put("_captureSource",source)
                         Diagnostics.log("browser","capture $source ${captureWidth}x$captureHeight")
                         return image
                     }
@@ -607,7 +609,13 @@ internal fun BrowserPane(session: String, modifier: Modifier, visible: Boolean, 
                         val scale=minOf(1f,1600f/maxOf(web.width,web.height))
                         val w=request.getInt("width")
                         val h=request.getInt("height")
-                        if(w!=(web.width*scale).roundToInt() || h!=(web.height*scale).roundToInt())throw BrowserNotice("Image size changed. Use original screenshot dimensions.")
+                        val iw=(web.width*scale).roundToInt().coerceAtLeast(1)
+                        val ih=(web.height*scale).roundToInt().coerceAtLeast(1)
+                        // Accept a uniformly resampled full frame, allowing one pixel of rounding.
+                        if(w !in 1..16384 || h !in 1..16384 ||
+                            ((w!=iw || h!=ih) && (minOf(w,h)<64 ||
+                            kotlin.math.abs(w.toLong()*ih-h.toLong()*iw)>maxOf(iw,ih).toLong())))
+                            throw BrowserNotice("Expected full screenshot ${iw}x${ih}, got ${w}x${h}. Retake browser_screenshot and use its pixels.")
                         fun point(x:String,y:String):Offset {
                             val px=request.getInt(x)
                             val py=request.getInt(y)
