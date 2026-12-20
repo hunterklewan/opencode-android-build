@@ -67,6 +67,8 @@ const PROBE_DONE_MS: f64 = 5.0 * 60_000.0;
 const AUTO_RESUME_TEXT: &str = "The free usage limit was hit. The IP has been changed and the limit is gone. Continue the previous request from where it stopped, without repeating completed work.";
 mod warp_plus;
 mod registration;
+mod round_policy;
+pub(crate) mod recovery_rounds;
 const MODES: [&str; 10] = [
     "WARP_PLUS",
     "WARP",
@@ -106,6 +108,7 @@ pub(self) struct Saved {
     allow_direct: bool,
     /// Retry IP rotation indefinitely until a clean exit answers (stopped explicitly by user).
     rotate_forever: bool,
+    retry_rounds: bool,
     /// Opt-in: automatically run `/goal resume` when a paused goal failed from free usage limit.
     auto_resume_goal: bool,
     /// The hosted proxy the URnetwork mode is using, with its token in the userinfo, and the client
@@ -313,6 +316,7 @@ pub(self) fn load_saved() -> Saved {
             },
             allow_direct: raw["allowDirect"].as_bool().unwrap_or(false),
             warp_stable: raw["warpStable"].as_bool().unwrap_or(false),
+            retry_rounds: raw["retryRounds"].as_bool().unwrap_or(false),
             rotate_forever: raw["rotateForever"].as_bool().unwrap_or(false),
             auto_resume_goal: raw["autoResumeGoal"].as_bool().unwrap_or(false),
             urn_proxy: raw["urnProxy"].as_str().unwrap_or("").to_string(),
@@ -366,6 +370,7 @@ fn write_saved(s: &Saved) -> Result<(), String> {
         "allowDirect": s.allow_direct,
         "warpStable": s.warp_stable,
         "rotateForever": s.rotate_forever,
+        "retryRounds": s.retry_rounds,
         "autoResumeGoal": s.auto_resume_goal,
     });
     // Written beside the file and renamed over it, so a reader never sees it half-written.
@@ -599,6 +604,7 @@ pub fn get_options() -> Result<Value, String> {
         "allowDirect": s.allow_direct,
         "warpStable": s.warp_stable,
         "rotateForever": s.rotate_forever,
+        "retryRounds": s.retry_rounds,
         "autoResumeGoal": s.auto_resume_goal,
     }))
 }
@@ -688,6 +694,7 @@ pub async fn fetch_list(url_str: String) -> Result<Value, String> {
 /// Port of `setOptions` (`infinite.ts:320`).
 pub async fn set_options(next: Value) -> Result<Value, String> {
     let mut s = load_saved();
+    let old_policy = (s.auto, s.rotate_forever, s.retry_rounds);
     s.auto = next["auto"].as_bool().unwrap_or(true);
     s.fast = next["fast"].as_bool() == Some(true);
     s.attempts = attempts_of(next.get("attempts"));
@@ -739,17 +746,20 @@ pub async fn set_options(next: Value) -> Result<Value, String> {
     if let Some(b) = next["warpStable"].as_bool() {
         s.warp_stable = b;
     }
-    if let Some(b) = next["rotateForever"].as_bool() {
-        let turning_off = s.rotate_forever && !b;
-        s.rotate_forever = b;
-        if turning_off {
-            cancel_rotation();
-        }
-    }
+    if let Some(b) = next["rotateForever"].as_bool() { s.rotate_forever = b; }
+    if let Some(b) = next["retryRounds"].as_bool() { s.retry_rounds = b; }
+    if s.retry_rounds { s.rotate_forever = false; }
     if let Some(b) = next["autoResumeGoal"].as_bool() {
         s.auto_resume_goal = b;
     }
     write_saved(&s)?;
+    if old_policy != (s.auto, s.rotate_forever, s.retry_rounds) {
+        cancel_rotation();
+        if !s.auto { pending_take_all(); }
+        if s.retry_rounds && s.auto && !pending_is_empty() {
+            crate::watch::runtime().spawn(recovery_rounds::run("", false));
+        }
+    }
     Ok(js::undefined())
 }
 
@@ -1674,6 +1684,7 @@ pub fn stop_rotate_forever() -> Result<Value, String> {
     cancel_rotation();
     let mut s = load_saved();
     s.rotate_forever = false;
+    s.retry_rounds = false;
     save_saved(&s);
     pending_take_all();
     let holder = force_unlock(None).unwrap_or_else(|_| Value::String(String::new()));
@@ -1942,6 +1953,10 @@ pub(crate) async fn rotate_until_answer(max_tries: i64) -> Result<Value, String>
         }
         tries += 1;
         if again["ok"].as_bool() != Some(true) {
+            // Never reuse the last successful tunnel or a previous quota verdict.
+            net = if again.is_object() { again } else { serde_json::json!({"ok":false}) };
+            state = "failed".into();
+            limit_streak = 0;
             fails += 1;
             if cancellable_sleep(Duration::from_secs(1), Some(cancel_at)).await {
                 return Ok(stopped_value(load_saved().mode));
@@ -2014,8 +2029,14 @@ pub(crate) async fn rotate_until_answer(max_tries: i64) -> Result<Value, String>
         ),
         _ => format!("{label} — the new address could not be tested."),
     });
-    if state == "limit" {
+    if state != "ok" {
         net["ok"] = Value::Bool(false);
+        net["limited"] = Value::Bool(false);
+        if state == "failed" {
+            net["message"] = Value::String(format!("เชื่อมต่อหรือทดสอบไม่สำเร็จ · {tries} ครั้ง"));
+        }
+    }
+    if state == "limit" {
         net["limited"] = Value::Bool(true);
     }
     net["mode"] = Value::String(load_saved().mode);

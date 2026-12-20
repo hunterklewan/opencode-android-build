@@ -604,6 +604,7 @@ class InfiniteController(private val display: android.content.SharedPreferences)
             status.message.contains("trying again in 3 minutes") -> "retry scheduled"
             status.message.startsWith("ลองใหม่ครบ") -> "retry exhausted"
             status.message.contains("changing the IP") -> "rotation started"
+            status.message.startsWith("รอบ ") -> status.message
             status.rotating -> null
             else -> "idle"
         }
@@ -613,7 +614,7 @@ class InfiniteController(private val display: android.content.SharedPreferences)
             it.copy(
                 busy = engineRotating || operations.get() > 0,
                 statusMessage = status.message.takeUnless { m -> m.isEmpty() } ?: it.statusMessage,
-                currentIp = status.ip?.takeUnless { ip -> ip.isEmpty() } ?: it.currentIp,
+                currentIp = if (status.message.contains("เชื่อมต่อเครือข่ายไม่ได้")) "" else status.ip?.takeUnless { ip -> ip.isEmpty() } ?: it.currentIp,
                 rotationAttempt = status.attempt ?: it.rotationAttempt,
                 rotationBudget = status.budget ?: it.rotationBudget,
                 // Only a progress event describes the mode of the rotation it is reporting. An idle

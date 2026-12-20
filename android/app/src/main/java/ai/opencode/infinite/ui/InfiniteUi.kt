@@ -581,6 +581,7 @@ private fun SettingsSheet(ui: InfiniteUi, controller: InfiniteController, onRequ
     var socks by remember(ui.settingsSaveRevision, ui.booted, opts.has("attempts")) { mutableStateOf(opts.optString("socks")) }
     var vpnLocations by remember(ui.settingsSaveRevision, ui.booted, opts.has("attempts")) { mutableStateOf(opts.optString("vpnLocations")) }
     var fast by remember(ui.settingsSaveRevision, ui.booted, opts.has("attempts")) { mutableStateOf(opts.optBoolean("fast")) }
+    var retryRounds by remember(ui.settingsSaveRevision, ui.booted, opts.has("attempts")) { mutableStateOf(opts.optBoolean("retryRounds")) }
     var rotateForever by remember(ui.settingsSaveRevision, ui.booted, opts.has("attempts")) { mutableStateOf(opts.optBoolean("rotateForever")) }
     var autoResumeGoal by remember(ui.settingsSaveRevision, ui.booted, opts.has("attempts")) { mutableStateOf(opts.optBoolean("autoResumeGoal")) }
     var allowDirect by remember(ui.settingsSaveRevision, ui.booted, opts.has("attempts")) { mutableStateOf(opts.optBoolean("allowDirect", false)) }
@@ -600,7 +601,16 @@ private fun SettingsSheet(ui: InfiniteUi, controller: InfiniteController, onRequ
         Spacer(Modifier.height(8.dp))
         Text("กด Save เพื่อใช้การตั้งค่า Rotation, WARP และ Advanced", color = Pal.muted, fontSize = 11.sp)
         ToggleRow("Fast rotation", fast) { fast = it }
-        ToggleRow("Rotate forever", rotateForever) { rotateForever = it }
+        Text("รูปแบบการลองใหม่", color=Pal.text, fontSize=13.sp)
+        FlowRow(horizontalArrangement=Arrangement.spacedBy(6.dp), verticalArrangement=Arrangement.spacedBy(6.dp)) {
+            ModeChip("ปกติ", !rotateForever && !retryRounds, false) { retryRounds=false; rotateForever=false }
+            ModeChip("ลองใหม่เป็นรอบ", retryRounds, false) { retryRounds=true; rotateForever=false }
+            ModeChip("Rotate forever", rotateForever, false) { retryRounds=false; rotateForever=true }
+        }
+        if(retryRounds) {
+            Text("เมื่อเครือข่ายขัดข้อง ลองตาม Attempts แล้วพัก 3 นาที ทำซ้ำจนสำเร็จ ถ้าผู้ให้บริการแจ้งลิมิตจะพักทันที ปิด Auto-rotate เพื่อหยุด",color=Pal.muted,fontSize=12.sp)
+            if(!ui.autoRotate) Text("เปิด Auto-rotate ที่แถบล่างเพื่อให้ทำงาน",color=Pal.warning)
+        }
         ToggleRow("Resume the session after a limit", autoResumeGoal) { autoResumeGoal = it }
         Spacer(Modifier.height(8.dp))
         DarkField("Attempts (15–50)", attempts, KeyboardType.Number) { attempts = it }
@@ -655,6 +665,7 @@ private fun SettingsSheet(ui: InfiniteUi, controller: InfiniteController, onRequ
                     .put("allowDirect", allowDirect)
                     .put("warpEngine", warpEngine)
                     .put("rotateForever", rotateForever)
+                    .put("retryRounds",retryRounds)
                     .put("autoResumeGoal", autoResumeGoal)
                 controller.saveSettings(payload)
             }

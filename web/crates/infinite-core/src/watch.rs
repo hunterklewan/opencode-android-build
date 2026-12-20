@@ -235,6 +235,10 @@ pub fn start_background_watch(
             let mode = get_mode().ok().and_then(|v| v.as_str().map(ToOwned::to_owned)).unwrap_or_default();
             let opts = get_options().unwrap_or(Value::Null);
             let auto = opts["auto"].as_bool().unwrap_or(true);
+            if opts["retryRounds"].as_bool() == Some(true) && super::engine::is_recovering() {
+                fails = 0;
+                continue;
+            }
             let custom = opts["custom"].as_str().is_some_and(|s| !s.is_empty());
             let own_list = (mode == "PROXY" && custom) || mode == "SOCKS";
             let locked = super::engine::lock_holder(Some(now_ms()))
@@ -344,7 +348,8 @@ pub fn start_background_watch(
                                         .ok()
                                         .and_then(|v| v.as_str().map(|s| !s.is_empty()))
                                         .unwrap_or(false);
-                                    let auto = get_options().ok().and_then(|v| v["auto"].as_bool()).unwrap_or(true);
+                                    let auto = get_options().ok().is_some_and(|v|
+                                        v["auto"].as_bool() == Some(true) && v["retryRounds"].as_bool() != Some(true));
                                     if auto && !locked && now - g.swapped_at >= 3_000.0 {
                                         g.swapped_at = now;
                                         true
@@ -598,6 +603,10 @@ async fn trigger_rotate_async(
     on_update: OnStatusFn,
     _command_cli: Arc<dyn Fn() -> Vec<String> + Send + Sync>,
 ) {
+    if get_options().ok().is_some_and(|opts| opts["retryRounds"].as_bool() == Some(true)) {
+        super::engine::recovery_rounds::run(&session_id, from_stream).await;
+        return;
+    }
     let rec_guard = match await_rotation_turn(&why, session_id, from_stream, &on_update).await {
         TurnDecision::Abort => return,
         TurnDecision::Run(guard) => guard,
