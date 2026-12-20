@@ -22,3 +22,20 @@ with tempfile.TemporaryDirectory() as tmp:
     for sid in (None,"ses_C","ses_../A"):
         assert call(sid)["isError"]
 print("Browser session isolation passed")
+
+with tempfile.TemporaryDirectory() as tmp:
+    import os
+    root=pathlib.Path(tmp)
+    save=module["cache_shot"]
+    save.__globals__["root"]=root
+    folder=root/"capture-cache"
+    old=save(b"old")
+    os.utime(old,(0,0))
+    keep=folder/"saved.jpg"
+    keep.write_bytes(b"keep")
+    for i in range(25):latest=save(b"x")
+    assert not old.exists() and latest.exists() and len(list(folder.iterdir()))==21
+    for i in range(12):latest=save(bytes(2000000))
+    assert latest.exists() and sum(f.stat().st_size for f in folder.iterdir())<=20*1024*1024
+    assert keep.read_bytes()==b"keep"
+    print("Capture expiry, count, size and preserved files passed")

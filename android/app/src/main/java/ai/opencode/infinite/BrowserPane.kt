@@ -13,6 +13,8 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
@@ -148,6 +150,11 @@ private suspend fun servePane(dir: File, session: String, execute: suspend (JSON
 @Composable
 internal fun BrowserPane(session: String, modifier: Modifier, visible: Boolean, minimize: () -> Unit, close: () -> Unit) {
     val ctx = LocalContext.current
+    val cleanupScope = rememberCoroutineScope()
+    var cleanupMessage by remember { mutableStateOf("") }
+    LaunchedEffect(cleanupMessage) {
+        if(cleanupMessage.isNotEmpty()) { delay(3000); cleanupMessage="" }
+    }
     var address by remember { mutableStateOf("") }
     var loading by remember { mutableStateOf(false) }
     var enabled by remember { mutableStateOf(false) }
@@ -413,7 +420,7 @@ internal fun BrowserPane(session: String, modifier: Modifier, visible: Boolean, 
             TextButton(onClick=minimize,contentPadding=PaddingValues(0.dp),modifier=Modifier.width(48.dp)) { Text("ย่อ") }
             TextButton(onClick=close,modifier=Modifier.width(42.dp)) { Text("×") }
         }
-        Row(verticalAlignment=Alignment.CenterVertically) {
+        Row(Modifier.horizontalScroll(rememberScrollState()),verticalAlignment=Alignment.CenterVertically) {
             TextButton(onClick={ enabled = !enabled; warning="" }) {
                 Text(if(enabled) "หยุด AI" else "เปิด AI",color=Color(0xff78baff))
             }
@@ -428,8 +435,15 @@ internal fun BrowserPane(session: String, modifier: Modifier, visible: Boolean, 
                 rawEvents.clear()
                 warning=if(allowGame)"JS + Canvas" else ""
             }) { Text(if(allowGame)"หยุด JS" else "Game + JS") }
+            TextButton(onClick={
+                cleanupScope.launch {
+                    val n=withContext(Dispatchers.IO) { clearBrowserImages(ctx.filesDir,true) }
+                    cleanupMessage="ลบภาพชั่วคราว $n รูป"
+                }
+            }) { Text("ล้างรูปชั่วคราว") }
             Text(warning.ifEmpty { if(enabled) "AI ดูและกดเว็บได้" else "เปิด AI เพื่ออ่าน กด และจับภาพเว็บ" },color=Color.LightGray)
         }
+        if(cleanupMessage.isNotEmpty()) Text(cleanupMessage,color=Color.White)
         if (loading) LinearProgressIndicator(Modifier.fillMaxWidth())
         Box(Modifier.weight(1f).fillMaxWidth()) {
             if (started) AndroidView(factory={
@@ -518,4 +532,14 @@ internal fun BrowserTab(session: String, slot: BrowserSlot, minimize: () -> Unit
         }
         BrowserPane(session,size,shown,minimize,close)
     }
+}
+
+internal fun clearBrowserImages(files:File, all:Boolean=false):Int {
+    val dir=File(files,"vision/capture-cache")
+    if(!dir.isDirectory || java.nio.file.Files.isSymbolicLink(dir.toPath())) return 0
+    val cutoff=System.currentTimeMillis()-3600000L
+    val pattern=Regex("[a-f0-9]{32}[.]jpg")
+    return dir.listFiles()?.count { file ->
+        pattern.matches(file.name) && file.isFile && (all || file.lastModified()<cutoff) && file.delete()
+    } ?: 0
 }

@@ -27,7 +27,7 @@ tools.extend([
     schema("browser_status","Check browser connection, AI permission, visibility and loading without reading the page.",{}),
     schema("browser_site","Inspect current page storage key names, document metadata, response status and resource summary. No values or authentication headers.",{}),
     schema("browser_cookies","Inspect current site cookie names/count in the browser profile. No values.",{}),
-    schema("browser_canvas_shot","Capture the largest visible game canvas directly as JPEG. Use empty path for inline only, or an absolute new .jpg file path.",dict(path="string")),
+    schema("browser_canvas_shot","Capture the largest visible game canvas directly as JPEG. Omit path for inline only (default, no file). Use path=auto for a temporary JPEG. Only specify a new absolute .jpg path for an explicit user request to keep a permanent copy.",dict(path="string")),
     schema("browser_screenshot","Capture only the active AI browser viewport while AI is enabled. Avoid sensitive pages.",{}),
     schema("browser_back","Go back in this tab.",{}),
     schema("browser_forward","Go forward in this tab.",{}),
@@ -50,6 +50,30 @@ tools.extend([
     schema("browser_scroll","Scroll by signed CSS pixels, positive down. Read again afterwards.",dict(pixels="integer"))
 ])
 
+next(t for t in tools if t["name"]=="browser_canvas_shot")["inputSchema"]["required"]=[]
+
+def cache_shot(data):
+    import uuid,time
+    folder=root/"capture-cache"
+    folder.mkdir(exist_ok=True,mode=0o700)
+    if folder.is_symlink():raise ValueError("Invalid capture cache")
+    path=folder/(uuid.uuid4().hex+".jpg")
+    with path.open("xb") as f:f.write(data)
+    size=count=0
+    files=[]
+    for file in folder.iterdir():
+        if not re.fullmatch("[a-f0-9]{32}[.]jpg",file.name) or file.is_symlink():continue
+        try:st=file.stat()
+        except FileNotFoundError:continue
+        files.append((file==path,st.st_mtime_ns,file,st.st_size))
+    for _,stamp,file,n in sorted(files,reverse=True):
+        if time.time_ns()-stamp>3600*10**9 or count>=20 or size+n>20*1024*1024:
+            file.unlink(missing_ok=True)
+        else:
+            count+=1
+            size+=n
+    return path
+
 def browser(name,a,session):
     if not isinstance(session,str) or not re.fullmatch(r"ses_[A-Za-z0-9_-]{1,80}", session):
         raise ValueError("Missing OpenCode session ID. Cannot choose a browser safely.")
@@ -66,12 +90,14 @@ def browser(name,a,session):
             items=[dict(type="image",mimeType="image/jpeg",data=result["image"])]
             if name=="browser_canvas_shot" and a.get("path"):
                 path=Path(a["path"])
-                if not path.is_absolute() or path.suffix.lower() not in (".jpg",".jpeg"):
+                if a["path"]!="auto" and (not path.is_absolute() or path.suffix.lower() not in (".jpg",".jpeg")):
                     raise ValueError("Use an absolute .jpg path")
                 data=base64.b64decode(result["image"],validate=True)
                 if not data.startswith(bytes.fromhex("ffd8ff")) or not data.endswith(bytes.fromhex("ffd9")):
                     raise ValueError("Invalid JPEG")
-                with path.open("xb") as f:f.write(data)
+                if a["path"]=="auto":path=cache_shot(data)
+                else:
+                    with path.open("xb") as f:f.write(data)
                 items.append(dict(type="text",text=str(path)))
             return items
         if "error" in result:raise ValueError(result["error"])
@@ -79,6 +105,7 @@ def browser(name,a,session):
 
 def call(name,a,session=None):
     spec=next((t for t in tools if t["name"]==name),None)
+    if name=="browser_canvas_shot" and "path" in a and set(a)=={"path"}:return browser(name,a,session)
     if not spec or set(a)!=set(spec["inputSchema"]["required"]):raise ValueError("Tool disabled or invalid parameters")
     if name.startswith("browser_"):return browser(name,a,session)
     if name == "launch_app":

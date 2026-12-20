@@ -374,6 +374,12 @@ private fun App(controller: InfiniteController) {
         )
     }
 
+    LaunchedEffect(context) {
+        while (true) {
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { clearBrowserImages(context.filesDir) }
+            kotlinx.coroutines.delay(300000)
+        }
+    }
     val browserSlots = remember { androidx.compose.runtime.mutableStateMapOf<String,BrowserSlot>() }
     val pausedSlot = BrowserSlot(0f,0f,0f,0f)
     fun pauseTabs() {
