@@ -165,9 +165,9 @@ try {
       const pass=enc.beginRenderPass({colorAttachments:[{view:ctx.getCurrentTexture().createView(),loadOp:"clear",storeOp:"store",clearValue:[1,0,0,1]}]})
       pass.end();device.queue.submit([enc.finish()])
       const status=(${shot})("jpegTest")
-      if(status!=="ready")return status
+      if(!Array.isArray(status))return status
       const bytes=Uint8Array.from(atob(window.jpegTest),s=>s.charCodeAt(0))
-      const img=await createImageBitmap(new Blob([bytes],{type:"image/jpeg"}))
+      const img=await createImageBitmap(new Blob([bytes],{type:"image/png"}))
       const sample=document.createElement("canvas").getContext("2d")
       sample.drawImage(img,0,0)
       device.destroy()
@@ -175,7 +175,7 @@ try {
     })()`})
     if(data.exceptionDetails)throw Error(data.exceptionDetails.exception?.description||data.exceptionDetails.text)
     const pixel=data.result.value
-    console.log("WebGPU JPEG pixel",pixel)
+    console.log("WebGPU PNG pixel",pixel)
     assert.ok(pixel[0]>230 && pixel[1]<20 && pixel[2]<20)
   }
 } finally {
