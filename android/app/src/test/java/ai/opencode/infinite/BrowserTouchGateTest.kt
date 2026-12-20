@@ -15,6 +15,12 @@ class BrowserTouchGateTest {
         assertFalse(browserAllowed(true,false,false))
     }
 
+    @Test fun gameOrigins() {
+        assertTrue(testOrigin("http://127.0.0.1:8082/game",39000)=="http://127.0.0.1:8082")
+        assertTrue(testOrigin("http://localhost:8082",39000)=="http://localhost:8082")
+        assertTrue(testOrigin("https://192.168.1.5",39000)=="https://192.168.1.5")
+        for (url in listOf("http://127.0.0.1:39000","http://localhost:8788","http://localhost@evil.com:8082","http://127.0.0.1.example.org:8082"))assertTrue(testOrigin(url,39000)==null)
+    }
     private val pane = BrowserSlot(.4f,.1f,.95f,.9f)
     private val gate = BrowserTouchGate()
 

@@ -35,7 +35,7 @@ import java.net.URI
 import java.util.UUID
 import kotlin.coroutines.resume
 
-private fun validPage(value: String) = runCatching {
+private fun publicPage(value: String) = runCatching {
     val u = URI(value)
     val host = u.host?.lowercase().orEmpty()
     u.scheme == "https" && u.rawUserInfo == null && '.' in host &&
@@ -111,6 +111,15 @@ internal fun BrowserPane(session: String, modifier: Modifier, visible: Boolean, 
     var loading by remember { mutableStateOf(false) }
     var enabled by remember { mutableStateOf(false) }
     var background by remember { mutableStateOf(true) }
+    var approved by remember { mutableStateOf("") }
+    val rawEvents = remember { ArrayDeque<String>() }
+    val game = remember { ctx.assets.open("browser-game.js").bufferedReader().use { it.readText() } }
+    fun local(value: String) = testOrigin(value, ServerManager.currentPort())
+    fun validPage(value: String): Boolean {
+        val origin = local(value)
+        return publicPage(value) || (origin != null && (origin == approved || origin == "http://127.0.0.1:8082"))
+    }
+    var allowGame by remember { mutableStateOf(false) }
     val events = remember { ArrayDeque<String>() }
     val probe = remember { ctx.assets.open("browser-probe.js").bufferedReader().use { it.readText() } }
     val shown by rememberUpdatedState(visible)
@@ -134,6 +143,10 @@ internal fun BrowserPane(session: String, modifier: Modifier, visible: Boolean, 
             webChromeClient = object : WebChromeClient() {
                 override fun onConsoleMessage(message: ConsoleMessage): Boolean {
                     val level = message.messageLevel()
+                    if (allowGame && approved.isNotEmpty() && local(this@apply.url.orEmpty()) == approved) {
+                        if(rawEvents.size>=30)rawEvents.removeFirst()
+                        rawEvents.addLast("$level:${message.lineNumber()} "+LogRedaction.redact(message.message().take(280)))
+                    }
                     if (level == ConsoleMessage.MessageLevel.ERROR || level == ConsoleMessage.MessageLevel.WARNING) {
                         val category = listOf("TypeError","ReferenceError","SyntaxError","RangeError","WebGPU","WebGL","CORS","Content Security Policy")
                             .firstOrNull { message.message().contains(it,true) } ?: "Other"
@@ -149,6 +162,8 @@ internal fun BrowserPane(session: String, modifier: Modifier, visible: Boolean, 
                 override fun onPageStarted(v: WebView, url: String, icon: android.graphics.Bitmap?) {
                     failure = ""
                     events.clear()
+                    rawEvents.clear()
+                    if(local(url)!=approved) { approved=""; allowGame=false }
                     epoch++
                     cursor = null
                     address = url
@@ -224,6 +239,7 @@ internal fun BrowserPane(session: String, modifier: Modifier, visible: Boolean, 
                 if(!ready()) throw BrowserNotice("Browser paused. Restore its tab and foreground OpenCode. AI permission is retained.")
                 if (action == "browser_open") {
                     val url = request.getString("url")
+                    if(!validPage(url)) throw BrowserNotice("Use HTTPS or approve the test address via Game first.")
                     navigate(url)
                     check(failure.isEmpty())
                     return@servePane "Opening page"
@@ -245,6 +261,28 @@ internal fun BrowserPane(session: String, modifier: Modifier, visible: Boolean, 
                     val image = viewportJpeg(web)
                     guard()
                     return@servePane image
+                }
+                if(action in listOf("browser_eval","browser_key","browser_key_down","browser_key_up","browser_click_xy","browser_network","browser_console_raw")){
+                    val origin=local(web.url.orEmpty())
+                    if(!allowGame || origin==null || approved!=origin) throw BrowserNotice("Tap Game on this local test page to allow test tools.")
+                    if(action=="browser_console_raw") return@servePane JSONArray(rawEvents.toList()).toString()
+                    val key="oc"+UUID.randomUUID().toString().replace("-","")
+                    require(request.toString().length<12000)
+                    request.put("origin",origin)
+                    val command="($game)('$action',JSON.parse(${JSONObject.quote(request.toString())}),'$key')"
+                    val result=web.js(command)
+                    if(result=="null") throw BrowserNotice("No canvas or target, or page changed")
+                    if(action!="browser_eval") return@servePane JSONArray("[$result]").getString(0)
+                    try {
+                        repeat(45) {
+                            delay(100)
+                            guard()
+                            check(approved==origin)
+                            val raw=web.js("window['$key']")
+                            if(raw!="null")return@servePane JSONArray("[$raw]").getString(0)
+                        }
+                        throw BrowserNotice("Test expression timed out")
+                    } finally { if(epoch==generation)web.evaluateJavascript("delete window['$key']",null) }
                 }
                 if(action=="browser_console") return@servePane JSONArray(events.toList()).toString()
                 if(action in listOf("browser_gpu_test","browser_gpu_info","browser_performance")){
@@ -301,8 +339,11 @@ internal fun BrowserPane(session: String, modifier: Modifier, visible: Boolean, 
             TextButton(onClick={ back() },modifier=Modifier.width(42.dp)) { Text("←") }
             OutlinedTextField(address,{address=it},Modifier.weight(1f),singleLine=true,placeholder={Text("https://")})
             TextButton(onClick={
-                val url = address.trim().let { if ("://" in it) it else "https://$it" }
-                if (validPage(url)) navigate(url) else warning="ใช้ URL แบบ HTTPS"
+                val url = address.trim().let { if ("://" in it) it else if(it.startsWith("127.0.0.1:") || it.startsWith("localhost:")) "http://$it" else "https://$it" }
+                if (validPage(url) || local(url)!=null) {
+                    if(local(url)!=null && !validPage(url)) approved=local(url).orEmpty()
+                    navigate(url)
+                } else warning="ใช้ HTTPS หรือ HTTP บน localhost"
             }) { Text("ไป") }
             TextButton(onClick=minimize,contentPadding=PaddingValues(0.dp),modifier=Modifier.width(48.dp)) { Text("ย่อ") }
             TextButton(onClick=close,modifier=Modifier.width(42.dp)) { Text("×") }
@@ -316,6 +357,12 @@ internal fun BrowserPane(session: String, modifier: Modifier, visible: Boolean, 
                 Text("ทำงานเบื้องหลัง",color=Color.LightGray)
                 Spacer(Modifier.width(8.dp))
             }
+            if(local(address.trim())!=null) TextButton(onClick={
+                allowGame=!allowGame
+                approved=local(address.trim()).orEmpty()
+                rawEvents.clear()
+                warning=if(allowGame)"JS + Canvas" else ""
+            }) { Text(if(allowGame)"หยุด JS" else "Game + JS") }
             Text(warning.ifEmpty { if(enabled) "AI ดูและกดเว็บได้" else "เปิด AI เพื่ออ่าน กด และจับภาพเว็บ" },color=Color.LightGray)
         }
         if (loading) LinearProgressIndicator(Modifier.fillMaxWidth())
