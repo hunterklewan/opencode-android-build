@@ -572,6 +572,14 @@ internal fun BrowserPane(session: String, modifier: Modifier, visible: Boolean, 
                     val image=viewportJpeg(web,null,false) ?: throw BrowserNotice("Blank browser frame. Restore the browser or retry after rendering.")
                     return@servePane captured(image,"software")
                 }
+                if(action=="browser_extract"){
+                    val offset=request.getInt("offset")
+                    require(offset>=0)
+                    val raw=web.js("($script)('browser_extract',$offset)")
+                    guard()
+                    if(raw=="null") throw BrowserNotice("Page changed or offset invalid. Restart at offset 0.")
+                    return@servePane JSONArray("[$raw]").getString(0)
+                }
                 if(action=="browser_network"){
                     val raw=web.js("($network)()")
                     guard()

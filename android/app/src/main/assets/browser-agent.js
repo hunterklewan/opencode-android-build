@@ -17,11 +17,21 @@
       failedHTTP:resources.filter(r=>r.responseStatus>=400).length,
       localStorage:keys("localStorage"),sessionStorage:keys("sessionStorage")})
   }
+  if(action==="browser_extract"){
+    if(!Number.isSafeInteger(arg)||arg<0)return null
+    const body=document.body
+    if(!body||!body.getClientRects().length)return null
+    const value=body.innerText||""
+    if(arg>value.length)return null
+    let end=Math.min(arg+4000,value.length)
+    if(end<value.length && /[\uD800-\uDBFF]/.test(value[end-1]))end--
+    return JSON.stringify({title:document.title.slice(0,200),offset:arg,next:end<value.length?end:null,total:value.length,text:value.slice(arg,end)})
+  }
   if(action==="browser_wait") return document.body?.innerText.includes(text)?"found":null
   if(action==="browser_links"){
     const links=[]
     for(const el of document.links) {
-      if(el.protocol==="https:")links.push([el.innerText.slice(0,60),el.origin+el.pathname.slice(0,160)])
+      if(el.protocol==="https:" || (el.protocol==="http:" && el.origin===location.origin))links.push([el.innerText.slice(0,60),el.origin+el.pathname.slice(0,160)])
       if(links.length>=40)break
     }
     return JSON.stringify(links)
