@@ -64,6 +64,34 @@ private suspend fun WebView.readChunks(key: String, maximum: Int, guard: () -> U
     }
 }
 
+private fun android.content.Context.browserWindow(): android.view.Window? {
+    var base: android.content.Context = this
+    repeat(12) {
+        (base as? android.app.Activity)?.let { return it.window }
+        base=(base as? android.content.ContextWrapper)?.baseContext ?: return null
+    }
+    return null
+}
+
+private fun android.graphics.Bitmap.hasBrowserPixels():Boolean {
+    for(i in 1..32) for(j in 1..24) {
+        val c=getPixel(width*i/33,height*j/25)
+        if ((c ushr 24)>0 && (c and 0xf8f8f8)!=0) return true
+    }
+    return false
+}
+
+private suspend fun validCanvasFrame(jpeg:String):Boolean = withContext(Dispatchers.Default) {
+    val bytes=android.util.Base64.decode(jpeg,android.util.Base64.DEFAULT)
+    val opt=android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds=true }
+    android.graphics.BitmapFactory.decodeByteArray(bytes,0,bytes.size,opt)
+    if(opt.outWidth<=0 || opt.outHeight<=0 || opt.outWidth.toLong()*opt.outHeight>16777216L) return@withContext false
+    opt.inJustDecodeBounds=false
+    while(maxOf(opt.outWidth,opt.outHeight)/opt.inSampleSize.coerceAtLeast(1)>512) opt.inSampleSize=opt.inSampleSize.coerceAtLeast(1)*2
+    val frame=android.graphics.BitmapFactory.decodeByteArray(bytes,0,bytes.size,opt) ?: return@withContext false
+    try { frame.hasBrowserPixels() } finally { frame.recycle() }
+}
+
 private fun viewportRect(web: WebView): android.graphics.Rect? {
     val visible = android.graphics.Rect()
     if (!web.isShown || !web.hasWindowFocus() || web.windowVisibility != android.view.View.VISIBLE ||
@@ -87,12 +115,6 @@ private suspend fun viewportJpeg(web: WebView, window: android.view.Window?, sur
                 } catch (_: IllegalArgumentException) { continuation.resume(-1) }
             }
             if(result!=android.view.PixelCopy.SUCCESS || viewportRect(web)!=rect)return null
-            var bright=0
-            for(i in 1..16) for(j in 1..16) {
-                val c=bitmap.getPixel(bitmap.width*i/17,bitmap.height*j/17)
-                if((c and 0xf8f8f8)!=0)bright++
-            }
-            if(bright==0)return null
         } else {
             if(surface)return null
             val canvas = android.graphics.Canvas(bitmap)
@@ -100,6 +122,7 @@ private suspend fun viewportJpeg(web: WebView, window: android.view.Window?, sur
             web.draw(canvas)
         }
         return withContext(Dispatchers.Default) {
+            if(!bitmap.hasBrowserPixels()) return@withContext null
             val output = java.io.ByteArrayOutputStream()
             check(bitmap.compress(android.graphics.Bitmap.CompressFormat.JPEG,82,output))
             android.util.Base64.encodeToString(output.toByteArray(), android.util.Base64.NO_WRAP)
@@ -327,12 +350,20 @@ internal fun BrowserPane(session: String, modifier: Modifier, visible: Boolean, 
                         Diagnostics.log("browser","capture $source ${captureWidth}x$captureHeight")
                         return image
                     }
-                    if(full && foreground()){
-                        val image=viewportJpeg(web,(ctx as? android.app.Activity)?.window,true)
+                    suspend fun surfaceFrame():String? {
+                        if(!foreground())return null
+                        val image=viewportJpeg(web,ctx.browserWindow() ?: host.context.browserWindow(),true)
                         guard()
                         if(image!=null && foreground()) {
-                            return@servePane captured(image,"surface")
+                            return captured(image,"surface")
                         }
+                        return null
+                    }
+                    if(full) {
+                        surfaceFrame()?.let { return@servePane it }
+                    }
+                    if(!foreground() && full) {
+                        Diagnostics.log("browser","offscreen capture requested")
                     }
                     val key="oc"+UUID.randomUUID().toString().replace("-","")
                     try {
@@ -341,9 +372,13 @@ internal fun BrowserPane(session: String, modifier: Modifier, visible: Boolean, 
                         if(state=="\"ready\"") {
                             val image=web.readChunks(key,3000000,::guard)
                             if(!image.startsWith("/9j/")) throw BrowserNotice("Invalid canvas JPEG")
-                            return@servePane captured(image,"canvas")
+                            if(validCanvasFrame(image)) return@servePane captured(image,"canvas")
+                            guard()
+                            lastCapture="blank-canvas"
+                            Diagnostics.log("browser","blank canvas; retry viewport")
+                            surfaceFrame()?.let { return@servePane it }
                         }
-                        if(!full || (foreground() && state!="\"missing\"")) throw BrowserNotice("Canvas unavailable: "+state.take(60))
+                        if(state!="\"ready\"" && (!full || (foreground() && state!="\"missing\""))) throw BrowserNotice("Canvas unavailable: "+state.take(60))
                     } finally {
                         if(epoch==generation)web.evaluateJavascript("delete window['$key']",null)
                     }
@@ -358,7 +393,7 @@ internal fun BrowserPane(session: String, modifier: Modifier, visible: Boolean, 
                         }
                     }
                     guard()
-                    val image=viewportJpeg(web,null,false) ?: throw BrowserNotice("No frame")
+                    val image=viewportJpeg(web,null,false) ?: throw BrowserNotice("Blank browser frame. Restore the browser or retry after rendering.")
                     return@servePane captured(image,"software")
                 }
                 if(action in listOf("browser_eval","browser_key","browser_key_down","browser_key_up","browser_click_xy","browser_network","browser_console_raw")){
