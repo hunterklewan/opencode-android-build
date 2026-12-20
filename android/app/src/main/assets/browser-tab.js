@@ -5,7 +5,7 @@
     [role=tab][data-oc-browser] { font-size:0!important }
     [role=tab][data-oc-browser] > * { display:none!important }
     [role=tab][data-oc-browser]::before { content:"Browser AI";font:500 14px system-ui;color:#8bc6ff }
-    [data-oc-web-body] { visibility:hidden!important }
+
   `
   document.head.append(style)
   let owner, body, previous="", frame=0
@@ -62,12 +62,20 @@
       body?.removeAttribute("data-oc-web-body")
       resize.disconnect()
       body=active
-      if(body) {body.dataset.ocWebBody=""; resize.observe(body)}
+      if(body) {body.dataset.ocWebBody=""; resize.observe(body);resize.observe(owner.closest("[data-slot=session-side-pane]") || owner)}
     }
     if(!body) return send({state:"pause"})
     const r=body.getBoundingClientRect()
-    const x=Math.max(0,r.left), y=Math.max(0,r.top)
-    const end=Math.min(innerWidth,r.right), bottom=Math.min(innerHeight,r.bottom)
+    const pane=owner.closest("[data-slot=session-side-pane]") || owner.closest("[data-pane-content]")
+    const bounds=pane?.getBoundingClientRect()
+    const strip=owner.closest("[data-pane-strip]") || owner
+    const x=Math.max(0,r.left,bounds?.left||0)
+    const y=Math.max(0,r.top,bounds?.top||0,strip.getBoundingClientRect().bottom)
+    const end=Math.min(innerWidth,r.right,bounds?.right||innerWidth)
+    const bottom=Math.min(innerHeight,r.bottom,bounds?.bottom||innerHeight)
+    // During layout transitions a panel can briefly report the whole viewport.
+    // Leave the launcher available and wait for a stable split instead of covering chat.
+    if(x<innerWidth*.1) return send({state:"pause"})
     if(end-x<120 || bottom-y<100 || document.hidden ||
        Array.from(document.querySelectorAll('dialog[open],[role=dialog]:not([hidden]):not([aria-hidden=true]),[role=menu]:not([hidden]):not([aria-hidden=true])')).some(d=>d.getBoundingClientRect().height>0))
       return send({state:"pause"})

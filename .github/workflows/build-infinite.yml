@@ -274,6 +274,9 @@ jobs:
 
           ---
 
+          ## tools.11.37
+          - จำกัดพื้นที่ Browser ตามแท็บขวา เพิ่มหน้าเริ่มต้น และสร้าง WebView เมื่อเปิด URL เท่านั้น
+
           ## tools.11.36
           - เปิดเบราว์เซอร์ AI จากแท็บใหม่ในแผงด้านขวา พัก AI เมื่อสลับแท็บ
 
@@ -432,7 +435,7 @@ jobs:
           EOF
           apk_url="https://github.com/$GITHUB_REPOSITORY/releases/download/tools-$GITHUB_RUN_ID/OpenCode-Infinite-Tools-arm64.apk"
           sed -i "s|@APK_URL@|$apk_url|g" "$notes"
-          gh release create "tools-$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest --title "OpenCode Infinite tools.11.36 · Browser tab" --notes-file "$notes" OpenCode-Infinite-Tools-arm64.apk OpenCode-Infinite-Tools-arm64.apk.sha256
+          gh release create "tools-$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest --title "OpenCode Infinite tools.11.37 · Browser bounds" --notes-file "$notes" OpenCode-Infinite-Tools-arm64.apk OpenCode-Infinite-Tools-arm64.apk.sha256
   blender:
     if: inputs.blender
     runs-on: ubuntu-latest

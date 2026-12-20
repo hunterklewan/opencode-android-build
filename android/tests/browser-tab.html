@@ -19,6 +19,18 @@ check(button.previousElementSibling.textContent==='เปิดไฟล์')
 button.click()
 frame()
 check(state.state==='show' && state.rect[0]>=.39)
+const panel=document.querySelector('[role=tabpanel]')
+panel.style.marginLeft='0'
+frame()
+check(state.state==='pause' && getComputedStyle(panel).visibility==='visible')
+const pane=document.querySelector('[data-pane-content]')
+pane.style.marginLeft='40%'
+frame()
+check(state.state==='show' && state.rect[0]>=.39)
+panel.getBoundingClientRect=()=>({left:0,top:0,right:innerWidth,bottom:innerHeight,height:innerHeight})
+frame()
+check(state.rect[0]>=.39 && state.rect[1]>0 && state.rect[3]<1)
+delete panel.getBoundingClientRect
 tab.setAttribute('aria-selected','false')
 frame()
 check(state.state==='pause')

@@ -1,8 +1,10 @@
 package ai.opencode.infinite
 
 import android.net.LocalServerSocket
-import androidx.compose.ui.layout.layout
-import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.LocalDensity
 import kotlin.math.roundToInt
 import ai.opencode.infinite.runtime.ServerManager
 import android.os.Process
@@ -92,10 +94,14 @@ internal fun BrowserPane(modifier: Modifier, visible: Boolean, close: () -> Unit
     var warning by remember { mutableStateOf("") }
     var epoch by remember { mutableIntStateOf(0) }
     val script = remember { ctx.assets.open("browser-agent.js").bufferedReader().use { it.readText() } }
-    val web = remember {
+    val host = LocalView.current
+    var started by remember { mutableStateOf(false) }
+    var failure by remember { mutableStateOf("") }
+    val instance = remember { lazy {
         WebView(ctx).apply {
             if (WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE))
                 WebViewCompat.setProfile(this,"Browser")
+            setBackgroundColor(android.graphics.Color.WHITE)
             settings.javaScriptEnabled = true
             settings.domStorageEnabled = true
             settings.allowFileAccess = false
@@ -105,6 +111,7 @@ internal fun BrowserPane(modifier: Modifier, visible: Boolean, close: () -> Unit
                 override fun shouldOverrideUrlLoading(v: WebView, r: WebResourceRequest) =
                     r.isForMainFrame && !validPage(r.url.toString())
                 override fun onPageStarted(v: WebView, url: String, icon: android.graphics.Bitmap?) {
+                    failure = ""
                     epoch++
                     cursor = null
                     address = url
@@ -114,6 +121,13 @@ internal fun BrowserPane(modifier: Modifier, visible: Boolean, close: () -> Unit
                 override fun onPageFinished(v: WebView, url: String) {
                     if (url == v.url) { address = url; loading = false }
                 }
+                override fun onReceivedError(v: WebView, r: WebResourceRequest, e: WebResourceError) {
+                    if (r.isForMainFrame) {
+                        failure = "เปิดเว็บไม่ได้ (รหัส ${e.errorCode})"
+                        loading = false
+                        Diagnostics.log("browser","load error=${e.errorCode}")
+                    }
+                }
                 override fun onRenderProcessGone(v: WebView, detail: RenderProcessGoneDetail): Boolean {
                     enabled = false
                     close()
@@ -121,34 +135,59 @@ internal fun BrowserPane(modifier: Modifier, visible: Boolean, close: () -> Unit
                 }
             }
         }
-    }
-    DisposableEffect(web) { onDispose {
-        enabled = false
-        (web.parent as? android.view.ViewGroup)?.removeView(web)
-        web.destroy()
     } }
-    LaunchedEffect(visible) {
-        if (visible) web.onResume() else {
-            enabled = false
-            web.clearFocus()
-            web.onPause()
+    fun navigate(url: String) {
+        require(validPage(url))
+        address = url
+        warning = ""
+        failure = ""
+        try {
+            val view = instance.value
+            started = true
+            loading = true
+            view.loadUrl(url)
+        } catch (e: RuntimeException) {
+            loading = false
+            failure = "เปิด WebView ไม่ได้"
+            Diagnostics.log("browser","open error=${e.javaClass.simpleName}")
         }
     }
-    BackHandler(enabled = visible) { if (web.canGoBack()) web.goBack() else close() }
+    fun back() {
+        if (started && instance.value.canGoBack()) instance.value.goBack() else close()
+    }
+    DisposableEffect(instance) { onDispose {
+        if (instance.isInitialized()) {
+            val web = instance.value
+            (web.parent as? android.view.ViewGroup)?.removeView(web)
+            web.destroy()
+        }
+    } }
+    LaunchedEffect(visible, started) {
+        if (!visible) enabled = false
+        if (started) {
+            val web = instance.value
+            if (visible) web.onResume() else {
+                web.clearFocus()
+                web.onPause()
+            }
+        }
+    }
+    BackHandler(enabled = visible) { back() }
     LaunchedEffect(enabled, visible) {
         if (!enabled || !visible) { cursor = null; return@LaunchedEffect }
         try {
             servePane(File(ctx.filesDir,"vision")) { request ->
-                check(enabled && web.isShown && web.hasWindowFocus())
+                check(enabled && host.isShown && host.hasWindowFocus())
                 val action = request.getString("action")
                 if (action == "browser_open") {
                     val url = request.getString("url")
-                    require(validPage(url))
-                    loading = true
-                    web.loadUrl(url)
+                    navigate(url)
+                    check(failure.isEmpty())
                     return@servePane "Opening page"
                 }
-                require(!loading && validPage(web.url.orEmpty()))
+                check(started && !loading && failure.isEmpty())
+                val web = instance.value
+                require(web.isShown && validPage(web.url.orEmpty()))
                 require(action in listOf("browser_read","browser_scroll","browser_click"))
                 val arg = if (action == "browser_click") request.getInt("id")
                     else request.optInt("pixels").coerceIn(-3000,3000)
@@ -167,13 +206,14 @@ internal fun BrowserPane(modifier: Modifier, visible: Boolean, close: () -> Unit
         } catch (e: CancellationException) { throw e }
         catch (_: Exception) { enabled = false; warning = "เปิดการควบคุมไม่ได้" }
     }
+    if (!visible) return
     Column(modifier.background(Color(0xff10141c)).padding(start=2.dp)) {
         Row(verticalAlignment=Alignment.CenterVertically) {
-            TextButton(onClick={ if(web.canGoBack()) web.goBack() },modifier=Modifier.width(42.dp)) { Text("←") }
+            TextButton(onClick={ back() },modifier=Modifier.width(42.dp)) { Text("←") }
             OutlinedTextField(address,{address=it},Modifier.weight(1f),singleLine=true,placeholder={Text("https://")})
             TextButton(onClick={
                 val url = address.trim().let { if ("://" in it) it else "https://$it" }
-                if (validPage(url)) web.loadUrl(url) else warning="ใช้ URL แบบ HTTPS"
+                if (validPage(url)) navigate(url) else warning="ใช้ URL แบบ HTTPS"
             }) { Text("ไป") }
             TextButton(onClick=close,modifier=Modifier.width(42.dp)) { Text("×") }
         }
@@ -185,7 +225,20 @@ internal fun BrowserPane(modifier: Modifier, visible: Boolean, close: () -> Unit
         }
         if (loading) LinearProgressIndicator(Modifier.fillMaxWidth())
         Box(Modifier.weight(1f).fillMaxWidth()) {
-            AndroidView(factory={web},modifier=Modifier.fillMaxSize())
+            if (started) AndroidView(factory={instance.value},modifier=Modifier.fillMaxSize())
+            if (!started || failure.isNotEmpty() || (loading && epoch == 0)) {
+                Column(Modifier.fillMaxSize().background(Color(0xff10141c)).padding(12.dp),
+                    verticalArrangement=Arrangement.Center, horizontalAlignment=Alignment.CenterHorizontally) {
+                    Text(failure.ifEmpty { if (loading) "กำลังโหลดเว็บ…" else "เบราว์เซอร์ AI" },
+                        style=MaterialTheme.typography.titleMedium,color=Color.White)
+                    if (failure.isNotEmpty()) {
+                        TextButton(onClick={ if (validPage(address)) navigate(address) }) { Text("ลองอีกครั้ง") }
+                    } else if (!started) {
+                        Text("พิมพ์ที่อยู่เว็บด้านบน หรือเปิด AI แล้วสั่งในแชท",color=Color.LightGray)
+                        TextButton(onClick={ navigate("https://example.org") }) { Text("ทดสอบเปิด example.org") }
+                    }
+                }
+            }
             val pos = cursor
             val x by animateFloatAsState(pos?.x ?: .5f,tween(250),label="x")
             val y by animateFloatAsState(pos?.y ?: .5f,tween(250),label="y")
@@ -230,14 +283,25 @@ internal fun WebView.bindBrowserSlot(update: (BrowserSlot?) -> Unit) {
     }
 }
 
-// Position the native WebView inside the active HTML tab, leaving the strip and split handle accessible.
-internal fun Modifier.inBrowserSlot(slot: BrowserSlot) = layout { measurable, constraints ->
-    val w = constraints.maxWidth
-    val h = constraints.maxHeight
-    val x = (slot.left*w).roundToInt()
-    val y = (slot.top*h).roundToInt()
-    val width = if (slot.visible) ((slot.right*w).roundToInt()-x).coerceAtLeast(1) else w
-    val height = if (slot.visible) ((slot.bottom*h).roundToInt()-y).coerceAtLeast(1) else h
-    val child = measurable.measure(Constraints.fixed(width,height))
-    layout(w,h) { if (slot.visible) child.place(x,y) }
+// Measure only the tab. An invalid or transient full-screen rectangle must never cover chat.
+@Composable
+internal fun BrowserTab(slot: BrowserSlot, close: () -> Unit) {
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val w = constraints.maxWidth
+        val h = constraints.maxHeight
+        val x = (slot.left*w).roundToInt()
+        val y = (slot.top*h).roundToInt()
+        val width = (slot.right*w).roundToInt()-x
+        val height = (slot.bottom*h).roundToInt()-y
+        val shown = slot.visible && slot.left >= 0.1f && width > 0 && height > 0
+        val density = LocalDensity.current
+        val size = with(density) {
+            Modifier.absoluteOffset { IntOffset(x,y) }
+                .size(width.coerceAtLeast(0).toDp(), height.coerceAtLeast(0).toDp()).clipToBounds()
+        }
+        LaunchedEffect(shown) {
+            Diagnostics.log("browser","shown=$shown tab=${width}x$height at $x,$y host=${w}x$h")
+        }
+        BrowserPane(size,shown,close)
+    }
 }

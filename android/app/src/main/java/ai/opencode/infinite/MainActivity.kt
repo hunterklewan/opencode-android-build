@@ -784,7 +784,7 @@ private fun App(controller: InfiniteController) {
                 AndroidView(factory = { view }, modifier = Modifier.fillMaxSize())
             }
             browserSlot?.let { slot ->
-                BrowserPane(Modifier.inBrowserSlot(slot), slot.visible) {
+                BrowserTab(slot) {
                     browserSlot = null
                     if (viewAlive.get()) view.evaluateJavascript("window.ocBrowserTab?.clear()", null)
                 }
