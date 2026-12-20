@@ -8,7 +8,26 @@
 
   `
   document.head.append(style)
-  let owner, body, previous="", frame=0
+  const current=()=>(location.protocol==="file:" ? location.hash : location.pathname).match(/\/session\/(ses_[a-zA-Z0-9_-]{1,80})(?:\/|$)/)?.[1] || ""
+  let session=current(), owner, body, previous="", frame=0
+  const saved=new Map()
+  const save=(mode)=>{if(session) saved.set(session,mode)}
+  function detach(){
+    owner?.removeAttribute("data-oc-browser")
+    unlock(body)
+    body?.removeAttribute("data-oc-web-body")
+    owner=body=null
+    resize.disconnect()
+  }
+  function switchSession(){
+    const next=current()
+    if(next===session)return
+    if(owner) send({state:"pause"})
+    detach()
+    session=next
+    previous=""
+    park(saved.has(session))
+  }
   const resize = new ResizeObserver(queue)
   function queue() { if(!frame) frame=requestAnimationFrame(sync) }
   // Keep the tab strip live. Lock only the launchers under the native view.
@@ -24,7 +43,7 @@
         body.setAttribute("inert","")
       }
     } else unlock(body)
-    const msg=JSON.stringify(value)
+    const msg=JSON.stringify({...value,session})
     if(msg!==previous) { previous=msg; window.OCBrowserSlot.postMessage(msg) }
   }
   let parked=false
@@ -37,14 +56,15 @@
   }
   function release(keep) {
     park(keep)
-    owner?.removeAttribute("data-oc-browser")
-    unlock(body)
-    body?.removeAttribute("data-oc-web-body")
-    owner=body=null
-    resize.disconnect()
+    if(keep) save("minimized")
+    else saved.delete(session)
+    detach()
     send({state:keep ? "pause" : "close"})
   }
-  window.ocBrowserTab={clear:()=>release(false),minimize:()=>release(true)}
+  window.ocBrowserTab={
+    clear:id=>{if(!id||id===session)release(false);else saved.delete(id)},
+    minimize:id=>{if(!id||id===session)release(true);else saved.set(id,"minimized")}
+  }
   function install(pane,tab,panel) {
     const list=panel.querySelector("[data-scrollable] > div") || panel.querySelector("button")?.parentElement
     if(!list || list.querySelector("[data-oc-web-launch]")) return
@@ -57,10 +77,16 @@
     button.className=last.className
     button.innerHTML='<span style="display:flex;gap:8px;align-items:center;font-size:13px;font-weight:440"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="12" cy="12" r="10"/><ellipse cx="12" cy="12" rx="4" ry="10"/><path d="M2 12h20"/></svg><span data-oc-web-title>เบราว์เซอร์ AI</span></span>'
     button.onclick=()=>{
+      switchSession()
+      if(!session && location.protocol!=="file:"){
+        button.querySelector("[data-oc-web-title]").textContent="เริ่มแชทก่อนเปิดเบราว์เซอร์"
+        return
+      }
       const target=pane.querySelector('[role=tab][aria-selected=true]')
       if(!target) return
       if(owner && owner!==target) { owner.click(); return }
       park(false)
+      save("open")
       owner=target
       owner.dataset.ocBrowser=""
       queue()
@@ -70,7 +96,12 @@
   }
   function sync() {
     frame=0
-    if(owner && !owner.isConnected) release(true)
+    switchSession()
+    if(owner && !owner.isConnected) {
+      detach()
+      park(true)
+      send({state:"pause"})
+    }
     let active=null
     for(const pane of document.querySelectorAll('[data-pane-content], [data-slot=session-side-pane] [data-component^=tabs]:not([data-pane-content])')) {
       const tab=pane.querySelector('[role=tab][aria-selected=true]')
@@ -78,6 +109,11 @@
       const panel=Array.from(pane.querySelectorAll('[role=tabpanel]')).find(el=>
         el.getBoundingClientRect().height>0 && el.querySelector("button") && !el.parentElement.closest("[inert]") && (!el.hasAttribute("inert") || el.hasAttribute("data-oc-locked")))
       if(!panel) continue
+      if(!owner && saved.get(session)==="open"){
+        owner=tab
+        owner.dataset.ocBrowser=""
+        park(false)
+      }
       if(owner===tab) active=panel
       else install(pane,tab,panel)
     }
@@ -107,6 +143,16 @@
       return send({state:"pause"})
     send({state:"show",portrait,rect:[x/innerWidth,y/innerHeight,end/innerWidth,bottom/innerHeight]})
   }
+  for(const method of ["pushState","replaceState"]){
+    const original=history[method]
+    history[method]=function(...args){
+      const result=original.apply(this,args)
+      switchSession()
+      queue()
+      return result
+    }
+  }
+  window.addEventListener("popstate",queue)
   new MutationObserver(queue).observe(document.body,{childList:true,subtree:true,attributes:true,attributeFilter:["aria-selected","hidden","inert","open","aria-hidden"]})
   for(const type of ["resize","transitionend","animationend","visibilitychange","pointerup"]) window.addEventListener(type,queue,true)
   queue()

@@ -115,6 +115,7 @@ jobs:
           node --check android/app/src/main/assets/browser-tab.js
           google-chrome --headless --no-sandbox --disable-gpu --dump-dom "file://$PWD/android/tests/browser-tab.html" > "$RUNNER_TEMP/browser-test.html"
           grep -F 'data-result="passed"' "$RUNNER_TEMP/browser-test.html"
+          python3 -B android/tests/browser-sessions.py
           node android/tests/browser-touch.mjs
           rustc --edition 2024 --test web/crates/infinite-core/src/engine/round_policy.rs -o "$RUNNER_TEMP/round-policy-test"
           "$RUNNER_TEMP/round-policy-test"
@@ -275,6 +276,9 @@ jobs:
           ติดตั้งทับแอปเดิมได้เลย **ไม่ต้องถอน** เพราะเซ็นด้วยคีย์เดิม
 
           ---
+
+          ## tools.11.42
+          - แยกหน้า Browser ช่องคำสั่ง MCP และสิทธิ์ AI ตามแชท คืนแท็บที่เปิดไว้เมื่อกลับมา
 
           ## tools.11.41
           - เปิด AI ครั้งเดียวเพื่อทดสอบเว็บ HTTPS และจับภาพหน้าเว็บตามคำสั่ง ทำงานเบื้องหลังได้จนกว่าจะกดหยุด
@@ -451,7 +455,7 @@ jobs:
           EOF
           apk_url="https://github.com/$GITHUB_REPOSITORY/releases/download/tools-$GITHUB_RUN_ID/OpenCode-Infinite-Tools-arm64.apk"
           sed -i "s|@APK_URL@|$apk_url|g" "$notes"
-          gh release create "tools-$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest --title "OpenCode Infinite tools.11.41 · Background browser and WebGPU" --notes-file "$notes" OpenCode-Infinite-Tools-arm64.apk OpenCode-Infinite-Tools-arm64.apk.sha256
+          gh release create "tools-$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest --title "OpenCode Infinite tools.11.42 · Browser sessions" --notes-file "$notes" OpenCode-Infinite-Tools-arm64.apk OpenCode-Infinite-Tools-arm64.apk.sha256
   blender:
     if: inputs.blender
     runs-on: ubuntu-latest

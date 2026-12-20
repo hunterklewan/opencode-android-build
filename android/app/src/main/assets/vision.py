@@ -42,12 +42,14 @@ tools.extend([
     schema("browser_scroll","Scroll by signed CSS pixels, positive down. Read again afterwards.",dict(pixels="integer"))
 ])
 
-def browser(name,a):
+def browser(name,a,session):
+    if not isinstance(session,str) or not re.fullmatch(r"ses_[A-Za-z0-9_-]{1,80}", session):
+        raise ValueError("Missing OpenCode session ID. Cannot choose a browser safely.")
     import socket
     with socket.socket(socket.AF_UNIX,socket.SOCK_STREAM) as sock:
         sock.settimeout(10)
-        try:sock.connect("\0"+(root/"browser.socket").read_text())
-        except FileNotFoundError:raise ValueError("Browser not mounted. Open or restore Browser from New Tab.")
+        try:sock.connect("\0"+(root/f"browser-{session}.socket").read_text())
+        except FileNotFoundError:raise ValueError("Open Browser once in this chat. Each chat has its own browser.")
         except OSError as e:raise ValueError("Browser connection unavailable (errno %s). Reopen the Browser tab."%e.errno)
         sock.sendall((json.dumps(dict(action=name,**a))+"\n").encode())
         with sock.makefile("rb") as f:
@@ -57,10 +59,10 @@ def browser(name,a):
         if "error" in result:raise ValueError(result["error"])
         return [dict(type="text",text=result["text"])]
 
-def call(name,a):
+def call(name,a,session=None):
     spec=next((t for t in tools if t["name"]==name),None)
     if not spec or set(a)!=set(spec["inputSchema"]["required"]):raise ValueError("Tool disabled or invalid parameters")
-    if name.startswith("browser_"):return browser(name,a)
+    if name.startswith("browser_"):return browser(name,a,session)
     if name == "launch_app":
         package = a["package"]
         if not isinstance(package, str) or len(package) > 255 or not re.fullmatch(
@@ -115,7 +117,7 @@ def handle(q):
     elif method=="ping":reply["result"]={}
     elif method=="tools/list":reply["result"]={"tools":tools}
     elif method=="tools/call":
-        try:reply["result"]={"content":call(q["params"]["name"],q["params"].get("arguments",{}))}
+        try:reply["result"]={"content":call(q["params"]["name"],q["params"].get("arguments",{}),q["params"].get("_meta",{}).get("ai.opencode/sessionID"))}
         except Exception as e:reply["result"]=dict(isError=True,content=[dict(type="text",text=str(e)[:180])])
     else:reply["error"]=dict(code=-32601,message="Unknown method")
     return reply

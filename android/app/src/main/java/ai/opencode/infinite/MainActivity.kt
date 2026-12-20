@@ -374,16 +374,28 @@ private fun App(controller: InfiniteController) {
         )
     }
 
-    var browserSlot by remember(webGeneration) { mutableStateOf<BrowserSlot?>(null) }
+    val browserSlots = remember { androidx.compose.runtime.mutableStateMapOf<String,BrowserSlot>() }
+    val pausedSlot = BrowserSlot(0f,0f,0f,0f)
+    fun pauseTabs() {
+        browserSlots.keys.toList().forEach { browserSlots[it] = pausedSlot }
+    }
     val view = remember(webGeneration) {
         WebView(context).apply {
-            bindBrowserSlot { if (viewAlive.get()) browserSlot = it }
+            bindBrowserSlot { session, slot ->
+                if (viewAlive.get()) {
+                    if (slot == null) browserSlots.remove(session)
+                    else if (slot.visible) {
+                        pauseTabs()
+                        browserSlots[session] = slot
+                    } else if (session in browserSlots) browserSlots[session] = pausedSlot
+                }
+            }
             val gate = BrowserTouchGate()
             setOnTouchListener { host, event ->
                 val action = event.actionMasked
                 if (gate.filter(action == android.view.MotionEvent.ACTION_DOWN,
                         action == android.view.MotionEvent.ACTION_UP || action == android.view.MotionEvent.ACTION_CANCEL,
-                        browserSlot, event.x, event.y, host.width, host.height)) return@setOnTouchListener true
+                        browserSlots.values.firstOrNull { it.visible }, event.x, event.y, host.width, host.height)) return@setOnTouchListener true
                 if (event.actionMasked == android.view.MotionEvent.ACTION_UP) lastTapY[0] = event.y.toInt()
                 false
             }
@@ -434,7 +446,7 @@ private fun App(controller: InfiniteController) {
                 override fun onPageStarted(view: WebView, url: String, favicon: android.graphics.Bitmap?) {
                     videoStream.clear()
                     super.onPageStarted(view, url, favicon)
-                    browserSlot = browserSlot?.let { BrowserSlot(0f,0f,0f,0f) }
+                    pauseTabs()
                     // `currentPage` is what the download bridge checks; it must be updated even for
                     // a remote URL so a page that is not the local app cannot write files.
                     currentPage.set(url)
@@ -788,13 +800,13 @@ private fun App(controller: InfiniteController) {
             key(webGeneration) {
                 AndroidView(factory = { view }, modifier = Modifier.fillMaxSize())
             }
-            browserSlot?.let { slot ->
-                BrowserTab(slot, minimize = {
-                    browserSlot = BrowserSlot(0f,0f,0f,0f)
-                    if (viewAlive.get()) view.evaluateJavascript("window.ocBrowserTab?.minimize()", null)
+            for ((session, slot) in browserSlots.toMap()) key(session) {
+                BrowserTab(session,slot, minimize = {
+                    browserSlots[session] = pausedSlot
+                    if (viewAlive.get()) view.evaluateJavascript("window.ocBrowserTab?.minimize('$session')", null)
                 }) {
-                    browserSlot = null
-                    if (viewAlive.get()) view.evaluateJavascript("window.ocBrowserTab?.clear()", null)
+                    browserSlots.remove(session)
+                    if (viewAlive.get()) view.evaluateJavascript("window.ocBrowserTab?.clear('$session')", null)
                 }
             }
             pickerTypes?.let { types ->

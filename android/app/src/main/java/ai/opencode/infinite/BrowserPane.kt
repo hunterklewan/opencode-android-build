@@ -65,10 +65,10 @@ private suspend fun viewportJpeg(web: WebView): String {
 }
 
 // Only the app UID may issue commands. No JavaScript interface on external pages.
-private suspend fun servePane(dir: File, execute: suspend (JSONObject) -> String) = coroutineScope {
+private suspend fun servePane(dir: File, session: String, execute: suspend (JSONObject) -> String) = coroutineScope {
     val name = "oc." + UUID.randomUUID()
     val socket = LocalServerSocket(name)
-    val marker = File(dir,"browser.socket")
+    val marker = File(dir,"browser-$session.socket")
     try {
         dir.mkdirs()
         marker.writeText(name)
@@ -105,7 +105,7 @@ private suspend fun servePane(dir: File, execute: suspend (JSONObject) -> String
 
 @Suppress("SetJavaScriptEnabled")
 @Composable
-internal fun BrowserPane(modifier: Modifier, visible: Boolean, minimize: () -> Unit, close: () -> Unit) {
+internal fun BrowserPane(session: String, modifier: Modifier, visible: Boolean, minimize: () -> Unit, close: () -> Unit) {
     val ctx = LocalContext.current
     var address by remember { mutableStateOf("") }
     var loading by remember { mutableStateOf(false) }
@@ -124,7 +124,7 @@ internal fun BrowserPane(modifier: Modifier, visible: Boolean, minimize: () -> U
     val instance = remember { lazy {
         WebView(ctx).apply {
             if (WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE))
-                WebViewCompat.setProfile(this,"Browser")
+                WebViewCompat.setProfile(this,"Browser_$session")
             setBackgroundColor(android.graphics.Color.WHITE)
             settings.javaScriptEnabled = true
             settings.domStorageEnabled = true
@@ -213,7 +213,7 @@ internal fun BrowserPane(modifier: Modifier, visible: Boolean, minimize: () -> U
     LaunchedEffect(enabled) { if (!enabled) { cursor = null } }
     LaunchedEffect(Unit) {
         try {
-            servePane(File(ctx.filesDir,"vision")) { request ->
+            servePane(File(ctx.filesDir,"vision"),session) { request ->
                 val action = request.getString("action")
                 fun foreground() = shown && host.isShown && host.hasWindowFocus()
                 fun ready() = browserAllowed(enabled, background, foreground())
@@ -357,20 +357,22 @@ internal fun BrowserPane(modifier: Modifier, visible: Boolean, minimize: () -> U
     }
 }
 
-internal fun WebView.bindBrowserSlot(update: (BrowserSlot?) -> Unit) {
+internal fun WebView.bindBrowserSlot(update: (String, BrowserSlot?) -> Unit) {
     if (!WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) return
     WebViewCompat.addWebMessageListener(this, "OCBrowserSlot", setOf("*")) { _, msg, origin, main, _ ->
         if (main && WebRoutes.isServerPage(origin.toString(), ServerManager.currentPort())) {
             runCatching {
                 val event = JSONObject(msg.data.orEmpty())
+                val session = event.optString("session")
+                require(session.matches(Regex("ses_[a-zA-Z0-9_-]{1,80}")))
                 when(event.getString("state")) {
-                    "pause" -> update(BrowserSlot(0f,0f,0f,0f))
-                    "close" -> update(null)
+                    "pause" -> update(session,BrowserSlot(0f,0f,0f,0f))
+                    "close" -> update(session,null)
                     "show" -> {
                         val bounds = event.getJSONArray("rect")
                         fun edge(i: Int) = bounds.getDouble(i).toFloat().also { require(it in 0f..1f) }
                         val portrait = (height > width || resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_PORTRAIT) && event.optBoolean("portrait")
-                        update(BrowserSlot(edge(0),edge(1),edge(2),edge(3),portrait))
+                        update(session,BrowserSlot(edge(0),edge(1),edge(2),edge(3),portrait))
                     }
                     else -> Unit
                 }
@@ -381,7 +383,7 @@ internal fun WebView.bindBrowserSlot(update: (BrowserSlot?) -> Unit) {
 
 // Measure only the tab. An invalid or transient full-screen rectangle must never cover chat.
 @Composable
-internal fun BrowserTab(slot: BrowserSlot, minimize: () -> Unit, close: () -> Unit) {
+internal fun BrowserTab(session: String, slot: BrowserSlot, minimize: () -> Unit, close: () -> Unit) {
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val w = constraints.maxWidth
         val h = constraints.maxHeight
@@ -402,6 +404,6 @@ internal fun BrowserTab(slot: BrowserSlot, minimize: () -> Unit, close: () -> Un
         LaunchedEffect(shown) {
             Diagnostics.log("browser","shown=$shown tab=${width}x$height at $x,$y host=${w}x$h")
         }
-        BrowserPane(size,shown,minimize,close)
+        BrowserPane(session,size,shown,minimize,close)
     }
 }
