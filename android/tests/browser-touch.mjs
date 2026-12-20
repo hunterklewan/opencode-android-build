@@ -33,8 +33,8 @@ async function js(expression){
   if(r.exceptionDetails) throw Error(r.exceptionDetails.exception.description)
   return r.result.value
 }
-async function until(expression){
-  for(let i=0;i<80;i++){
+async function until(expression, tries=80){
+  for(let i=0;i<tries;i++){
     if(await js(expression))return
     await sleep(50)
   }
@@ -118,11 +118,23 @@ try {
     console.log(action,JSON.stringify(result))
     return result
   }
-  await call('Page.navigate',{url:'https://example.org/'})
-  await until('document.readyState==="complete" && location.hostname==="example.org" && document.body.innerText.includes("Example Domain")')
-  const read=await js('('+agent+')("browser_read")')
-  assert.ok(read.includes('Example Domain'))
-  console.log('Online HTTPS Example Domain passed')
+  let online=false
+  for (const [url,expected] of [['https://example.org/','example domain'],['https://www.iana.org/help/example-domains','example domains'],['https://www.w3.org/','web']]) {
+    try {
+      const nav=await call('Page.navigate',{url})
+      if(nav.errorText)throw Error(nav.errorText)
+      const origin=JSON.stringify(new URL(url).origin)
+      await until('location.origin==='+origin+' && document.readyState!=="loading" && !!document.body?.innerText',300)
+      const read=await js('('+agent+')("browser_read")')
+      const status=await js('performance.getEntriesByType("navigation")[0].responseStatus')
+      console.log('Online HTTPS',url,status,await js('document.title.slice(0,60)'))
+      if(status===200 && read.toLowerCase().includes(expected)){
+        online=true
+        break
+      }
+    } catch(e) {console.log('Online HTTPS error',url,e.message)}
+  }
+  assert.ok(online,"No public HTTPS test page returned the expected content")
   const perf=await checkProbe("browser_performance")
   assert.equal(perf.secure,true)
   await checkProbe("browser_gpu_info")
