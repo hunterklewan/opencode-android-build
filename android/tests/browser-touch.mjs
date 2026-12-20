@@ -166,14 +166,14 @@ try {
       pass.end();device.queue.submit([enc.finish()])
       const status=(${shot})("jpegTest")
       if(status!=="ready")return status
-      const img=new Image()
-      img.src="data:image/jpeg;base64,"+window.jpegTest
-      await img.decode()
+      const bytes=Uint8Array.from(atob(window.jpegTest),s=>s.charCodeAt(0))
+      const img=await createImageBitmap(new Blob([bytes],{type:"image/jpeg"}))
       const sample=document.createElement("canvas").getContext("2d")
       sample.drawImage(img,0,0)
       device.destroy()
       return [...sample.getImageData(5,5,1,1).data]
     })()`})
+    if(data.exceptionDetails)throw Error(data.exceptionDetails.exception?.description||data.exceptionDetails.text)
     const pixel=data.result.value
     console.log("WebGPU JPEG pixel",pixel)
     assert.ok(pixel[0]>230 && pixel[1]<20 && pixel[2]<20)
