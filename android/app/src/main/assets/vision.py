@@ -20,6 +20,10 @@ if control:
         schema("back","Android back button.",{})])
 
 tools.extend([
+    schema("browser_target","One step exact visible DOM label, placeholder, aria-label, name or id. op=locate/click/fill/select. text empty for locate/click. No secrets. Ambiguous labels do nothing.",dict(label="string",op="string",text="string")),
+    schema("browser_click_image","Approved local game only. Click from last full browser_screenshot pixel coordinates x,y with its image width,height. Retake after changes.",dict(x="integer",y="integer",width="integer",height="integer")),
+    schema("browser_drag_image","Approved local game only. Drag joystick from x,y to endX,endY on last full screenshot over ms (50-3000). Use original image width and height.",dict(x="integer",y="integer",endX="integer",endY="integer",width="integer",height="integer",ms="integer")),
+    schema("browser_hold","Approved local game canvas only. Hold movement keys like w+d, ArrowUp, Shift+w or Space for 50-3000 ms then release.",dict(keys="string",ms="integer")),
     schema("browser_gpu_info","Check WebGL2, secure context and WebGPU adapter for the current page.",{}),
     schema("browser_gpu_test","Test WebGPU compute with one tiny shader and verify readback equals 42. Null means unavailable.",{}),
     schema("browser_performance","Read navigation and resource timings plus foreground animation callback frequency, not actual game FPS.",{}),
@@ -51,6 +55,8 @@ tools.extend([
 ])
 
 next(t for t in tools if t["name"]=="browser_canvas_shot")["inputSchema"]["required"]=[]
+
+next(t for t in tools if t["name"]=="browser_target")["inputSchema"]["required"]=["label","op"]
 
 def cache_shot(data):
     import uuid,time
@@ -106,6 +112,9 @@ def browser(name,a,session):
 def call(name,a,session=None):
     spec=next((t for t in tools if t["name"]==name),None)
     if name=="browser_canvas_shot" and "path" in a and set(a)=={"path"}:return browser(name,a,session)
+    if name=="browser_target" and set(a)<= {"label","op","text"} and {"label","op"}<=set(a):
+        if a["op"] in ("fill","select") and "text" not in a:raise ValueError("Missing text")
+        return browser(name,dict({"text":""},**a),session)
     if not spec or set(a)!=set(spec["inputSchema"]["required"]):raise ValueError("Tool disabled or invalid parameters")
     if name.startswith("browser_"):return browser(name,a,session)
     if name == "launch_app":

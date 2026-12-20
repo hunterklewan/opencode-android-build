@@ -238,6 +238,9 @@ internal fun BrowserPane(session: String, modifier: Modifier, visible: Boolean, 
     val shown by rememberUpdatedState(visible)
     var cursor by remember { mutableStateOf<Offset?>(null) }
     var warning by remember { mutableStateOf("") }
+    var shotView by remember { mutableStateOf("") }
+    val viewSignature="(()=>{const v=visualViewport;return [innerWidth,innerHeight,scrollX,scrollY,v?.scale,v?.offsetLeft,v?.offsetTop,v?.width,v?.height,performance.timeOrigin]})()"
+    var shotSize by remember { mutableStateOf(androidx.compose.ui.unit.IntSize.Zero) }
     var lastCapture by remember { mutableStateOf("none") }
     var epoch by remember { mutableIntStateOf(0) }
     val script = remember { ctx.assets.open("browser-agent.js").bufferedReader().use { it.readText() } }
@@ -381,12 +384,19 @@ internal fun BrowserPane(session: String, modifier: Modifier, visible: Boolean, 
                 if(action=="browser_screenshot" || action=="browser_canvas_shot"){
                     if(web.width<=0 || web.height<=0) throw BrowserNotice("Viewport is not laid out yet.")
                     val full = action=="browser_screenshot"
+                    shotView=""
+                    val signature=web.js(viewSignature)
+                    guard()
                     val captureWidth=web.width
                     val captureHeight=web.height
-                    fun captured(image:String, source:String):String {
+                    suspend fun captured(image:String, source:String):String {
                         guard()
                         if(web.width!=captureWidth || web.height!=captureHeight)
                             throw BrowserNotice("Viewport resized. Retry capture.")
+                        if(web.js(viewSignature)!=signature)throw BrowserNotice("Viewport moved. Retry capture.")
+                        guard()
+                        shotView=signature
+                        shotSize=androidx.compose.ui.unit.IntSize(captureWidth,captureHeight)
                         lastCapture=source
                         Diagnostics.log("browser","capture $source ${captureWidth}x$captureHeight")
                         return image
@@ -435,16 +445,70 @@ internal fun BrowserPane(session: String, modifier: Modifier, visible: Boolean, 
                     val image=viewportJpeg(web,null,false) ?: throw BrowserNotice("Blank browser frame. Restore the browser or retry after rendering.")
                     return@servePane captured(image,"software")
                 }
-                if(action in listOf("browser_eval","browser_key","browser_key_down","browser_key_up","browser_click_xy","browser_network","browser_console_raw")){
+                if(action in listOf("browser_drag_image","browser_click_image","browser_hold","browser_eval","browser_key","browser_key_down","browser_key_up","browser_click_xy","browser_network","browser_console_raw")){
                     val origin=local(web.url.orEmpty())
                     if(!allowGame || origin==null || approved!=origin) throw BrowserNotice("Tap Game on this local test page to allow test tools.")
                     if(action=="browser_console_raw") return@servePane JSONArray(rawEvents.toList()).toString()
                     val key="oc"+UUID.randomUUID().toString().replace("-","")
                     require(request.toString().length<12000)
+                    if(action=="browser_click_image" || action=="browser_drag_image"){
+                        if(shotView.isEmpty() || web.js(viewSignature)!=shotView)throw BrowserNotice("Page moved. Take a fresh browser_screenshot.")
+                        guard()
+                        if(lastCapture !in listOf("surface","software","composite") || web.width!=shotSize.width || web.height!=shotSize.height)
+                            throw BrowserNotice("Take a fresh browser_screenshot first.")
+                        val scale=minOf(1f,1600f/maxOf(web.width,web.height))
+                        val w=request.getInt("width")
+                        val h=request.getInt("height")
+                        if(w!=(web.width*scale).roundToInt() || h!=(web.height*scale).roundToInt())throw BrowserNotice("Image size changed. Use original screenshot dimensions.")
+                        fun point(x:String,y:String):Offset {
+                            val px=request.getInt(x)
+                            val py=request.getInt(y)
+                            require(px in 0 until w && py in 0 until h)
+                            return Offset((px+.5f)/w,(py+.5f)/h)
+                        }
+                        val start=point("x","y")
+                        cursor=start
+                        shotView=""
+                        if(action=="browser_drag_image"){
+                            if(!foreground())throw BrowserNotice("Restore browser for a touch drag")
+                            val end=point("endX","endY")
+                            val ms=request.getLong("ms")
+                            require(ms in 50L..3000L)
+                            val down=android.os.SystemClock.uptimeMillis()
+                            fun touch(type:Int,pos:Offset):Boolean {
+                                val event=android.view.MotionEvent.obtain(down,android.os.SystemClock.uptimeMillis(),type,pos.x*web.width,pos.y*web.height,0)
+                                event.source=android.view.InputDevice.SOURCE_TOUCHSCREEN
+                                return try { web.dispatchTouchEvent(event) } finally { event.recycle() }
+                            }
+                            var pos=start
+                            var finished=false
+                            try {
+                                if(!touch(android.view.MotionEvent.ACTION_DOWN,start))throw BrowserNotice("Touch rejected")
+                                do {
+                                    delay(16)
+                                    guard()
+                                    if(!foreground() || !allowGame || approved!=origin || web.width!=shotSize.width || web.height!=shotSize.height)throw BrowserNotice("Drag interrupted")
+                                    val t=((android.os.SystemClock.uptimeMillis()-down).toFloat()/ms).coerceIn(0f,1f)
+                                    pos=start+(end-start)*t
+                                    cursor=pos
+                                    touch(android.view.MotionEvent.ACTION_MOVE,pos)
+                                } while(t<1f)
+                                touch(android.view.MotionEvent.ACTION_UP,end)
+                                finished=true
+                                return@servePane "Drag dispatched"
+                            } finally { if(!finished)touch(android.view.MotionEvent.ACTION_CANCEL,pos) }
+                        }
+                    }
                     request.put("origin",origin)
                     val command="($game)('$action',JSON.parse(${JSONObject.quote(request.toString())}),'$key')"
                     val result=web.js(command)
                     if(result=="null") throw BrowserNotice("No canvas or target, or page changed")
+                    if(action=="browser_hold") {
+                        try { delay(request.getLong("ms").coerceIn(50L,3000L)) }
+                        finally { if(epoch==generation)web.evaluateJavascript("window['$key']?.()",null) }
+                        guard()
+                        return@servePane "Movement interval elapsed; release requested"
+                    }
                     if(action!="browser_eval") return@servePane JSONArray("[$result]").getString(0)
                     try {
                         repeat(45) {
@@ -482,6 +546,17 @@ internal fun BrowserPane(session: String, modifier: Modifier, visible: Boolean, 
                     return@servePane JSONObject().put("count",names.size)
                         .put("names",JSONArray(names.take(40).map { if(safe.matches(it)) it else "[masked]" }))
                         .put("cookiesEnabled",jar.acceptCookie()).toString()
+                }
+                if(action=="browser_target"){
+                    require(request.toString().length<=3000)
+                    val label=request.getString("label")
+                    val operation=request.getString("op")
+                    val value=request.getString("text")
+                    val args=JSONObject().put("label",label).put("op",operation)
+                    val raw=web.js("($script)('browser_target',$args,${JSONObject.quote(value)})")
+                    guard()
+                    if(raw=="null")throw BrowserNotice("Unsupported or protected field")
+                    return@servePane JSONArray("[$raw]").getString(0)
                 }
                 val target = action in listOf("browser_click","browser_fill","browser_select")
                 require(target || action in listOf("browser_read","browser_scroll","browser_site",

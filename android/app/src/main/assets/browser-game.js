@@ -18,7 +18,15 @@
       return {url:(url.origin+url.pathname).slice(0,180),method:e.entryType==="navigation"?"GET":null,status:e.responseStatus||null,type:e.initiatorType}
     }))
   }
-  const canvas=[...document.querySelectorAll("canvas")].find(c=>c.getBoundingClientRect().width>0)
+  const canvas=[...document.querySelectorAll("canvas")].filter(c=>c.getBoundingClientRect().width>0 && c.getBoundingClientRect().height>0)
+    .sort((a,b)=>b.clientWidth*b.clientHeight-a.clientWidth*a.clientHeight)[0]
+  if(action==="releaseHold"){window[key]?.();return "Released"}
+  if(action==="browser_click_image"){
+    if(![a.width,a.height,a.x,a.y].every(Number.isInteger)||a.x<0||a.y<0||a.x>=a.width||a.y>=a.height)return null
+    a.x=(a.x+.5)*(window.visualViewport?.width||innerWidth)/a.width
+    a.y=(a.y+.5)*(window.visualViewport?.height||innerHeight)/a.height
+    action="browser_click_xy"
+  }
   if(action==="browser_click_xy"){
     const x=a.x,y=a.y,el=document.elementFromPoint(x,y)
     if(!el)return null
@@ -35,9 +43,29 @@
   canvas.focus({preventScroll:true})
   const codes={Enter:13,Escape:27,Backspace:8,Tab:9,ArrowLeft:37,ArrowUp:38,ArrowRight:39,ArrowDown:40," ":32}
   function emit(type,k){
-    const code=/^[a-z]$/i.test(k)?"Key"+k.toUpperCase():/^\d$/.test(k)?"Digit"+k:k===" "?"Space":k
+    const code=/^[a-z]$/i.test(k)?"Key"+k.toUpperCase():/^\d$/.test(k)?"Digit"+k:k===" "?"Space":k==="Shift"?"ShiftLeft":k
     const n=codes[k]??(type==="keypress"?k:k.toUpperCase()).charCodeAt(0)
-    canvas.dispatchEvent(new KeyboardEvent(type,{key:k,code,keyCode:n,which:n,charCode:type==="keypress"?n:0,shiftKey:/^[A-Z]$/.test(k),bubbles:true,cancelable:true}))
+    canvas.dispatchEvent(new KeyboardEvent(type,{key:k,code,keyCode:n,which:n,charCode:type==="keypress"?n:0,shiftKey:/^[A-Z]$/.test(k)||(action==="browser_hold" && String(a.keys).includes("Shift") && !(type==="keyup" && k==="Shift")),bubbles:true,cancelable:true}))
+  }
+  if(action==="browser_hold"){
+    const keys=[...new Set(String(a.keys).split("+").map(k=>k.trim()).map(k=>k==="Space"?" ":/^[wasd]$/i.test(k)?k.toLowerCase():k))]
+    if(!Number.isInteger(a.ms)||a.ms<50||a.ms>3000||keys.length>3||keys.some(k=>!["w","a","s","d","ArrowLeft","ArrowRight","ArrowUp","ArrowDown","Shift"," "].includes(k)))return null
+    codes.Shift=16
+    let timer
+    const release=()=>{
+      if(!window[key])return
+      delete window[key]
+      clearTimeout(timer)
+      removeEventListener("blur",release)
+      removeEventListener("pagehide",release)
+      for(const k of [...keys].reverse())emit("keyup",k)
+    }
+    window[key]=release
+    addEventListener("blur",release)
+    addEventListener("pagehide",release)
+    timer=setTimeout(release,a.ms)
+    for(const k of keys)if(window[key])emit("keydown",k)
+    return "Hold dispatched"
   }
   if(action==="browser_key")for(const c of a.text){
     emit("keydown",c);emit("keypress",c);emit("keyup",c)

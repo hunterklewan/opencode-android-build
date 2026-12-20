@@ -43,7 +43,10 @@
     delete window[key]
     return "Scrolled"
   }
-  if (action === "browser_read") {
+  const direct=action==="browser_target"
+  if (action === "browser_read" || direct) {
+    const norm=s=>String(s||"").trim().replace(/\s+/g," ").normalize("NFC").toLowerCase()
+    if(direct && (!norm(arg.label)||!["locate","click","fill","select"].includes(arg.op)))return null
     const targets = []
     const labels = []
     for (const el of document.querySelectorAll('a[href],button,summary,[role="button"],input,textarea,select')) {
@@ -51,14 +54,28 @@
       const b = el.getBoundingClientRect()
       const x = b.left + b.width/2, y = b.top + b.height/2
       if (!el.contains(document.elementFromPoint(x,y))) continue
+      const names=[el.innerText,el.getAttribute("aria-label"),el.placeholder,el.title,el.id,el.name,
+        ...Array.from(el.labels||[],l=>l.innerText),...(el.getAttribute("aria-labelledby")||"").split(" ").map(id=>document.getElementById(id)?.innerText)]
+      if(direct && !names.some(n=>norm(n)===norm(arg.label)))continue
       const label = (el.innerText || el.getAttribute("aria-label") || el.placeholder || el.title || el.tagName).slice(0,160)
       const kind = el.type || el.tagName
       targets.push({el,x,y,href:el.href,label:el.innerText})
       labels.push(targets.length + " " + kind + " " + label)
       if (targets.length >= 60) break
     }
+    if(direct){
+      if(targets.length!==1)return targets.length?"Ambiguous label. Use browser_read IDs.":"No visible exact match"
+      const t=targets[0]
+      if(arg.op==="locate")return JSON.stringify({x:t.x,y:t.y,kind:t.el.tagName,viewport:[innerWidth,innerHeight]})
+      if(arg.op==="fill" && namesSensitive(t.el))return null
+      action="browser_"+arg.op
+      arg=1
+    }
+    function namesSensitive(el){
+      return /password|passcode|otp|token|secret|cvv|รหัส/i.test(Array.from(el.labels||[],l=>l.innerText).join(" "))
+    }
     window[key] = targets
-    return labels.join("\n") + "\n---\n" + (document.body?.innerText || "").slice(0,4000)
+    if(!direct)return labels.join("\n") + "\n---\n" + (document.body?.innerText || "").slice(0,4000)
   }
   const item = window[key]?.[arg-1]
   if (!item || !item.el.isConnected) return null
