@@ -21,8 +21,6 @@ import ai.opencode.infinite.runtime.ServerManager
 import android.os.Process
 import android.webkit.*
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
@@ -956,11 +954,9 @@ internal fun BrowserPane(session: String, modifier: Modifier, visible: Boolean, 
                 }
             }
             val pos = cursor
-            val x by animateFloatAsState(pos?.x ?: .5f,tween(250),label="x")
-            val y by animateFloatAsState(pos?.y ?: .5f,tween(250),label="y")
             if (pos != null) Canvas(Modifier.fillMaxSize()) {
-                val a = x*size.width
-                val b = y*size.height
+                val a = pos.x*size.width
+                val b = pos.y*size.height
                 val unit = 1.dp.toPx()
                 drawCircle(Color(0x5542a5ff),17*unit,Offset(a,b))
                 val arrow = Path().apply {

@@ -41,8 +41,8 @@
   if(action==="releaseHold"){window[key]?.();return "Released"}
   if(action==="browser_click_image"){
     if(![a.width,a.height,a.x,a.y].every(Number.isInteger)||a.x<0||a.y<0||a.x>=a.width||a.y>=a.height)return null
-    a.x=(a.x+.5)*(window.visualViewport?.width||innerWidth)/a.width
-    a.y=(a.y+.5)*(window.visualViewport?.height||innerHeight)/a.height
+    a.x=(window.visualViewport?.offsetLeft||0)+(a.x+.5)*(window.visualViewport?.width||innerWidth)/a.width
+    a.y=(window.visualViewport?.offsetTop||0)+(a.y+.5)*(window.visualViewport?.height||innerHeight)/a.height
     action="browser_click_xy"
   }
   if(action==="browser_click_xy"){

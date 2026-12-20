@@ -108,6 +108,12 @@ try {
   const view=await js('[visualViewport.width,visualViewport.height]')
   const xy={x:aim[0]*view[0],y:aim[1]*view[1]}
   assert.deepEqual(await run("point",xy),aim)
+  await js('window.savedViewportDescriptor=Object.getOwnPropertyDescriptor(window,"visualViewport");Object.defineProperty(window,"visualViewport",{configurable:true,value:{width:400,height:300,offsetLeft:80,offsetTop:40}});true')
+  assert.deepEqual(await run("point",{x:280,y:190}),[.5,.5])
+  assert.equal(await run("point",{x:79,y:100}),null)
+  assert.equal(await run("point",{x:480,y:100}),null)
+  await js('delete window.visualViewport;if(window.savedViewportDescriptor)Object.defineProperty(window,"visualViewport",window.savedViewportDescriptor);delete window.savedViewportDescriptor;true')
+  console.log("Offset viewport tap bounds passed")
   await call('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[xy]})
   await sleep(64)
   await call('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]})
