@@ -6,7 +6,7 @@
       try{
         const result=await (0,eval)(a.js)
         const value=JSON.stringify({result:result??null})
-        window[key]=value.length<10000 ? value : '{"error":"Result too large"}'
+        window[key]=value.length<=1048576 ? value : '{"error":"Result too large"}'
       }catch(e){window[key]=JSON.stringify({error:String(e).slice(0,500)})}
     })()
     return "started"

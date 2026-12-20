@@ -151,7 +151,33 @@ try {
   assert.equal(perf.secure,true)
   await checkProbe("browser_gpu_info")
   const gpu=await checkProbe("browser_gpu_test")
-  if(gpu.adapter)assert.equal(gpu.computePassed,true)
+  if(gpu.adapter){
+    assert.equal(gpu.computePassed,true)
+    const shot=readFileSync(new URL('../app/src/main/assets/browser-canvas.js',import.meta.url),'utf8')
+    const data=await call('Runtime.evaluate',{awaitPromise:true,returnByValue:true,expression:`(async()=>{
+      const c=document.createElement("canvas")
+      c.width=720;c.height=480;c.style.cssText="position:fixed;inset:0;z-index:999999"
+      document.body.replaceChildren(c)
+      const device=await (await navigator.gpu.requestAdapter()).requestDevice()
+      const ctx=c.getContext("webgpu")
+      ctx.configure({device,format:navigator.gpu.getPreferredCanvasFormat()})
+      const enc=device.createCommandEncoder()
+      const pass=enc.beginRenderPass({colorAttachments:[{view:ctx.getCurrentTexture().createView(),loadOp:"clear",storeOp:"store",clearValue:[1,0,0,1]}]})
+      pass.end();device.queue.submit([enc.finish()])
+      const status=(${shot})("jpegTest")
+      if(status!=="ready")return status
+      const img=new Image()
+      img.src="data:image/jpeg;base64,"+window.jpegTest
+      await img.decode()
+      const sample=document.createElement("canvas").getContext("2d")
+      sample.drawImage(img,0,0)
+      device.destroy()
+      return [...sample.getImageData(5,5,1,1).data]
+    })()`})
+    const pixel=data.result.value
+    console.log("WebGPU JPEG pixel",pixel)
+    assert.ok(pixel[0]>230 && pixel[1]<20 && pixel[2]<20)
+  }
 } finally {
   clearTimeout(timeout)
   chrome.kill()

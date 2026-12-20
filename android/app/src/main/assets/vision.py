@@ -27,6 +27,7 @@ tools.extend([
     schema("browser_status","Check browser connection, AI permission, visibility and loading without reading the page.",{}),
     schema("browser_site","Inspect current page storage key names, document metadata, response status and resource summary. No values or authentication headers.",{}),
     schema("browser_cookies","Inspect current site cookie names/count in the browser profile. No values.",{}),
+    schema("browser_canvas_shot","Capture the largest visible game canvas directly as JPEG. Use empty path for inline only, or an absolute new .jpg file path.",dict(path="string")),
     schema("browser_screenshot","Capture only the active AI browser viewport while AI is enabled. Avoid sensitive pages.",{}),
     schema("browser_back","Go back in this tab.",{}),
     schema("browser_forward","Go forward in this tab.",{}),
@@ -60,9 +61,19 @@ def browser(name,a,session):
         except OSError as e:raise ValueError("Browser connection unavailable (errno %s). Reopen the Browser tab."%e.errno)
         sock.sendall((json.dumps(dict(action=name,**a))+"\n").encode())
         with sock.makefile("rb") as f:
-            result=json.loads(f.readline(4194304 if name=="browser_screenshot" else 131072))
-        if name=="browser_screenshot" and "image" in result:
-            return [dict(type="image",mimeType="image/jpeg",data=result["image"])]
+            result=json.loads(f.readline(8388608 if name in ("browser_screenshot","browser_canvas_shot","browser_eval") else 131072))
+        if name in ("browser_screenshot","browser_canvas_shot") and "image" in result:
+            items=[dict(type="image",mimeType="image/jpeg",data=result["image"])]
+            if name=="browser_canvas_shot" and a.get("path"):
+                path=Path(a["path"])
+                if not path.is_absolute() or path.suffix.lower() not in (".jpg",".jpeg"):
+                    raise ValueError("Use an absolute .jpg path")
+                data=base64.b64decode(result["image"],validate=True)
+                if not data.startswith(bytes.fromhex("ffd8ff")) or not data.endswith(bytes.fromhex("ffd9")):
+                    raise ValueError("Invalid JPEG")
+                with path.open("xb") as f:f.write(data)
+                items.append(dict(type="text",text=str(path)))
+            return items
         if "error" in result:raise ValueError(result["error"])
         return [dict(type="text",text=result["text"])]
 

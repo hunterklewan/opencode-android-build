@@ -112,6 +112,7 @@ jobs:
           "$RUNNER_TEMP/registration-test"
           node --check android/app/src/main/assets/browser-agent.js
           node --check android/app/src/main/assets/browser-game.js
+          node --check android/app/src/main/assets/browser-canvas.js
           node --check android/app/src/main/assets/browser-probe.js
           node --check android/app/src/main/assets/browser-tab.js
           google-chrome --headless --no-sandbox --disable-gpu --dump-dom "file://$PWD/android/tests/browser-tab.html" > "$RUNNER_TEMP/browser-test.html"
@@ -277,6 +278,9 @@ jobs:
           ติดตั้งทับแอปเดิมได้เลย **ไม่ต้องถอน** เพราะเซ็นด้วยคีย์เดิม
 
           ---
+
+          ## tools.11.44
+          - จับภาพเว็บด้วย PixelCopy เพิ่ม browser_canvas_shot และรับผลทดสอบ JS แบบแบ่งส่วน
 
           ## tools.11.43
           - ทดสอบเว็บ 127.0.0.1:8082 และเพิ่ม Game + JS สำหรับ Canvas และตรวจการโหลดทรัพยากร
@@ -459,7 +463,7 @@ jobs:
           EOF
           apk_url="https://github.com/$GITHUB_REPOSITORY/releases/download/tools-$GITHUB_RUN_ID/OpenCode-Infinite-Tools-arm64.apk"
           sed -i "s|@APK_URL@|$apk_url|g" "$notes"
-          gh release create "tools-$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest --title "OpenCode Infinite tools.11.43 · Local game tests" --notes-file "$notes" OpenCode-Infinite-Tools-arm64.apk OpenCode-Infinite-Tools-arm64.apk.sha256
+          gh release create "tools-$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest --title "OpenCode Infinite tools.11.44 · WebGPU capture" --notes-file "$notes" OpenCode-Infinite-Tools-arm64.apk OpenCode-Infinite-Tools-arm64.apk.sha256
   blender:
     if: inputs.blender
     runs-on: ubuntu-latest
