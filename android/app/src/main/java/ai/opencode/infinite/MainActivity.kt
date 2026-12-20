@@ -1,6 +1,5 @@
 package ai.opencode.infinite
 
-import androidx.compose.foundation.layout.fillMaxHeight
 import android.Manifest
 import android.annotation.SuppressLint
 import android.content.ClipData
@@ -375,8 +374,10 @@ private fun App(controller: InfiniteController) {
         )
     }
 
+    var browserSlot by remember(webGeneration) { mutableStateOf<BrowserSlot?>(null) }
     val view = remember(webGeneration) {
         WebView(context).apply {
+            bindBrowserSlot { if (viewAlive.get()) browserSlot = it }
             setOnTouchListener { _, event ->
                 if (event.actionMasked == android.view.MotionEvent.ACTION_UP) lastTapY[0] = event.y.toInt()
                 false
@@ -428,6 +429,7 @@ private fun App(controller: InfiniteController) {
                 override fun onPageStarted(view: WebView, url: String, favicon: android.graphics.Bitmap?) {
                     videoStream.clear()
                     super.onPageStarted(view, url, favicon)
+                    browserSlot = null
                     // `currentPage` is what the download bridge checks; it must be updated even for
                     // a remote URL so a page that is not the local app cannot write files.
                     currentPage.set(url)
@@ -466,6 +468,7 @@ private fun App(controller: InfiniteController) {
                 override fun onPageFinished(view: WebView, url: String) {
                     super.onPageFinished(view, url)
                     if (WebRoutes.isServerPage(url, ServerManager.currentPort())) {
+                        view.evaluateJavascript(context.assets.open("browser-tab.js").bufferedReader().use { it.readText() }, null)
                         view.evaluateJavascript(context.assets.open("chat-voice.js").bufferedReader().use { it.readText() }, null)
                         view.evaluateJavascript(context.assets.open("winter.js").bufferedReader().use { it.readText() },null)
                         view.evaluateJavascript(context.assets.open("theme-studio.js").bufferedReader().use { it.readText() },null)
@@ -755,7 +758,6 @@ private fun App(controller: InfiniteController) {
         }
     }
 
-    var browserOpen by remember { mutableStateOf(false) }
     val reloadUi: () -> Unit = {
         if (server.running) {
             // Keep the user where they are. The old version loaded the home URL, so tapping
@@ -778,11 +780,14 @@ private fun App(controller: InfiniteController) {
         Box(Modifier.fillMaxWidth().weight(1f)) {
             // Keying by generation is what makes renderer-crash recovery visible: AndroidView does
             // not call its factory again when only the captured view changes.
-            Row(Modifier.fillMaxSize()) {
-                key(webGeneration) {
-                    AndroidView(factory = { view }, modifier = Modifier.weight(1f).fillMaxHeight())
+            key(webGeneration) {
+                AndroidView(factory = { view }, modifier = Modifier.fillMaxSize())
+            }
+            browserSlot?.let { slot ->
+                BrowserPane(Modifier.inBrowserSlot(slot), slot.visible) {
+                    browserSlot = null
+                    if (viewAlive.get()) view.evaluateJavascript("window.ocBrowserTab?.clear()", null)
                 }
-                if (browserOpen) BrowserPane(Modifier.weight(1.15f).fillMaxHeight()) { browserOpen = false }
             }
             pickerTypes?.let { types ->
                 ai.opencode.infinite.ui.AttachmentPopup(lastTapY[0], dismiss = { finishPick(emptyList()) },
@@ -816,7 +821,7 @@ private fun App(controller: InfiniteController) {
                 }
             }
         }) { insertVoice(it) }
-        InfiniteBar(ui, controller, reloadUi, browserOpen) { browserOpen = !browserOpen }
+        InfiniteBar(ui, controller, reloadUi)
     }
     InfiniteSheet(ui, controller, requestStorage)
 }

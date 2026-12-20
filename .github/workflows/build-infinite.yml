@@ -111,6 +111,9 @@ jobs:
           rustc --edition 2024 --test web/crates/infinite-core/src/engine/registration.rs -o "$RUNNER_TEMP/registration-test"
           "$RUNNER_TEMP/registration-test"
           node --check android/app/src/main/assets/browser-agent.js
+          node --check android/app/src/main/assets/browser-tab.js
+          google-chrome --headless --no-sandbox --disable-gpu --dump-dom "file://$PWD/android/tests/browser-tab.html" > "$RUNNER_TEMP/browser-test.html"
+          grep -F 'data-result="passed"' "$RUNNER_TEMP/browser-test.html"
           rustc --edition 2024 --test web/crates/infinite-core/src/engine/round_policy.rs -o "$RUNNER_TEMP/round-policy-test"
           "$RUNNER_TEMP/round-policy-test"
           cargo test --manifest-path android/assist/Cargo.toml
@@ -271,6 +274,9 @@ jobs:
 
           ---
 
+          ## tools.11.36
+          - เปิดเบราว์เซอร์ AI จากแท็บใหม่ในแผงด้านขวา พัก AI เมื่อสลับแท็บ
+
           ## tools.11.35
           - Browser ด้านขวาพร้อมเคอร์เซอร์ AI เปิดปิดการควบคุมได้ในแถบเว็บ
 
@@ -426,7 +432,7 @@ jobs:
           EOF
           apk_url="https://github.com/$GITHUB_REPOSITORY/releases/download/tools-$GITHUB_RUN_ID/OpenCode-Infinite-Tools-arm64.apk"
           sed -i "s|@APK_URL@|$apk_url|g" "$notes"
-          gh release create "tools-$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest --title "OpenCode Infinite tools.11.35 · AI Browser" --notes-file "$notes" OpenCode-Infinite-Tools-arm64.apk OpenCode-Infinite-Tools-arm64.apk.sha256
+          gh release create "tools-$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest --title "OpenCode Infinite tools.11.36 · Browser tab" --notes-file "$notes" OpenCode-Infinite-Tools-arm64.apk OpenCode-Infinite-Tools-arm64.apk.sha256
   blender:
     if: inputs.blender
     runs-on: ubuntu-latest

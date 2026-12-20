@@ -1,6 +1,10 @@
 package ai.opencode.infinite
 
 import android.net.LocalServerSocket
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.unit.Constraints
+import kotlin.math.roundToInt
+import ai.opencode.infinite.runtime.ServerManager
 import android.os.Process
 import android.webkit.*
 import androidx.activity.compose.BackHandler
@@ -79,7 +83,7 @@ private suspend fun servePane(dir: File, execute: suspend (JSONObject) -> String
 
 @Suppress("SetJavaScriptEnabled")
 @Composable
-internal fun BrowserPane(modifier: Modifier, close: () -> Unit) {
+internal fun BrowserPane(modifier: Modifier, visible: Boolean, close: () -> Unit) {
     val ctx = LocalContext.current
     var address by remember { mutableStateOf("") }
     var loading by remember { mutableStateOf(false) }
@@ -123,9 +127,16 @@ internal fun BrowserPane(modifier: Modifier, close: () -> Unit) {
         (web.parent as? android.view.ViewGroup)?.removeView(web)
         web.destroy()
     } }
-    BackHandler { if (web.canGoBack()) web.goBack() else close() }
-    LaunchedEffect(enabled) {
-        if (!enabled) { cursor = null; return@LaunchedEffect }
+    LaunchedEffect(visible) {
+        if (visible) web.onResume() else {
+            enabled = false
+            web.clearFocus()
+            web.onPause()
+        }
+    }
+    BackHandler(enabled = visible) { if (web.canGoBack()) web.goBack() else close() }
+    LaunchedEffect(enabled, visible) {
+        if (!enabled || !visible) { cursor = null; return@LaunchedEffect }
         try {
             servePane(File(ctx.filesDir,"vision")) { request ->
                 check(enabled && web.isShown && web.hasWindowFocus())
@@ -192,4 +203,41 @@ internal fun BrowserPane(modifier: Modifier, close: () -> Unit) {
             }
         }
     }
+}
+
+internal data class BrowserSlot(val left:Float, val top:Float, val right:Float, val bottom:Float) {
+    val visible get() = right > left && bottom > top
+}
+
+internal fun WebView.bindBrowserSlot(update: (BrowserSlot?) -> Unit) {
+    if (!WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) return
+    WebViewCompat.addWebMessageListener(this, "OCBrowserSlot", setOf("*")) { _, msg, origin, main, _ ->
+        if (main && WebRoutes.isServerPage(origin.toString(), ServerManager.currentPort())) {
+            runCatching {
+                val event = JSONObject(msg.data.orEmpty())
+                when(event.getString("state")) {
+                    "pause" -> update(BrowserSlot(0f,0f,0f,0f))
+                    "close" -> update(null)
+                    "show" -> {
+                        val bounds = event.getJSONArray("rect")
+                        fun edge(i: Int) = bounds.getDouble(i).toFloat().also { require(it in 0f..1f) }
+                        update(BrowserSlot(edge(0),edge(1),edge(2),edge(3)))
+                    }
+                    else -> Unit
+                }
+            }
+        }
+    }
+}
+
+// Position the native WebView inside the active HTML tab, leaving the strip and split handle accessible.
+internal fun Modifier.inBrowserSlot(slot: BrowserSlot) = layout { measurable, constraints ->
+    val w = constraints.maxWidth
+    val h = constraints.maxHeight
+    val x = (slot.left*w).roundToInt()
+    val y = (slot.top*h).roundToInt()
+    val width = if (slot.visible) ((slot.right*w).roundToInt()-x).coerceAtLeast(1) else w
+    val height = if (slot.visible) ((slot.bottom*h).roundToInt()-y).coerceAtLeast(1) else h
+    val child = measurable.measure(Constraints.fixed(width,height))
+    layout(w,h) { if (slot.visible) child.place(x,y) }
 }

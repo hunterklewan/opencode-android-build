@@ -1,0 +1,79 @@
+(() => {
+  if (window.ocBrowserTab || !window.OCBrowserSlot) return
+  const style = document.createElement("style")
+  style.textContent = `
+    [role=tab][data-oc-browser] { font-size:0!important }
+    [role=tab][data-oc-browser] > * { display:none!important }
+    [role=tab][data-oc-browser]::before { content:"Browser AI";font:500 14px system-ui;color:#8bc6ff }
+    [data-oc-web-body] { visibility:hidden!important }
+  `
+  document.head.append(style)
+  let owner, body, previous="", frame=0
+  const resize = new ResizeObserver(queue)
+  function queue() { if(!frame) frame=requestAnimationFrame(sync) }
+  function send(value) {
+    const msg=JSON.stringify(value)
+    if(msg!==previous) { previous=msg; window.OCBrowserSlot.postMessage(msg) }
+  }
+  function clear() {
+    owner?.removeAttribute("data-oc-browser")
+    body?.removeAttribute("data-oc-web-body")
+    owner=body=null
+    resize.disconnect()
+    send({state:"close"})
+  }
+  window.ocBrowserTab={clear}
+  function install(pane,tab,panel) {
+    const list=panel.querySelector("[data-scrollable] > div") || panel.querySelector("button")?.parentElement
+    if(!list || list.querySelector("[data-oc-web-launch]")) return
+    const rows=Array.from(list.children).filter(el=>el.matches("button"))
+    const last=rows.at(-1)
+    if(!last) return
+    const button=document.createElement("button")
+    button.type="button"
+    button.dataset.ocWebLaunch=""
+    button.className=last.className
+    button.innerHTML='<span style="display:flex;gap:8px;align-items:center;font-size:13px;font-weight:440"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="12" cy="12" r="10"/><ellipse cx="12" cy="12" rx="4" ry="10"/><path d="M2 12h20"/></svg>เบราว์เซอร์ AI</span>'
+    button.onclick=()=>{
+      const target=pane.querySelector('[role=tab][aria-selected=true]')
+      if(!target) return
+      if(owner && owner!==target) { owner.click(); return }
+      owner=target
+      owner.dataset.ocBrowser=""
+      queue()
+    }
+    last.after(button)
+  }
+  function sync() {
+    frame=0
+    if(owner && !owner.isConnected) clear()
+    let active=null
+    for(const pane of document.querySelectorAll('[data-pane-content], [data-slot=session-side-pane] [data-component^=tabs]:not([data-pane-content])')) {
+      const tab=pane.querySelector('[role=tab][aria-selected=true]')
+      if(!tab || !(tab.dataset.value?.startsWith("new:") || /^(แท็บใหม่|new tab)$/i.test(tab.textContent.trim()))) continue
+      const panel=Array.from(pane.querySelectorAll('[role=tabpanel]')).find(el=>
+        el.getBoundingClientRect().height>0 && el.querySelector("button") && !el.closest("[inert]"))
+      if(!panel) continue
+      if(owner===tab) active=panel
+      else install(pane,tab,panel)
+    }
+    if(!owner) return
+    if(active!==body) {
+      body?.removeAttribute("data-oc-web-body")
+      resize.disconnect()
+      body=active
+      if(body) {body.dataset.ocWebBody=""; resize.observe(body)}
+    }
+    if(!body) return send({state:"pause"})
+    const r=body.getBoundingClientRect()
+    const x=Math.max(0,r.left), y=Math.max(0,r.top)
+    const end=Math.min(innerWidth,r.right), bottom=Math.min(innerHeight,r.bottom)
+    if(end-x<120 || bottom-y<100 || document.hidden ||
+       Array.from(document.querySelectorAll('dialog[open],[role=dialog]:not([hidden]):not([aria-hidden=true]),[role=menu]:not([hidden]):not([aria-hidden=true])')).some(d=>d.getBoundingClientRect().height>0))
+      return send({state:"pause"})
+    send({state:"show",rect:[x/innerWidth,y/innerHeight,end/innerWidth,bottom/innerHeight]})
+  }
+  new MutationObserver(queue).observe(document.body,{childList:true,subtree:true,attributes:true,attributeFilter:["aria-selected","hidden","inert","open","aria-hidden"]})
+  for(const type of ["resize","transitionend","animationend","visibilitychange","pointerup"]) window.addEventListener(type,queue,true)
+  queue()
+})()

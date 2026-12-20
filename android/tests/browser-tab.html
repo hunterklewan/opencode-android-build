@@ -1,0 +1,32 @@
+<!doctype html><meta charset="utf-8">
+<div data-pane-content="side">
+  <button role="tab" data-value="new:1" aria-selected="true" id="tab">แท็บใหม่</button>
+  <section role="tabpanel" style="height:300px;margin-left:40%"><div data-scrollable><div>
+    <button>ตรวจสอบ</button><button>เทอร์มินัล</button><button>เปิดไฟล์</button>
+  </div></div></section>
+</div>
+<script>
+let state,frame
+window.requestAnimationFrame=fn=>{frame=fn;return 1}
+window.OCBrowserSlot={postMessage:m=>state=JSON.parse(m)}
+</script>
+<script src="../app/src/main/assets/browser-tab.js"></script>
+<script>
+const check=ok=>{if(!ok)throw Error('Unexpected tab state')}
+frame()
+const button=document.querySelector('[data-oc-web-launch]')
+check(button.previousElementSibling.textContent==='เปิดไฟล์')
+button.click()
+frame()
+check(state.state==='show' && state.rect[0]>=.39)
+tab.setAttribute('aria-selected','false')
+frame()
+check(state.state==='pause')
+tab.setAttribute('aria-selected','true')
+frame()
+check(state.state==='show')
+tab.remove()
+frame()
+check(state.state==='close')
+document.body.dataset.result='passed'
+</script>
