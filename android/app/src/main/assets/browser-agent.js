@@ -1,4 +1,42 @@
-(action, arg) => {
+(action, arg, text="") => {
+  if(action==="browser_site") {
+    function keys(type){
+      try {
+        const store=window[type], names=[]
+        for(let i=0;i<Math.min(40,store.length);i++){
+          const k=store.key(i)
+          names.push(/^[a-zA-Z_][a-zA-Z_.-]{0,31}$/.test(k)?k:"[masked]")
+        }
+        return {count:store.length,names}
+      }catch{return "unavailable"}
+    }
+    const nav=performance.getEntriesByType("navigation")[0]
+    const resources=performance.getEntriesByType("resource")
+    return JSON.stringify({origin:location.origin,ready:document.readyState,contentType:document.contentType,
+      status:nav?.responseStatus||null,protocol:nav?.nextHopProtocol||null,resources:resources.length,
+      failedHTTP:resources.filter(r=>r.responseStatus>=400).length,
+      localStorage:keys("localStorage"),sessionStorage:keys("sessionStorage")})
+  }
+  if(action==="browser_wait") return document.body?.innerText.includes(text)?"found":null
+  if(action==="browser_links"){
+    const links=[]
+    for(const el of document.links) {
+      if(el.protocol==="https:")links.push([el.innerText.slice(0,60),el.origin+el.pathname.slice(0,160)])
+      if(links.length>=40)break
+    }
+    return JSON.stringify(links)
+  }
+  if(action==="browser_find"){
+    const walker=document.createTreeWalker(document.body,NodeFilter.SHOW_TEXT)
+    while(walker.nextNode()){
+      const n=walker.currentNode
+      if(n.nodeValue.includes(text)&&n.parentElement?.getClientRects().length){
+        n.parentElement.scrollIntoView({block:"center"})
+        return "Found"
+      }
+    }
+    return "Not found"
+  }
   const key = "__oc_visible_targets"
   if (action === "browser_scroll") {
     window.scrollBy(0, arg)
@@ -8,14 +46,15 @@
   if (action === "browser_read") {
     const targets = []
     const labels = []
-    for (const el of document.querySelectorAll('a[href],button,summary,[role="button"],input[type="button"],input[type="submit"]')) {
+    for (const el of document.querySelectorAll('a[href],button,summary,[role="button"],input,textarea,select')) {
       if (el.disabled) continue
       const b = el.getBoundingClientRect()
       const x = b.left + b.width/2, y = b.top + b.height/2
       if (!el.contains(document.elementFromPoint(x,y))) continue
-      const label = (el.innerText || el.getAttribute("aria-label") || el.title || el.tagName).slice(0,80)
+      const label = (el.innerText || el.getAttribute("aria-label") || el.placeholder || el.title || el.tagName).slice(0,160)
+      const kind = el.type || el.tagName
       targets.push({el,x,y,href:el.href,label:el.innerText})
-      labels.push(targets.length + " " + label)
+      labels.push(targets.length + " " + kind + " " + label)
       if (targets.length >= 60) break
     }
     window[key] = targets
@@ -29,6 +68,22 @@
       Math.abs(b.left+b.width/2-x)>2 || Math.abs(b.top+b.height/2-y)>2 ||
       !el.contains(document.elementFromPoint(x,y))) return null
   if (action === "aim") return [x/innerWidth,y/innerHeight]
+  if(action==="browser_fill" || action==="browser_select"){
+    if(el.readOnly || /password|passcode|one-time|otp|token|credit|cc-|secret|cvv|รหัส/i.test([el.autocomplete,el.name,el.id,el.placeholder,el.getAttribute("aria-label")].join(" ")))return null
+    if(action==="browser_select"){
+      if(el.tagName!=="SELECT")return null
+      const option=[...el.options].find(o=>o.text===text&&!o.matches(":disabled"))
+      if(!option)return null
+      el.selectedIndex=option.index
+    } else {
+      if(!["text","search","textarea"].includes(el.type))return null
+      const proto=el.tagName==="TEXTAREA"?HTMLTextAreaElement.prototype:HTMLInputElement.prototype
+      Object.getOwnPropertyDescriptor(proto,"value").set.call(el,text)
+    }
+    delete window[key]
+    for(const name of ["input","change"])el.dispatchEvent(new Event(name,{bubbles:true}))
+    return "Updated"
+  }
   if (action === "browser_click") {
     delete window[key]
     el.click()

@@ -275,6 +275,10 @@ jobs:
 
           ---
 
+          ## tools.11.40
+          - เพิ่มคำสั่งตรวจสถานะ ฟอร์ม ประวัติ ลิงก์ และข้อมูลเว็บไซต์แบบปิดบังค่า จับภาพเมื่ออนุญาต
+          - คงการเชื่อมต่อเมื่อสลับแท็บ และพักการควบคุมจนกลับมาหน้าเว็บ
+
           ## tools.11.39
           - ย่อเบราว์เซอร์และกลับมาหน้าเดิมจากแท็บใหม่ได้ พักการควบคุม AI เมื่อย่อ
 
@@ -442,7 +446,7 @@ jobs:
           EOF
           apk_url="https://github.com/$GITHUB_REPOSITORY/releases/download/tools-$GITHUB_RUN_ID/OpenCode-Infinite-Tools-arm64.apk"
           sed -i "s|@APK_URL@|$apk_url|g" "$notes"
-          gh release create "tools-$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest --title "OpenCode Infinite tools.11.39 · Browser minimize" --notes-file "$notes" OpenCode-Infinite-Tools-arm64.apk OpenCode-Infinite-Tools-arm64.apk.sha256
+          gh release create "tools-$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest --title "OpenCode Infinite tools.11.40 · Browser tools" --notes-file "$notes" OpenCode-Infinite-Tools-arm64.apk OpenCode-Infinite-Tools-arm64.apk.sha256
   blender:
     if: inputs.blender
     runs-on: ubuntu-latest

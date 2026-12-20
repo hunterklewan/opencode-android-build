@@ -1,7 +1,7 @@
 // Send actual Chromium touch input to the launcher UNDER the native pane.
 // No DOM .click() shortcut: verify hit testing and the tap synthesized after touchend.
 import {spawn} from 'node:child_process'
-import {mkdtempSync, rmSync} from 'node:fs'
+import {mkdtempSync, rmSync, readFileSync} from 'node:fs'
 import {tmpdir} from 'node:os'
 import assert from 'node:assert/strict'
 import {setTimeout as sleep} from 'node:timers/promises'
@@ -84,6 +84,32 @@ try {
     assert.deepEqual(await js('window.hits'),['chat','other','tab','review','term','files'])
     console.log('Touch passed',width,height)
   }
+  const agent=readFileSync(new URL('../app/src/main/assets/browser-agent.js',import.meta.url),'utf8')
+  await js('window.runBrowserTest=('+agent+');true')
+  await js(`document.body.innerHTML='<button onclick="window.pressed=true">Test</button><input type="text"><select><option>One</option><option>Two</option></select><input type="password"><a href="https://example.org/a?q=secret#hidden">Link</a><p style="margin-top:1600px">Bottom</p>'
+    localStorage.setItem('theme','test-secret')
+    sessionStorage.setItem('mode','test-secret')
+    window.scrollTo(0,0)`)
+  const run=(...args)=>js('window.runBrowserTest(...'+JSON.stringify(args)+')')
+  assert.ok((await run('browser_read')).includes('Test'))
+  assert.equal(await run('browser_fill',2,'ทดสอบ'),"Updated")
+  assert.equal(await js('document.querySelector("input").value'),'ทดสอบ')
+  await run('browser_read')
+  assert.equal(await run('browser_select',3,'Two'),"Updated")
+  assert.equal(await js('document.querySelector("select").selectedIndex'),1)
+  await run('browser_read')
+  assert.equal(await run('browser_fill',4,'x'),null)
+  await run('browser_click',1)
+  assert.equal(await js('window.pressed'),true)
+  assert.equal(await run('browser_wait',0,'Bottom'),'found')
+  assert.equal(await run('browser_wait',0,'missing'),null)
+  assert.ok(!(await run('browser_links')).includes('secret'))
+  const site=await run('browser_site')
+  assert.ok(site.includes('theme') && site.includes('mode') && !site.includes('test-secret'))
+  await run('browser_scroll',180)
+  assert.equal(await js('scrollY>0'),true)
+  assert.equal(await run('browser_find',0,'Bottom'),'Found')
+  console.log("Browser form, click, wait, link, storage, scroll and find passed")
 } finally {
   clearTimeout(timeout)
   chrome.kill()

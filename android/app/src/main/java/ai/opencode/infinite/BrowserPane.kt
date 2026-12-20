@@ -46,6 +46,24 @@ private suspend fun WebView.js(source: String): String = suspendCancellableCorou
     evaluateJavascript(source) { if (cont.isActive) cont.resume(it ?: "null") }
 }
 
+private class BrowserNotice(val detail: String): Exception()
+
+private suspend fun viewportJpeg(web: WebView): String {
+    val scale = minOf(1f, 1080f / maxOf(web.width,web.height))
+    val bitmap = android.graphics.Bitmap.createBitmap((web.width*scale).roundToInt(),
+        (web.height*scale).roundToInt(),android.graphics.Bitmap.Config.ARGB_8888)
+    try {
+        val canvas = android.graphics.Canvas(bitmap)
+        canvas.scale(scale,scale)
+        web.draw(canvas)
+        return withContext(Dispatchers.Default) {
+            val output = java.io.ByteArrayOutputStream()
+            check(bitmap.compress(android.graphics.Bitmap.CompressFormat.JPEG,82,output))
+            android.util.Base64.encodeToString(output.toByteArray(), android.util.Base64.NO_WRAP)
+        }
+    } finally { bitmap.recycle() }
+}
+
 // Only the app UID may issue commands. No JavaScript interface on external pages.
 private suspend fun servePane(dir: File, execute: suspend (JSONObject) -> String) = coroutineScope {
     val name = "oc." + UUID.randomUUID()
@@ -64,9 +82,11 @@ private suspend fun servePane(dir: File, execute: suspend (JSONObject) -> String
                         val request = JSONObject(it.inputStream.bufferedReader().readLine() ?: return@use)
                         val reply = try {
                             val result = withTimeout(7000) { withContext(Dispatchers.Main) { execute(request) } }
-                            JSONObject().put("text",result)
+                            JSONObject().put(if(request.optString("action")=="browser_screenshot") "image" else "text",result)
+                        } catch (e: BrowserNotice) {
+                            JSONObject().put("error",e.detail)
                         } catch (_: Exception) {
-                            JSONObject().put("error","Open Browser, enable AI, wait for HTTPS load and refresh browser_read")
+                            JSONObject().put("error","Action unavailable. Check browser_status, wait for load or refresh browser_read IDs.")
                         }
                         it.outputStream.write((reply.toString()+"\n").toByteArray())
                     } catch (_: Exception) { /* Client disconnected */ }
@@ -90,6 +110,8 @@ internal fun BrowserPane(modifier: Modifier, visible: Boolean, minimize: () -> U
     var address by remember { mutableStateOf("") }
     var loading by remember { mutableStateOf(false) }
     var enabled by remember { mutableStateOf(false) }
+    var capture by remember { mutableStateOf(false) }
+    val shown by rememberUpdatedState(visible)
     var cursor by remember { mutableStateOf<Offset?>(null) }
     var warning by remember { mutableStateOf("") }
     var epoch by remember { mutableIntStateOf(0) }
@@ -163,7 +185,7 @@ internal fun BrowserPane(modifier: Modifier, visible: Boolean, minimize: () -> U
         }
     } }
     LaunchedEffect(visible, started) {
-        if (!visible) enabled = false
+        if (!visible) cursor = null
         if (started) {
             val web = instance.value
             if (visible) web.onResume() else {
@@ -173,35 +195,71 @@ internal fun BrowserPane(modifier: Modifier, visible: Boolean, minimize: () -> U
         }
     }
     BackHandler(enabled = visible) { back() }
-    LaunchedEffect(enabled, visible) {
-        if (!enabled || !visible) { cursor = null; return@LaunchedEffect }
+    LaunchedEffect(enabled) { if (!enabled) { cursor = null; capture = false } }
+    LaunchedEffect(Unit) {
         try {
             servePane(File(ctx.filesDir,"vision")) { request ->
-                check(enabled && host.isShown && host.hasWindowFocus())
                 val action = request.getString("action")
+                fun ready() = shown && host.isShown && host.hasWindowFocus()
+                if(action=="browser_status") return@servePane JSONObject()
+                    .put("enabled",enabled).put("visible",shown).put("foreground",ready())
+                    .put("loading",loading).put("started",started).put("capture",capture).toString()
+                if(!enabled) throw BrowserNotice("Browser open. Enable AI in the tab once.")
+                if(!ready()) throw BrowserNotice("Browser paused. Restore its tab and foreground OpenCode. AI permission is retained.")
                 if (action == "browser_open") {
                     val url = request.getString("url")
                     navigate(url)
                     check(failure.isEmpty())
                     return@servePane "Opening page"
                 }
-                check(started && !loading && failure.isEmpty())
+                if(!started) throw BrowserNotice("Navigate using browser_open first.")
                 val web = instance.value
-                require(web.isShown && validPage(web.url.orEmpty()))
-                require(action in listOf("browser_read","browser_scroll","browser_click"))
-                val arg = if (action == "browser_click") request.getInt("id")
-                    else request.optInt("pixels").coerceIn(-3000,3000)
+                if(action=="browser_back" && web.canGoBack()){ web.goBack(); return@servePane "Going back" }
+                if(action=="browser_forward" && web.canGoForward()){ web.goForward(); return@servePane "Going forward" }
+                if(action=="browser_reload"){ web.reload(); return@servePane "Reloading" }
+                if(loading) throw BrowserNotice("Page loading. Retry when browser_status reports ready.")
+                check(failure.isEmpty() && web.isShown && validPage(web.url.orEmpty()))
                 val generation = epoch
-                if (action == "browser_click") {
+                fun guard() {
+                    if(!enabled || !ready() || !web.isShown || generation != epoch || loading)
+                        throw BrowserNotice("Page or visibility changed. Check browser_status and refresh IDs.")
+                }
+                if(action=="browser_screenshot"){
+                    if(!capture) throw BrowserNotice("Allow screenshots in the browser tab first.")
+                    val image = viewportJpeg(web)
+                    guard()
+                    check(capture)
+                    return@servePane image
+                }
+                if(action=="browser_cookies"){
+                    val jar = if(WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE))
+                        WebViewCompat.getProfile(web).cookieManager else CookieManager.getInstance()
+                    val names=jar.getCookie(web.url!!).orEmpty().split(';').filter { '=' in it }
+                        .map { it.substringBefore('=').trim() }
+                    val safe = Regex("[a-zA-Z_][a-zA-Z_.-]{0,31}")
+                    return@servePane JSONObject().put("count",names.size)
+                        .put("names",JSONArray(names.take(40).map { if(safe.matches(it)) it else "[masked]" }))
+                        .put("cookiesEnabled",jar.acceptCookie()).toString()
+                }
+                val target = action in listOf("browser_click","browser_fill","browser_select")
+                require(target || action in listOf("browser_read","browser_scroll","browser_site",
+                    "browser_links","browser_find","browser_wait"))
+                val arg = if (target) request.getInt("id") else request.optInt("pixels").coerceIn(-3000,3000)
+                val text = request.optString("text","")
+                require(text.length<=2000)
+                if(target) {
                     val pos = JSONArray(web.js("($script)('aim',$arg)"))
                     cursor = Offset(pos.getDouble(0).toFloat().coerceIn(0f,1f),pos.getDouble(1).toFloat().coerceIn(0f,1f))
                     delay(380)
+                } else cursor = null
+                val command = "($script)('$action',$arg,${JSONObject.quote(text)})"
+                repeat(if(action=="browser_wait") 15 else 1) {
+                    guard()
+                    val raw = web.js(command)
+                    if(raw!="null") return@servePane JSONArray("[$raw]").getString(0)
+                    if(action=="browser_wait") delay(300)
                 }
-                if (action == "browser_scroll") cursor = null
-                check(enabled && generation == epoch && web.hasWindowFocus())
-                val raw = web.js("($script)('$action',$arg)")
-                require(raw != "null")
-                JSONArray("[$raw]").getString(0)
+                throw BrowserNotice("No match or unsupported field. Refresh browser_read.")
             }
         } catch (e: CancellationException) { throw e }
         catch (_: Exception) { enabled = false; warning = "เปิดการควบคุมไม่ได้" }
@@ -221,6 +279,11 @@ internal fun BrowserPane(modifier: Modifier, visible: Boolean, minimize: () -> U
         Row(verticalAlignment=Alignment.CenterVertically) {
             TextButton(onClick={ enabled = !enabled; warning="" }) {
                 Text(if(enabled) "หยุด AI" else "เปิด AI",color=Color(0xff78baff))
+            }
+            if(enabled) {
+                Checkbox(checked=capture,onCheckedChange={capture=it})
+                Text("ให้จับภาพ",color=Color.LightGray)
+                Spacer(Modifier.width(8.dp))
             }
             Text(warning.ifEmpty { if(enabled) "AI อ่านและกดเว็บได้" else "ควบคุมเอง" },color=Color.LightGray)
         }
