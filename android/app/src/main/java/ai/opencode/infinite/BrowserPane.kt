@@ -244,6 +244,7 @@ internal fun BrowserPane(session: String, modifier: Modifier, visible: Boolean, 
     var approved by remember { mutableStateOf("") }
     val rawEvents = remember { ArrayDeque<String>() }
     val canvasScript = remember { ctx.assets.open("browser-canvas.js").bufferedReader().use { it.readText() } }
+    val cacheReader = remember { ctx.assets.open("browser-cache.js").bufferedReader().use { it.readText() } }
     val network = remember { ctx.assets.open("browser-network.js").bufferedReader().use { it.readText() } }
     val game = remember { ctx.assets.open("browser-game.js").bufferedReader().use { it.readText() } }
     fun local(value: String) = testOrigin(value, ServerManager.currentPort())
@@ -579,6 +580,25 @@ internal fun BrowserPane(session: String, modifier: Modifier, visible: Boolean, 
                     guard()
                     if(raw=="null") throw BrowserNotice("Page changed or offset invalid. Restart at offset 0.")
                     return@servePane JSONArray("[$raw]").getString(0)
+                }
+                if(action=="browser_cache" || action=="browser_cache_read"){
+                    val index=request.getInt("index")
+                    val offset=request.getInt("offset")
+                    val path=if(action=="browser_cache_read") request.getString("path") else ""
+                    require(index>=-1 && offset in 0..2097152 && path.length<=512)
+                    if(action=="browser_cache_read") require(index>=0 && path.startsWith("/"))
+                    val key="oc"+UUID.randomUUID().toString().replace("-","")
+                    try {
+                        web.js("window['$key']=null;($cacheReader)($index,$offset,${JSONObject.quote(path)}).then(v=>{if(Object.hasOwn(window,'$key'))window['$key']=JSON.stringify(v)});true")
+                        repeat(50){
+                            delay(80)
+                            guard()
+                            val raw=web.js("window['$key']")
+                            guard()
+                            if(raw!="null" && raw!="undefined")return@servePane JSONArray("[$raw]").getString(0)
+                        }
+                        throw BrowserNotice("Cache Storage timed out")
+                    } finally { if(epoch==generation)web.evaluateJavascript("delete window['$key']",null) }
                 }
                 if(action=="browser_network"){
                     val raw=web.js("($network)()")

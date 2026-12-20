@@ -8,7 +8,7 @@
       if(!["http:","https:"].includes(url.protocol))continue
       const path=url.pathname.replace(/[^/]{40,}/g,"[masked]")
       rows.push({url:(url.origin+path).slice(0,180),method:e.entryType==="navigation"?"GET":null,
-        status:e.responseStatus||null,type:e.initiatorType,startMs:Math.round(e.startTime),durationMs:Math.round(e.duration)})
+        delivery:e.deliveryType||null,transferBytes:e.transferSize??null,status:e.responseStatus||null,type:e.initiatorType,startMs:Math.round(e.startTime),durationMs:Math.round(e.duration)})
     }catch{}
   }
   return JSON.stringify(rows.reverse())
