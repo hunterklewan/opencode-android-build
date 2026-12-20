@@ -258,10 +258,6 @@ internal fun BrowserPane(modifier: Modifier, visible: Boolean, close: () -> Unit
     }
 }
 
-internal data class BrowserSlot(val left:Float, val top:Float, val right:Float, val bottom:Float) {
-    val visible get() = right > left && bottom > top
-}
-
 internal fun WebView.bindBrowserSlot(update: (BrowserSlot?) -> Unit) {
     if (!WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) return
     WebViewCompat.addWebMessageListener(this, "OCBrowserSlot", setOf("*")) { _, msg, origin, main, _ ->
@@ -293,7 +289,7 @@ internal fun BrowserTab(slot: BrowserSlot, close: () -> Unit) {
         val y = (slot.top*h).roundToInt()
         val width = (slot.right*w).roundToInt()-x
         val height = (slot.bottom*h).roundToInt()-y
-        val shown = slot.visible && slot.left >= 0.1f && width > 0 && height > 0
+        val shown = slot.visible && width > 0 && height > 0
         val density = LocalDensity.current
         val size = with(density) {
             Modifier.absoluteOffset { IntOffset(x,y) }

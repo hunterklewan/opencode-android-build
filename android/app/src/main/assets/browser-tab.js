@@ -11,12 +11,25 @@
   let owner, body, previous="", frame=0
   const resize = new ResizeObserver(queue)
   function queue() { if(!frame) frame=requestAnimationFrame(sync) }
+  // Keep the tab strip live. Lock only the launchers under the native view.
+  function unlock(panel) {
+    if (!panel?.hasAttribute("data-oc-locked")) return
+    panel.removeAttribute("data-oc-locked")
+    panel.removeAttribute("inert")
+  }
   function send(value) {
+    if(value.state==="show" && body) {
+      if(!body.hasAttribute("inert")) {
+        body.setAttribute("data-oc-locked","")
+        body.setAttribute("inert","")
+      }
+    } else unlock(body)
     const msg=JSON.stringify(value)
     if(msg!==previous) { previous=msg; window.OCBrowserSlot.postMessage(msg) }
   }
   function clear() {
     owner?.removeAttribute("data-oc-browser")
+    unlock(body)
     body?.removeAttribute("data-oc-web-body")
     owner=body=null
     resize.disconnect()
@@ -52,13 +65,14 @@
       const tab=pane.querySelector('[role=tab][aria-selected=true]')
       if(!tab || !(tab.dataset.value?.startsWith("new:") || /^(แท็บใหม่|new tab)$/i.test(tab.textContent.trim()))) continue
       const panel=Array.from(pane.querySelectorAll('[role=tabpanel]')).find(el=>
-        el.getBoundingClientRect().height>0 && el.querySelector("button") && !el.closest("[inert]"))
+        el.getBoundingClientRect().height>0 && el.querySelector("button") && !el.parentElement.closest("[inert]") && (!el.hasAttribute("inert") || el.hasAttribute("data-oc-locked")))
       if(!panel) continue
       if(owner===tab) active=panel
       else install(pane,tab,panel)
     }
     if(!owner) return
     if(active!==body) {
+      unlock(body)
       body?.removeAttribute("data-oc-web-body")
       resize.disconnect()
       body=active

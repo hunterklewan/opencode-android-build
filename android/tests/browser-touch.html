@@ -1,0 +1,25 @@
+<!doctype html><meta charset="utf-8">
+<style>
+button{height:48px;min-width:90px;touch-action:manipulation}
+section{height:480px;padding-top:100px}
+section button{display:block;width:90%}
+#chat{float:left}
+</style>
+<button id="chat">Chat</button>
+<div data-pane-content="side" style="margin-left:40%">
+  <button role="tab" data-value="new:1" aria-selected="true" id="tab">แท็บใหม่</button>
+  <button id="other">File tab</button>
+  <section role="tabpanel"><div data-scrollable><div>
+    <button id="review">ตรวจสอบ</button><button id="term">เทอร์มินัล</button><button id="files">เปิดไฟล์</button>
+  </div></div></section>
+</div>
+<script>
+window.hits=[]
+window.OCBrowserSlot={postMessage:m=>window.state=JSON.parse(m).state}
+document.addEventListener("click",e=>{
+  const id=e.target.closest("button")?.id
+  if(id) hits.push(id)
+  if(id==="other"||id==="tab")document.querySelector("#tab").setAttribute("aria-selected",String(id==="tab"))
+})
+</script>
+<script src="../app/src/main/assets/browser-tab.js"></script>

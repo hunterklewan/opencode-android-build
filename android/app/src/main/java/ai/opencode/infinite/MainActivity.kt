@@ -378,7 +378,12 @@ private fun App(controller: InfiniteController) {
     val view = remember(webGeneration) {
         WebView(context).apply {
             bindBrowserSlot { if (viewAlive.get()) browserSlot = it }
-            setOnTouchListener { _, event ->
+            val gate = BrowserTouchGate()
+            setOnTouchListener { host, event ->
+                val action = event.actionMasked
+                if (gate.filter(action == android.view.MotionEvent.ACTION_DOWN,
+                        action == android.view.MotionEvent.ACTION_UP || action == android.view.MotionEvent.ACTION_CANCEL,
+                        browserSlot, event.x, event.y, host.width, host.height)) return@setOnTouchListener true
                 if (event.actionMasked == android.view.MotionEvent.ACTION_UP) lastTapY[0] = event.y.toInt()
                 false
             }
