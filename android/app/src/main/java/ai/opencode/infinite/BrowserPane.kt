@@ -988,7 +988,7 @@ internal fun WebView.bindBrowserSlot(update: (String, BrowserSlot?) -> Unit) {
                     "show" -> {
                         val bounds = event.getJSONArray("rect")
                         fun edge(i: Int) = bounds.getDouble(i).toFloat().also { require(it in 0f..1f) }
-                        val portrait = (height > width || resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_PORTRAIT) && event.optBoolean("portrait")
+                        val portrait = event.optBoolean("floating") || (height > width || resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_PORTRAIT) && event.optBoolean("portrait")
                         update(session,BrowserSlot(edge(0),edge(1),edge(2),edge(3),portrait))
                     }
                     else -> Unit

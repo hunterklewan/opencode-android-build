@@ -492,6 +492,8 @@ private fun App(controller: InfiniteController) {
                     super.onPageFinished(view, url)
                     if (WebRoutes.isServerPage(url, ServerManager.currentPort())) {
                         view.evaluateJavascript(context.assets.open("browser-tab.js").bufferedReader().use { it.readText() }, null)
+                        val liveTabs = org.json.JSONArray(browserSlots.keys.toList())
+                        view.evaluateJavascript("window.ocBrowserTab?.recover($liveTabs)", null)
                         view.evaluateJavascript(context.assets.open("chat-voice.js").bufferedReader().use { it.readText() }, null)
                         view.evaluateJavascript(context.assets.open("winter.js").bufferedReader().use { it.readText() },null)
                         view.evaluateJavascript(context.assets.open("theme-studio.js").bufferedReader().use { it.readText() },null)

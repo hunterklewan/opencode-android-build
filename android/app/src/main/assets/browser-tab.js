@@ -40,6 +40,21 @@
   let session=current(), owner, body, previous="", frame=0
   const saved=new Map()
   const save=(mode)=>{if(session) saved.set(session,mode)}
+  const resume=document.createElement("button")
+  resume.type="button"
+  resume.textContent="‹ Browser AI"
+  resume.hidden=true
+  resume.dataset.ocResume=""
+  resume.style.cssText="position:fixed;right:0;top:42%;z-index:9999;padding:10px 12px;background:#162338;color:#abd3ff;border:1px solid #39516e;border-radius:14px 0 0 14px;font:500 13px system-ui"
+  document.body.append(resume)
+  resume.onclick=()=>{
+    switchSession()
+    if(!saved.has(session))return
+    save("open")
+    if(owner?.isConnected && owner.getAttribute("aria-selected")!=="true")owner.click()
+    else {detach();save("floating")}
+    queue()
+  }
   function detach(){
     owner?.removeAttribute("data-oc-browser")
     unlock(body)
@@ -65,6 +80,9 @@
     panel.removeAttribute("inert")
   }
   function send(value) {
+    const hideResume=value.state!=="pause" || !saved.has(session) || session!==current() || document.hidden ||
+      !!document.querySelector('dialog[open],[role=dialog]:not([hidden]):not([aria-hidden=true]),[role=menu]:not([hidden]):not([aria-hidden=true])')
+    if(resume.hidden!==hideResume)resume.hidden=hideResume
     if(value.state==="show" && body) {
       if(!body.hasAttribute("inert")) {
         body.setAttribute("data-oc-locked","")
@@ -90,6 +108,12 @@
     send({state:keep ? "pause" : "close"})
   }
   window.ocBrowserTab={
+    recover:ids=>{
+      for(const id of ids)if(!saved.has(id))saved.set(id,"minimized")
+      previous=""
+      park(saved.has(session) && !owner)
+      queue()
+    },
     clear:id=>{if(!id||id===session)release(false);else saved.delete(id)},
     minimize:id=>{if(!id||id===session)release(true);else saved.set(id,"minimized")}
   }
@@ -126,10 +150,10 @@
     frame=0
     imageControls()
     switchSession()
+    if(!saved.has(session) && !resume.hidden)resume.hidden=true
     if(owner && !owner.isConnected) {
       detach()
       park(true)
-      send({state:"pause"})
     }
     let active=null
     for(const pane of document.querySelectorAll('[data-pane-content], [data-slot=session-side-pane] [data-component^=tabs]:not([data-pane-content])')) {
@@ -145,6 +169,10 @@
       }
       if(owner===tab) active=panel
       else install(pane,tab,panel)
+    }
+    if(session && saved.get(session)==="floating"){
+      if(document.hidden || document.querySelector('dialog[open],[role=dialog]:not([hidden]):not([aria-hidden=true]),[role=menu]:not([hidden]):not([aria-hidden=true])'))return send({state:"pause"})
+      return send({state:"show",floating:true,rect:[.2,.1,.98,.55]})
     }
     if(session && saved.get(session)==="open" && (!owner || !active) &&
        (innerHeight>innerWidth || screen.orientation?.type?.startsWith("portrait")) &&
@@ -188,6 +216,7 @@
       return result
     }
   }
+  window.addEventListener("pageshow",()=>{previous="";queue()})
   window.addEventListener("popstate",queue)
   new MutationObserver(queue).observe(document.body,{childList:true,subtree:true,attributes:true,attributeFilter:["aria-selected","hidden","inert","open","aria-hidden"]})
   for(const type of ["resize","transitionend","animationend","visibilitychange","pointerup"]) window.addEventListener(type,queue,true)
