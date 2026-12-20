@@ -111,6 +111,7 @@ jobs:
           rustc --edition 2024 --test web/crates/infinite-core/src/engine/registration.rs -o "$RUNNER_TEMP/registration-test"
           "$RUNNER_TEMP/registration-test"
           node --check android/app/src/main/assets/browser-agent.js
+          node --check android/app/src/main/assets/browser-probe.js
           node --check android/app/src/main/assets/browser-tab.js
           google-chrome --headless --no-sandbox --disable-gpu --dump-dom "file://$PWD/android/tests/browser-tab.html" > "$RUNNER_TEMP/browser-test.html"
           grep -F 'data-result="passed"' "$RUNNER_TEMP/browser-test.html"
@@ -274,6 +275,10 @@ jobs:
           ติดตั้งทับแอปเดิมได้เลย **ไม่ต้องถอน** เพราะเซ็นด้วยคีย์เดิม
 
           ---
+
+          ## tools.11.41
+          - เปิด AI ครั้งเดียวเพื่อทดสอบเว็บ HTTPS และจับภาพหน้าเว็บตามคำสั่ง ทำงานเบื้องหลังได้จนกว่าจะกดหยุด
+          - เพิ่มเครื่องมือตรวจ WebGPU, WebGL2, เวลาโหลด และหมวดข้อผิดพลาดของเว็บ
 
           ## tools.11.40
           - เพิ่มคำสั่งตรวจสถานะ ฟอร์ม ประวัติ ลิงก์ และข้อมูลเว็บไซต์แบบปิดบังค่า จับภาพเมื่ออนุญาต
@@ -446,7 +451,7 @@ jobs:
           EOF
           apk_url="https://github.com/$GITHUB_REPOSITORY/releases/download/tools-$GITHUB_RUN_ID/OpenCode-Infinite-Tools-arm64.apk"
           sed -i "s|@APK_URL@|$apk_url|g" "$notes"
-          gh release create "tools-$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest --title "OpenCode Infinite tools.11.40 · Browser tools" --notes-file "$notes" OpenCode-Infinite-Tools-arm64.apk OpenCode-Infinite-Tools-arm64.apk.sha256
+          gh release create "tools-$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest --title "OpenCode Infinite tools.11.41 · Background browser and WebGPU" --notes-file "$notes" OpenCode-Infinite-Tools-arm64.apk OpenCode-Infinite-Tools-arm64.apk.sha256
   blender:
     if: inputs.blender
     runs-on: ubuntu-latest

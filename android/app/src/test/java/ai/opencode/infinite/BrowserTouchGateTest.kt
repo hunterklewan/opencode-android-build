@@ -5,6 +5,16 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class BrowserTouchGateTest {
+    @Test fun userSwitchControlsForegroundAndBackground() {
+        for (bg in listOf(true,false)) {
+            assertFalse(browserAllowed(false,bg,false))
+            assertFalse(browserAllowed(false,bg,true))
+            assertTrue(browserAllowed(true,bg,true))
+        }
+        assertTrue(browserAllowed(true,true,false))
+        assertFalse(browserAllowed(true,false,false))
+    }
+
     private val pane = BrowserSlot(.4f,.1f,.95f,.9f)
     private val gate = BrowserTouchGate()
 

@@ -6,7 +6,7 @@ import {tmpdir} from 'node:os'
 import assert from 'node:assert/strict'
 import {setTimeout as sleep} from 'node:timers/promises'
 const dir=mkdtempSync(tmpdir()+'/browser-test-')
-const chrome=spawn('google-chrome',['--headless','--no-sandbox','--disable-gpu','--remote-debugging-pipe','--user-data-dir='+dir],{stdio:['ignore','ignore','inherit','pipe','pipe']})
+const chrome=spawn('google-chrome',['--headless','--no-sandbox','--enable-unsafe-webgpu','--use-angle=swiftshader','--enable-features=Vulkan','--use-vulkan=swiftshader','--disable-vulkan-surface','--remote-debugging-pipe','--user-data-dir='+dir],{stdio:['ignore','ignore','inherit','pipe','pipe']})
 const pending=new Map()
 let input='',serial=0,sessionId
 chrome.stdio[4].setEncoding('utf8').on('data',chunk=>{
@@ -46,7 +46,7 @@ async function tap(selector){
   await call('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]})
   await sleep(120)
 }
-const timeout=setTimeout(()=>{chrome.kill();process.exit(1)},45000)
+const timeout=setTimeout(()=>{chrome.kill();process.exit(1)},90000)
 try {
   const {targetId}=await call('Target.createTarget',{url:'about:blank'})
   sessionId=(await call('Target.attachToTarget',{targetId,flatten:true})).sessionId
@@ -110,6 +110,24 @@ try {
   assert.equal(await js('scrollY>0'),true)
   assert.equal(await run('browser_find',0,'Bottom'),'Found')
   console.log("Browser form, click, wait, link, storage, scroll and find passed")
+  const probe=readFileSync(new URL('../app/src/main/assets/browser-probe.js',import.meta.url),'utf8')
+  async function checkProbe(action){
+    await js('('+probe+')("'+action+'","__test")')
+    await until('typeof window.__test==="string"')
+    const result=JSON.parse(await js('window.__test'))
+    console.log(action,JSON.stringify(result))
+    return result
+  }
+  await call('Page.navigate',{url:'https://example.org/'})
+  await until('document.readyState==="complete" && location.hostname==="example.org" && document.body.innerText.includes("Example Domain")')
+  const read=await js('('+agent+')("browser_read")')
+  assert.ok(read.includes('Example Domain'))
+  console.log('Online HTTPS Example Domain passed')
+  const perf=await checkProbe("browser_performance")
+  assert.equal(perf.secure,true)
+  await checkProbe("browser_gpu_info")
+  const gpu=await checkProbe("browser_gpu_test")
+  if(gpu.adapter)assert.equal(gpu.computePassed,true)
 } finally {
   clearTimeout(timeout)
   chrome.kill()

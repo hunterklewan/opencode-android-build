@@ -20,3 +20,6 @@ internal class BrowserTouchGate {
         return result
     }
 }
+
+internal fun browserAllowed(enabled: Boolean, background: Boolean, foreground: Boolean) =
+    enabled && (foreground || background)

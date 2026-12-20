@@ -110,7 +110,9 @@ internal fun BrowserPane(modifier: Modifier, visible: Boolean, minimize: () -> U
     var address by remember { mutableStateOf("") }
     var loading by remember { mutableStateOf(false) }
     var enabled by remember { mutableStateOf(false) }
-    var capture by remember { mutableStateOf(false) }
+    var background by remember { mutableStateOf(true) }
+    val events = remember { ArrayDeque<String>() }
+    val probe = remember { ctx.assets.open("browser-probe.js").bufferedReader().use { it.readText() } }
     val shown by rememberUpdatedState(visible)
     var cursor by remember { mutableStateOf<Offset?>(null) }
     var warning by remember { mutableStateOf("") }
@@ -129,11 +131,24 @@ internal fun BrowserPane(modifier: Modifier, visible: Boolean, minimize: () -> U
             settings.allowFileAccess = false
             settings.allowContentAccess = false
             settings.mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+            webChromeClient = object : WebChromeClient() {
+                override fun onConsoleMessage(message: ConsoleMessage): Boolean {
+                    val level = message.messageLevel()
+                    if (level == ConsoleMessage.MessageLevel.ERROR || level == ConsoleMessage.MessageLevel.WARNING) {
+                        val category = listOf("TypeError","ReferenceError","SyntaxError","RangeError","WebGPU","WebGL","CORS","Content Security Policy")
+                            .firstOrNull { message.message().contains(it,true) } ?: "Other"
+                        if (events.size >= 32) events.removeFirst()
+                        events.addLast("$level $category line=${message.lineNumber()}")
+                    }
+                    return true
+                }
+            }
             webViewClient = object : WebViewClient() {
                 override fun shouldOverrideUrlLoading(v: WebView, r: WebResourceRequest) =
                     r.isForMainFrame && !validPage(r.url.toString())
                 override fun onPageStarted(v: WebView, url: String, icon: android.graphics.Bitmap?) {
                     failure = ""
+                    events.clear()
                     epoch++
                     cursor = null
                     address = url
@@ -184,26 +199,27 @@ internal fun BrowserPane(modifier: Modifier, visible: Boolean, minimize: () -> U
             web.destroy()
         }
     } }
-    LaunchedEffect(visible, started) {
+    LaunchedEffect(visible, started, enabled, background) {
         if (!visible) cursor = null
         if (started) {
             val web = instance.value
-            if (visible) web.onResume() else {
+            if (visible || (enabled && background)) web.onResume() else {
                 web.clearFocus()
                 web.onPause()
             }
         }
     }
     BackHandler(enabled = visible) { back() }
-    LaunchedEffect(enabled) { if (!enabled) { cursor = null; capture = false } }
+    LaunchedEffect(enabled) { if (!enabled) { cursor = null } }
     LaunchedEffect(Unit) {
         try {
             servePane(File(ctx.filesDir,"vision")) { request ->
                 val action = request.getString("action")
-                fun ready() = shown && host.isShown && host.hasWindowFocus()
+                fun foreground() = shown && host.isShown && host.hasWindowFocus()
+                fun ready() = browserAllowed(enabled, background, foreground())
                 if(action=="browser_status") return@servePane JSONObject()
-                    .put("enabled",enabled).put("visible",shown).put("foreground",ready())
-                    .put("loading",loading).put("started",started).put("capture",capture).toString()
+                    .put("enabled",enabled).put("visible",shown).put("foreground",foreground()).put("background",background).put("ready",ready())
+                    .put("loading",loading).put("started",started).put("capture",ready()).toString()
                 if(!enabled) throw BrowserNotice("Browser open. Enable AI in the tab once.")
                 if(!ready()) throw BrowserNotice("Browser paused. Restore its tab and foreground OpenCode. AI permission is retained.")
                 if (action == "browser_open") {
@@ -218,18 +234,33 @@ internal fun BrowserPane(modifier: Modifier, visible: Boolean, minimize: () -> U
                 if(action=="browser_forward" && web.canGoForward()){ web.goForward(); return@servePane "Going forward" }
                 if(action=="browser_reload"){ web.reload(); return@servePane "Reloading" }
                 if(loading) throw BrowserNotice("Page loading. Retry when browser_status reports ready.")
-                check(failure.isEmpty() && web.isShown && validPage(web.url.orEmpty()))
+                check(failure.isEmpty() && (background || web.isShown) && validPage(web.url.orEmpty()))
                 val generation = epoch
                 fun guard() {
-                    if(!enabled || !ready() || !web.isShown || generation != epoch || loading)
+                    if(!ready() || generation != epoch || loading)
                         throw BrowserNotice("Page or visibility changed. Check browser_status and refresh IDs.")
                 }
                 if(action=="browser_screenshot"){
-                    if(!capture) throw BrowserNotice("Allow screenshots in the browser tab first.")
+                    if(web.width<=0 || web.height<=0) throw BrowserNotice("Viewport is not laid out yet.")
                     val image = viewportJpeg(web)
                     guard()
-                    check(capture)
                     return@servePane image
+                }
+                if(action=="browser_console") return@servePane JSONArray(events.toList()).toString()
+                if(action in listOf("browser_gpu_test","browser_gpu_info","browser_performance")){
+                    val key = "__oc_" + UUID.randomUUID().toString().replace("-","")
+                    try {
+                        web.js("($probe)('$action','$key')")
+                        repeat(50) {
+                            delay(100)
+                            guard()
+                            val value = web.js("window['$key']")
+                            if(value!="null") return@servePane JSONArray("[$value]").getString(0)
+                        }
+                        throw BrowserNotice("Probe timed out. Retry with the browser in foreground.")
+                    } finally {
+                        if (epoch == generation) web.evaluateJavascript("delete window['$key']",null)
+                    }
                 }
                 if(action=="browser_cookies"){
                     val jar = if(WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE))
@@ -264,7 +295,7 @@ internal fun BrowserPane(modifier: Modifier, visible: Boolean, minimize: () -> U
         } catch (e: CancellationException) { throw e }
         catch (_: Exception) { enabled = false; warning = "เปิดการควบคุมไม่ได้" }
     }
-    if (!visible) return
+    if (!visible && !(enabled && background)) return
     Column(modifier.background(Color(0xff10141c)).padding(start=2.dp)) {
         Row(verticalAlignment=Alignment.CenterVertically) {
             TextButton(onClick={ back() },modifier=Modifier.width(42.dp)) { Text("←") }
@@ -281,11 +312,11 @@ internal fun BrowserPane(modifier: Modifier, visible: Boolean, minimize: () -> U
                 Text(if(enabled) "หยุด AI" else "เปิด AI",color=Color(0xff78baff))
             }
             if(enabled) {
-                Checkbox(checked=capture,onCheckedChange={capture=it})
-                Text("ให้จับภาพ",color=Color.LightGray)
+                Checkbox(checked=background,onCheckedChange={background=it})
+                Text("ทำงานเบื้องหลัง",color=Color.LightGray)
                 Spacer(Modifier.width(8.dp))
             }
-            Text(warning.ifEmpty { if(enabled) "AI อ่านและกดเว็บได้" else "ควบคุมเอง" },color=Color.LightGray)
+            Text(warning.ifEmpty { if(enabled) "AI ดูและกดเว็บได้" else "เปิด AI เพื่ออ่าน กด และจับภาพเว็บ" },color=Color.LightGray)
         }
         if (loading) LinearProgressIndicator(Modifier.fillMaxWidth())
         Box(Modifier.weight(1f).fillMaxWidth()) {
@@ -360,9 +391,13 @@ internal fun BrowserTab(slot: BrowserSlot, minimize: () -> Unit, close: () -> Un
         val height = (slot.bottom*h).roundToInt()-y
         val shown = slot.visible && width > 0 && height > 0
         val density = LocalDensity.current
+        var lastSize by remember { mutableStateOf(androidx.compose.ui.unit.IntSize.Zero) }
+        if (shown) SideEffect { lastSize = androidx.compose.ui.unit.IntSize(width,height) }
+        val pageWidth = if (shown) width else lastSize.width.coerceAtLeast(1)
+        val pageHeight = if (shown) height else lastSize.height.coerceAtLeast(1)
         val size = with(density) {
-            Modifier.absoluteOffset { IntOffset(x,y) }
-                .size(width.coerceAtLeast(0).toDp(), height.coerceAtLeast(0).toDp()).clipToBounds()
+            Modifier.absoluteOffset { if (shown) IntOffset(x,y) else IntOffset(w+1,0) }
+                .size(pageWidth.toDp(), pageHeight.toDp()).clipToBounds()
         }
         LaunchedEffect(shown) {
             Diagnostics.log("browser","shown=$shown tab=${width}x$height at $x,$y host=${w}x$h")
