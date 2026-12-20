@@ -20,6 +20,9 @@ if control:
         schema("back","Android back button.",{})])
 
 tools.extend([
+    schema("browser_monitor","Local approved test page. mode start, report, perf or stop. Observes only new WebSocket connections, resource statuses, errors and long tasks. No payloads.",dict(mode="string")),
+    schema("browser_picked","Read user selection made via DevTools Elements. Coordinates and style only. null if none.",{}),
+    schema("browser_qa","Run visible label checks (comma separated, 1-8), sample frame change and report browser health. No navigation or writes.",dict(labels="string")),
     schema("browser_private_input","Pause AI and request user keyboard input for login on the visible tab. No password arguments. Wait for user to re-enable AI.",{}),
     schema("browser_http_errors","Last 40 HTTP errors observed by WebView in this tab. Host, method, status only.",{}),
     schema("browser_record_moves","Approved local game. mode start, stop, clear, status. Record only browser_hold movements in memory up to 12 steps or 4500ms. Navigation clears.",dict(mode="string")),
@@ -43,7 +46,7 @@ tools.extend([
     schema("browser_gpu_test","Test WebGPU compute with one tiny shader and verify readback equals 42. Null means unavailable.",{}),
     schema("browser_performance","Read navigation and resource timings plus foreground animation callback frequency, not actual game FPS.",{}),
     schema("browser_console","List recent JS warnings and errors by category and line, no raw messages.",{}),
-    schema("browser_status","Check browser connection, AI permission, visibility and loading without reading the page.",{}),
+    schema("browser_status","Use pageReady to decide whether to continue. If pageReady is true, keep reading and capturing even if foreground or windowFocused is false. Only visible gestures require canDrag. Never retry just for focus.",{}),
     schema("browser_site","Inspect current page storage key names, document metadata, response status and resource summary. No values or authentication headers.",{}),
     schema("browser_cookies","Inspect current site cookie names/count in the browser profile. No values.",{}),
     schema("browser_canvas_shot","Capture the largest visible game canvas directly as JPEG. Reads PNG in-page and skips blank layers. Omit path for inline only (default, no file). Use path=auto for a temporary JPEG. Only specify a new absolute .jpg path for an explicit user request to keep a permanent copy.",dict(path="string")),
@@ -134,6 +137,24 @@ def call(name,a,session=None):
         if a["op"] in ("fill","select") and "text" not in a:raise ValueError("Missing text")
         return browser(name,dict({"text":""},**a),session)
     if not spec or set(a)!=set(spec["inputSchema"]["required"]):raise ValueError("Tool disabled or invalid parameters")
+    if name=="browser_qa":
+        import time
+        labels=[v.strip() for v in a["labels"].split(",") if v.strip()]
+        if not 1<=len(labels)<=8 or any(len(v)>140 for v in labels):raise ValueError("Expected 1-8 short labels")
+        def probe(tool,args=None):
+            return browser(tool,args or {},session)[0]["text"]
+        status=json.loads(probe("browser_status"))
+        if not status.get("pageReady"):return [dict(type="text",text=json.dumps(status))]
+        checks=[{"label":v,"result":probe("browser_assert",{"label":v})} for v in labels]
+        report={"checks":checks,"passed":sum(x["result"]=="PASS" for x in checks),"http":json.loads(probe("browser_http_errors"))}
+        if status.get("gameEnabled"):
+            try:
+                probe("browser_frame_diff")
+                time.sleep(.35)
+                report["frame"]=json.loads(probe("browser_frame_diff"))
+                if report["frame"].get("changedPercent")==0:report["note"]="Static sample. Confirm with movement before diagnosing a freeze."
+            except (ValueError,OSError):report["frame"]="Unavailable"
+        return [dict(type="text",text=json.dumps(report,ensure_ascii=False))]
     if name.startswith("browser_"):return browser(name,a,session)
     if name == "launch_app":
         package = a["package"]

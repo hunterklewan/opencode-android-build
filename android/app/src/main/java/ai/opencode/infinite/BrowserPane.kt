@@ -206,7 +206,16 @@ private suspend fun servePane(dir: File, session: String, execute: suspend (JSON
 
 @Suppress("SetJavaScriptEnabled")
 @Composable
-internal fun BrowserPane(session: String, modifier: Modifier, visible: Boolean, minimize: () -> Unit, close: () -> Unit, rendererLost: () -> Unit) {
+private fun BrowserCloseButton(close: () -> Unit) {
+    TextButton(onClick=close,modifier=Modifier.width(62.dp).height(38.dp)
+        .background(Color(0xff41242c),RoundedCornerShape(8.dp)),
+        contentPadding=PaddingValues(0.dp)) {
+        Text("× ปิด",color=Color(0xffffc1c1),fontSize=13.sp,maxLines=1)
+    }
+}
+
+@Composable
+internal fun BrowserPane(session: String, modifier: Modifier, visible: Boolean, floating: Boolean, minimize: () -> Unit, close: () -> Unit, rendererLost: () -> Unit) {
     val ctx = LocalContext.current
     val cleanupScope = rememberCoroutineScope()
     var cleanupMessage by remember { mutableStateOf("") }
@@ -226,7 +235,10 @@ internal fun BrowserPane(session: String, modifier: Modifier, visible: Boolean, 
     var recording by remember { mutableStateOf(false) }
     val failures=remember { ArrayDeque<String>() }
     var loading by remember { mutableStateOf(false) }
+    var devTools by remember { mutableStateOf(false) }
+    var panel by remember { mutableStateOf("Status") }
     var privateInput by remember { mutableStateOf(false) }
+    val devScript=remember { ctx.assets.open("browser-devtools.js").bufferedReader().use { it.readText() } }
     val qa=remember { ctx.assets.open("browser-qa.js").bufferedReader().use { it.readText() } }
     var enabled by remember { mutableStateOf(false) }
     var background by remember { mutableStateOf(true) }
@@ -338,7 +350,9 @@ internal fun BrowserPane(session: String, modifier: Modifier, visible: Boolean, 
     fun requestPrivateInput() {
         val page=instance.value
         enabled=false
+        page.evaluateJavascript("($devScript)('stop')",null)
         privateInput=true
+        devTools=false
         moves.clear()
         recording=false
         allowGame=false
@@ -390,22 +404,42 @@ internal fun BrowserPane(session: String, modifier: Modifier, visible: Boolean, 
             }
         }
     }
-    BackHandler(enabled = visible) { back() }
+    fun paneVisible()=shown && host.isShown && host.windowVisibility==android.view.View.VISIBLE &&
+        (!started || (instance.value.isAttachedToWindow && instance.value.isShown && !paneRect.isEmpty))
+    fun pageAvailable()=started && !loading && failure.isEmpty() && instance.value.width>0 && instance.value.height>0
+    BackHandler(enabled = visible) { if(devTools)devTools=false else back() }
     LaunchedEffect(enabled) { if (!enabled) { cursor = null } }
     LaunchedEffect(Unit) {
         try {
             servePane(File(ctx.filesDir,"vision"),session) { request ->
                 val action = request.getString("action")
-                fun foreground() = shown && host.isShown && host.hasWindowFocus()
-                fun ready() = browserAllowed(enabled, background, foreground())
-                if(action=="browser_status") return@servePane JSONObject()
+                fun foreground() = paneVisible()
+                fun ready() = !privateInput && browserAllowed(enabled, background, foreground())
+                if(action=="browser_status") {
+                    val available=ready() && pageAvailable()
+                    val mode=when {
+                        privateInput -> "manual_login"
+                        !enabled -> "ai_disabled"
+                        !started -> "open_url"
+                        loading -> "loading"
+                        failure.isNotEmpty() -> "page_error"
+                        !ready() -> "paused"
+                        !available -> "layout_pending"
+                        foreground() -> "visible"
+                        else -> "background_ready"
+                    }
+                    return@servePane JSONObject()
+                    .put("mode",mode).put("windowFocused",host.hasWindowFocus())
+                    .put("pageReady",available).put("canDrag",available && foreground() && allowGame)
+                    .put("gameEnabled",allowGame && started && approved.isNotEmpty() && local(instance.value.url.orEmpty())==approved)
+                    .put("sessionSuffix",session.takeLast(6))
                     .put("privateInput",privateInput).put("enabled",enabled).put("visible",shown).put("foreground",foreground()).put("background",background).put("ready",ready())
                     .put("loading",loading).put("started",started)
                     .put("lastCapture",lastCapture).put("fitScreen",fit).put("zoomPercent",if(fit) 0 else zoom)
                     .put("viewportWidth",if(started) instance.value.width else 0)
                     .put("viewportHeight",if(started) instance.value.height else 0)
-                    .put("capture",ready() && started && !loading && failure.isEmpty() &&
-                        instance.value.width>0 && instance.value.height>0).toString()
+                    .put("capture",available).toString()
+                }
                 if(privateInput)throw BrowserNotice("Manual login active. Wait for the user to resume AI.")
                 if(!enabled) throw BrowserNotice("Browser open. Enable AI in the tab once.")
                 if(!ready()) throw BrowserNotice("Browser paused. Restore its tab and foreground OpenCode. AI permission is retained.")
@@ -649,9 +683,19 @@ internal fun BrowserPane(session: String, modifier: Modifier, visible: Boolean, 
                         .put("names",JSONArray(names.take(40).map { if(safe.matches(it)) it else "[masked]" }))
                         .put("cookiesEnabled",jar.acceptCookie()).toString()
                 }
+                if(action=="browser_monitor" || action=="browser_picked"){
+                    val mode=if(action=="browser_picked")"picked" else request.getString("mode")
+                    if(action=="browser_monitor"){
+                        require(mode in listOf("start","stop","report","perf"))
+                        if(!allowGame || approved.isEmpty() || local(web.url.orEmpty())!=approved)throw BrowserNotice("Enable Game on approved local page")
+                    }
+                    val raw=web.js("($devScript)('$mode')")
+                    guard()
+                    return@servePane JSONArray("[$raw]").getString(0)
+                }
                 if(action=="browser_http_errors")return@servePane JSONArray(failures.toList()).toString()
                 if(action=="browser_private_input"){
-                    if(!foreground())throw BrowserNotice("Restore the browser first")
+                    if(!foreground() || !host.hasWindowFocus())throw BrowserNotice("Focus the browser for manual login")
                     requestPrivateInput()
                     return@servePane "AI paused for manual sign-in. Wait for user to resume."
                 }
@@ -724,42 +768,90 @@ internal fun BrowserPane(session: String, modifier: Modifier, visible: Boolean, 
                 } else warning="ใช้ HTTPS หรือ HTTP บน localhost"
             }) { Text("ไป") }
             TextButton(onClick=minimize,contentPadding=PaddingValues(0.dp),modifier=Modifier.width(48.dp)) { Text("ย่อ") }
-            TextButton(onClick=close,modifier=Modifier.width(42.dp)) { Text("×") }
         }
-        Row(Modifier.height(38.dp).horizontalScroll(rememberScrollState()),verticalAlignment=Alignment.CenterVertically) {
-            if(started && !privateInput) TextButton(onClick={requestPrivateInput()}) { Text("กรอกรหัส") }
-            if(started && !privateInput) {
-                TextButton(onClick={ fit=!fit }) { Text(if(fit)"✓ พอดีจอ" else "พอดีจอ") }
-                TextButton(onClick={ zoom=if(fit)40 else zoomSteps.lastOrNull { it<zoom } ?: zoom; fit=false },enabled=fit || zoom>40,modifier=Modifier.width(44.dp),contentPadding=PaddingValues(0.dp)) { Text("−") }
-                TextButton(onClick={ fit=false; zoom=100 },contentPadding=PaddingValues(0.dp)) { Text(if(fit)"100%" else "$zoom%") }
-                TextButton(onClick={ zoom=if(fit)50 else zoomSteps.firstOrNull { it>zoom } ?: zoom; fit=false },enabled=fit || zoom<100,modifier=Modifier.width(44.dp),contentPadding=PaddingValues(0.dp)) { Text("+") }
-                TextButton(onClick={ compact=!compact }) { Text(if(compact)"แสดง URL" else "พับ URL") }
-                if(compact) TextButton(onClick=minimize) { Text("ย่อ") }
-            }
-            if(privateInput) {
-                TextButton(onClick={privateInput=false; enabled=true; warning=""}) { Text("กรอกเสร็จ · เปิด AI") }
-                TextButton(onClick={privateInput=false}) { Text("ปิดโหมดกรอก") }
-            } else TextButton(onClick={ enabled = !enabled; warning="" }) {
-                Text(if(enabled) "หยุด AI" else "เปิด AI",color=Color(0xff78baff))
-            }
-            if(enabled) {
-                Checkbox(checked=background,onCheckedChange={background=it})
-                Text("ทำงานเบื้องหลัง",color=Color.LightGray)
-                Spacer(Modifier.width(8.dp))
-            }
-            if(!privateInput && local(address.trim())!=null) TextButton(onClick={
-                allowGame=!allowGame
-                approved=local(address.trim()).orEmpty()
-                rawEvents.clear()
-                warning=if(allowGame)"JS + Canvas" else ""
-            }) { Text(if(allowGame)"หยุด JS" else "Game + JS") }
-            TextButton(onClick={
-                cleanupScope.launch {
-                    val n=withContext(Dispatchers.IO) { clearBrowserImages(ctx.filesDir,true) }
-                    cleanupMessage="ลบภาพชั่วคราว $n รูป"
+        Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
+            Row(Modifier.weight(1f).height(38.dp).horizontalScroll(rememberScrollState()),verticalAlignment=Alignment.CenterVertically) {
+                if(started && !privateInput) TextButton(onClick={devTools=!devTools}) { Text(if(devTools)"ปิด DevTools" else "DevTools") }
+                if(started && !privateInput) TextButton(onClick={requestPrivateInput()}) { Text("กรอกรหัส") }
+                if(started && !privateInput) {
+                    TextButton(onClick={ fit=!fit }) { Text(if(fit)"✓ พอดีจอ" else "พอดีจอ") }
+                    TextButton(onClick={ zoom=if(fit)40 else zoomSteps.lastOrNull { it<zoom } ?: zoom; fit=false },enabled=fit || zoom>40,modifier=Modifier.width(44.dp),contentPadding=PaddingValues(0.dp)) { Text("−") }
+                    TextButton(onClick={ fit=false; zoom=100 },contentPadding=PaddingValues(0.dp)) { Text(if(fit)"100%" else "$zoom%") }
+                    TextButton(onClick={ zoom=if(fit)50 else zoomSteps.firstOrNull { it>zoom } ?: zoom; fit=false },enabled=fit || zoom<100,modifier=Modifier.width(44.dp),contentPadding=PaddingValues(0.dp)) { Text("+") }
+                    TextButton(onClick={ compact=!compact }) { Text(if(compact)"แสดง URL" else "พับ URL") }
+                    if(compact) TextButton(onClick=minimize) { Text("ย่อ") }
                 }
-            }) { Text("ล้างรูปชั่วคราว") }
-            Text(warning.ifEmpty { if(enabled) "AI ดูและกดเว็บได้" else "เปิด AI เพื่ออ่าน กด และจับภาพเว็บ" },color=Color.LightGray)
+                if(privateInput) {
+                    TextButton(onClick={privateInput=false; enabled=true; warning=""}) { Text("กรอกเสร็จ · เปิด AI") }
+                    TextButton(onClick={privateInput=false}) { Text("ปิดโหมดกรอก") }
+                } else TextButton(onClick={ enabled = !enabled; warning="" }) {
+                    Text(if(enabled) "หยุด AI" else "เปิด AI",color=Color(0xff78baff))
+                }
+                if(enabled) {
+                    Checkbox(checked=background,onCheckedChange={background=it})
+                    Text("ทำงานเบื้องหลัง",color=Color.LightGray)
+                    Spacer(Modifier.width(8.dp))
+                }
+                if(!privateInput && local(address.trim())!=null) TextButton(onClick={
+                    allowGame=!allowGame
+                    if(!allowGame && started)instance.value.evaluateJavascript("($devScript)('stop')",null)
+                    approved=local(address.trim()).orEmpty()
+                    rawEvents.clear()
+                    warning=if(allowGame)"JS + Canvas" else ""
+                }) { Text(if(allowGame)"หยุด JS" else "Game + JS") }
+                TextButton(onClick={
+                    cleanupScope.launch {
+                        val n=withContext(Dispatchers.IO) { clearBrowserImages(ctx.filesDir,true) }
+                        cleanupMessage="ลบภาพชั่วคราว $n รูป"
+                    }
+                }) { Text("ล้างรูปชั่วคราว") }
+                Text(warning.ifEmpty { if(enabled) "AI ดูและกดเว็บได้" else "เปิด AI เพื่ออ่าน กด และจับภาพเว็บ" },color=Color.LightGray)
+            }
+            if(!floating) BrowserCloseButton(close)
+        }
+        if(devTools && visible && started && !privateInput) {
+            var report by remember { mutableStateOf("") }
+            LaunchedEffect(panel,epoch) {
+                report=""
+                while(isActive){
+                    val web=instance.value
+                    report=when(panel) {
+                        "Elements","WS","Performance","Storage" -> {
+                            val mode=when(panel){"Elements"->"picked";"Performance"->"perf";else->"report"}
+                            if(panel=="Storage") {
+                                val files=File(ctx.filesDir,"vision/capture-cache").listFiles().orEmpty()
+                                "รูปชั่วคราว ${files.size} · ${files.sumOf{it.length()}/1024} KB"
+                            } else if(panel=="WS" && (!allowGame || approved.isEmpty() || local(web.url.orEmpty())!=approved)) "เปิด Game + JS บนเว็บทดสอบก่อน"
+                            else {
+                                val raw=web.js("($devScript)('$mode')")
+                                runCatching{JSONArray("[$raw]").getString(0).takeLast(600)}.getOrDefault("รอข้อมูล")
+                            }
+                        }
+                        "Console" -> events.toList().takeLast(5).joinToString("  •  ").ifEmpty { "ไม่มีคำเตือน" }
+                        "Network" -> failures.toList().takeLast(6).joinToString("  •  ").ifEmpty { "ยังไม่พบ HTTP error" }
+                        "Page" -> {
+                            val data=web.js("JSON.stringify([document.visibilityState,innerWidth,innerHeight,document.querySelectorAll('canvas').length,performance.getEntriesByType('resource').length,!!navigator.gpu])")
+                            runCatching {
+                                val a=JSONArray(JSONArray("[$data]").getString(0))
+                                "${a[0]} · ${a[1]}×${a[2]} CSS · Canvas ${a[3]} · Resources ${a[4]} · WebGPU API ${a[5]}"
+                            }.getOrDefault("รอหน้าเว็บ")
+                        }
+                        "QA" -> "ภาพ $lastCapture · บันทึกเดิน $recording · ${moves.size} ขั้น · ${moves.sumOf{it.second}} ms"
+                        else -> "แชท ${session.takeLast(6)} · เห็นเว็บ ${paneVisible()} · โฟกัส ${host.hasWindowFocus()} · AI พร้อม ${enabled && pageAvailable() && (background||paneVisible())} · Game $allowGame"
+                    }
+                    delay(1200)
+                }
+            }
+            Row(Modifier.height(34.dp).horizontalScroll(rememberScrollState())) {
+                if(panel=="Elements")TextButton(onClick={instance.value.evaluateJavascript("($devScript)('pick')",null)}) {Text("เลือกจุด")}
+                if(panel=="WS" && allowGame && approved.isNotEmpty() && local(instance.value.url.orEmpty())==approved){
+                    for(op in listOf("start","stop"))TextButton(onClick={instance.value.evaluateJavascript("($devScript)('$op')",null)}) {Text(op)}
+                }
+                for(name in listOf("Status","Elements","Page","Console","Network","WS","Performance","QA","Storage")) TextButton(onClick={panel=name},contentPadding=PaddingValues(horizontal=8.dp)){
+                    Text(name,fontSize=12.sp,color=if(panel==name) Color(0xff87ceff) else Color.LightGray)
+                }
+            }
+            Text(report,Modifier.horizontalScroll(rememberScrollState()).padding(horizontal=8.dp),fontSize=12.sp,color=Color.White,maxLines=1)
         }
         if(cleanupMessage.isNotEmpty()) Text(cleanupMessage,color=Color.White)
         if (loading) LinearProgressIndicator(Modifier.fillMaxWidth())
@@ -896,10 +988,13 @@ internal fun BrowserTab(session: String, slot: BrowserSlot, minimize: () -> Unit
             close()
         }
         key(generation) {
-            BrowserPane(session,size,shown,if(floating) ({ docked=true }) else minimize,forget) { generation++ }
+            BrowserPane(session,size,shown,floating,if(floating) ({ docked=true }) else minimize,forget) { generation++ }
         }
         if(floating && docked) {
-            Button(onClick={docked=false},modifier=Modifier.align(Alignment.CenterEnd).width(48.dp),contentPadding=PaddingValues(0.dp)){ Text("‹ เว็บ") }
+            Column(Modifier.align(Alignment.CenterEnd).background(Color(0xff142033),RoundedCornerShape(10.dp))) {
+                Button(onClick={docked=false},modifier=Modifier.width(62.dp),contentPadding=PaddingValues(0.dp)){ Text("‹ เว็บ") }
+                BrowserCloseButton(forget)
+            }
         } else if(floating && shown) {
             Row(Modifier.absoluteOffset { IntOffset(left,top) }.size(with(density){fw.toDp()},36.dp)
                 .background(Color(0xff21334a),RoundedCornerShape(topStart=10.dp,topEnd=10.dp)),
@@ -913,7 +1008,7 @@ internal fun BrowserTab(session: String, slot: BrowserSlot, minimize: () -> Unit
                         }
                     }.padding(8.dp))
                 TextButton(onClick={docked=true},contentPadding=PaddingValues(0.dp)){Text("ซ่อน")}
-                TextButton(onClick=forget,contentPadding=PaddingValues(0.dp)){Text("×")}
+                BrowserCloseButton(forget)
             }
             Box(Modifier.absoluteOffset { IntOffset(left+fw-bar,top+fh-bar) }.size(36.dp)
                 .background(Color(0xcc21334a),RoundedCornerShape(topStart=12.dp))
