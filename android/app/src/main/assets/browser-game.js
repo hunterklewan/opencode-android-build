@@ -1,5 +1,23 @@
 (action,a,key) => {
   if(location.origin!==a.origin)return null
+  if(action==="browser_frame_diff"){
+    const el=[...document.querySelectorAll("canvas")].filter(c=>c.clientWidth&&c.clientHeight).sort((x,y)=>y.clientWidth*y.clientHeight-x.clientWidth*x.clientHeight)[0]
+    if(!el)return null
+    const sample=document.createElement("canvas")
+    sample.width=64;sample.height=36
+    const ctx=sample.getContext("2d")
+    ctx.drawImage(el,0,0,64,36)
+    const now=ctx.getImageData(0,0,64,36).data
+    const last=window.__ocLastFrame
+    window.__ocLastFrame={el,now,w:el.width,h:el.height}
+    const compare=last?.el===el&&last.w===el.width&&last.h===el.height
+    let changed=0,light=0
+    for(let i=0;i<now.length;i+=4){
+      if(now[i]+now[i+1]+now[i+2]>24)light++
+      if(compare && Math.abs(now[i]-last.now[i])+Math.abs(now[i+1]-last.now[i+1])+Math.abs(now[i+2]-last.now[i+2])>30)changed++
+    }
+    return JSON.stringify({changedPercent:compare?Math.round(1000*changed/2304)/10:null,nearlyBlack:light<5,visibility:document.visibilityState})
+  }
   if(action==="browser_eval"){
     window[key]=null
     ;(async()=>{

@@ -206,7 +206,7 @@ private suspend fun servePane(dir: File, session: String, execute: suspend (JSON
 
 @Suppress("SetJavaScriptEnabled")
 @Composable
-internal fun BrowserPane(session: String, modifier: Modifier, visible: Boolean, minimize: () -> Unit, close: () -> Unit) {
+internal fun BrowserPane(session: String, modifier: Modifier, visible: Boolean, minimize: () -> Unit, close: () -> Unit, rendererLost: () -> Unit) {
     val ctx = LocalContext.current
     val cleanupScope = rememberCoroutineScope()
     var cleanupMessage by remember { mutableStateOf("") }
@@ -219,8 +219,13 @@ internal fun BrowserPane(session: String, modifier: Modifier, visible: Boolean, 
     var compact by remember { mutableStateOf(false) }
     val paneRect=remember { android.graphics.Rect() }
     val paneBounds:()->android.graphics.Rect? = { if(!paneRect.isEmpty) paneRect else null }
-    var address by remember { mutableStateOf("") }
+    val bookmarks=remember { ctx.getSharedPreferences("browser-return",0) }
+    val restore=remember(session){bookmarks.getString(session,"").orEmpty()}
+    var address by remember { mutableStateOf(restore) }
+    val failures=remember { ArrayDeque<String>() }
     var loading by remember { mutableStateOf(false) }
+    var privateInput by remember { mutableStateOf(false) }
+    val qa=remember { ctx.assets.open("browser-qa.js").bufferedReader().use { it.readText() } }
     var enabled by remember { mutableStateOf(false) }
     var background by remember { mutableStateOf(true) }
     var approved by remember { mutableStateOf("") }
@@ -252,6 +257,8 @@ internal fun BrowserPane(session: String, modifier: Modifier, visible: Boolean, 
             if (WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE))
                 WebViewCompat.setProfile(this,"Browser_$session")
             setBackgroundColor(android.graphics.Color.WHITE)
+            isFocusable=true
+            isFocusableInTouchMode=true
             settings.javaScriptEnabled = true
             settings.domStorageEnabled = true
             settings.allowFileAccess = false
@@ -260,6 +267,7 @@ internal fun BrowserPane(session: String, modifier: Modifier, visible: Boolean, 
             webChromeClient = object : WebChromeClient() {
                 override fun onConsoleMessage(message: ConsoleMessage): Boolean {
                     val level = message.messageLevel()
+                    if(privateInput)return true
                     if (allowGame && approved.isNotEmpty() && local(this@apply.url.orEmpty()) == approved) {
                         if(rawEvents.size>=30)rawEvents.removeFirst()
                         rawEvents.addLast("$level:${message.lineNumber()} "+LogRedaction.redact(message.message().take(280)))
@@ -289,7 +297,23 @@ internal fun BrowserPane(session: String, modifier: Modifier, visible: Boolean, 
                     warning = ""
                 }
                 override fun onPageFinished(v: WebView, url: String) {
-                    if (url == v.url) { address = url; loading = false }
+                    if (url == v.url) {
+                        address = url
+                        loading = false
+                        if(!privateInput && failure.isEmpty() && (publicPage(url)||local(url)!=null)) {
+                            val uri=android.net.Uri.parse(url)
+                            val site=uri.buildUpon().path("/").clearQuery().fragment(null).build().toString()
+                            val edit=bookmarks.edit()
+                            if(bookmarks.all.size>=40 && !bookmarks.contains(session))bookmarks.all.keys.firstOrNull()?.let { edit.remove(it) }
+                            edit.putString(session,site).apply()
+                        }
+                    }
+                }
+                override fun onReceivedHttpError(v:WebView,r:WebResourceRequest,response:WebResourceResponse) {
+                    if(!privateInput) {
+                        if(failures.size>=40)failures.removeFirst()
+                        failures.addLast("${r.method} ${response.statusCode} ${r.url.host?.take(100)} ${if(r.isForMainFrame) "page" else "resource"}")
+                    }
                 }
                 override fun onReceivedError(v: WebView, r: WebResourceRequest, e: WebResourceError) {
                     if (r.isForMainFrame) {
@@ -300,12 +324,28 @@ internal fun BrowserPane(session: String, modifier: Modifier, visible: Boolean, 
                 }
                 override fun onRenderProcessGone(v: WebView, detail: RenderProcessGoneDetail): Boolean {
                     enabled = false
-                    close()
+                    Diagnostics.log("browser","renderer gone crash=${detail.didCrash()} priority=${detail.rendererPriorityAtExit()}")
+                    rendererLost()
                     return true
                 }
             }
         }
     } }
+    fun requestPrivateInput() {
+        val page=instance.value
+        enabled=false
+        privateInput=true
+        allowGame=false
+        rawEvents.clear()
+        cursor=null
+        page.requestFocus()
+        page.evaluateJavascript("($qa)('browser_private_input')") {
+            if(privateInput && page.isAttachedToWindow && shown) {
+                val keyboard=ctx.getSystemService(android.content.Context.INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager
+                keyboard.showSoftInput(page,android.view.inputmethod.InputMethodManager.SHOW_IMPLICIT)
+            }
+        }
+    }
     fun navigate(url: String) {
         require(validPage(url))
         address = url
@@ -353,13 +393,14 @@ internal fun BrowserPane(session: String, modifier: Modifier, visible: Boolean, 
                 fun foreground() = shown && host.isShown && host.hasWindowFocus()
                 fun ready() = browserAllowed(enabled, background, foreground())
                 if(action=="browser_status") return@servePane JSONObject()
-                    .put("enabled",enabled).put("visible",shown).put("foreground",foreground()).put("background",background).put("ready",ready())
+                    .put("privateInput",privateInput).put("enabled",enabled).put("visible",shown).put("foreground",foreground()).put("background",background).put("ready",ready())
                     .put("loading",loading).put("started",started)
                     .put("lastCapture",lastCapture).put("fitScreen",fit).put("zoomPercent",if(fit) 0 else zoom)
                     .put("viewportWidth",if(started) instance.value.width else 0)
                     .put("viewportHeight",if(started) instance.value.height else 0)
                     .put("capture",ready() && started && !loading && failure.isEmpty() &&
                         instance.value.width>0 && instance.value.height>0).toString()
+                if(privateInput)throw BrowserNotice("Manual login active. Wait for the user to resume AI.")
                 if(!enabled) throw BrowserNotice("Browser open. Enable AI in the tab once.")
                 if(!ready()) throw BrowserNotice("Browser paused. Restore its tab and foreground OpenCode. AI permission is retained.")
                 if (action == "browser_open") {
@@ -445,7 +486,7 @@ internal fun BrowserPane(session: String, modifier: Modifier, visible: Boolean, 
                     val image=viewportJpeg(web,null,false) ?: throw BrowserNotice("Blank browser frame. Restore the browser or retry after rendering.")
                     return@servePane captured(image,"software")
                 }
-                if(action in listOf("browser_drag_image","browser_click_image","browser_hold","browser_eval","browser_key","browser_key_down","browser_key_up","browser_click_xy","browser_network","browser_console_raw")){
+                if(action in listOf("browser_frame_diff","browser_drag_image","browser_click_image","browser_hold","browser_eval","browser_key","browser_key_down","browser_key_up","browser_click_xy","browser_network","browser_console_raw")){
                     val origin=local(web.url.orEmpty())
                     if(!allowGame || origin==null || approved!=origin) throw BrowserNotice("Tap Game on this local test page to allow test tools.")
                     if(action=="browser_console_raw") return@servePane JSONArray(rawEvents.toList()).toString()
@@ -547,6 +588,29 @@ internal fun BrowserPane(session: String, modifier: Modifier, visible: Boolean, 
                         .put("names",JSONArray(names.take(40).map { if(safe.matches(it)) it else "[masked]" }))
                         .put("cookiesEnabled",jar.acceptCookie()).toString()
                 }
+                if(action=="browser_http_errors")return@servePane JSONArray(failures.toList()).toString()
+                if(action=="browser_private_input"){
+                    if(!foreground())throw BrowserNotice("Restore the browser first")
+                    requestPrivateInput()
+                    return@servePane "AI paused for manual sign-in. Wait for user to resume."
+                }
+                if(action in listOf("browser_drag_drop","browser_snapshot","browser_inspect","browser_assert","browser_auto_wait","browser_fill_form","browser_hover","browser_double_click","browser_right_click")){
+                    require(request.toString().length<16000)
+                    val op=if(action=="browser_auto_wait")"browser_inspect" else action
+                    val command="($qa)('$op',JSON.parse(${JSONObject.quote(request.toString())}))"
+                    var previous=""
+                    repeat(if(action=="browser_auto_wait") 25 else 1) {
+                        guard()
+                        val raw=web.js(command)
+                        guard()
+                        val result=JSONArray("[$raw]").getString(0)
+                        if(action!="browser_auto_wait" || result=="Ambiguous")return@servePane result
+                        if(result==previous && result.startsWith("{") && JSONObject(result).optBoolean("enabled"))return@servePane result
+                        previous=result
+                        delay(120)
+                    }
+                    throw BrowserNotice("Target not stable or unavailable")
+                }
                 if(action=="browser_target"){
                     require(request.toString().length<=3000)
                     val label=request.getString("label")
@@ -602,7 +666,8 @@ internal fun BrowserPane(session: String, modifier: Modifier, visible: Boolean, 
             TextButton(onClick=close,modifier=Modifier.width(42.dp)) { Text("×") }
         }
         Row(Modifier.height(38.dp).horizontalScroll(rememberScrollState()),verticalAlignment=Alignment.CenterVertically) {
-            if(started) {
+            if(started && !privateInput) TextButton(onClick={requestPrivateInput()}) { Text("กรอกรหัส") }
+            if(started && !privateInput) {
                 TextButton(onClick={ fit=!fit }) { Text(if(fit)"✓ พอดีจอ" else "พอดีจอ") }
                 TextButton(onClick={ zoom=if(fit)40 else zoomSteps.lastOrNull { it<zoom } ?: zoom; fit=false },enabled=fit || zoom>40,modifier=Modifier.width(44.dp),contentPadding=PaddingValues(0.dp)) { Text("−") }
                 TextButton(onClick={ fit=false; zoom=100 },contentPadding=PaddingValues(0.dp)) { Text(if(fit)"100%" else "$zoom%") }
@@ -610,7 +675,10 @@ internal fun BrowserPane(session: String, modifier: Modifier, visible: Boolean, 
                 TextButton(onClick={ compact=!compact }) { Text(if(compact)"แสดง URL" else "พับ URL") }
                 if(compact) TextButton(onClick=minimize) { Text("ย่อ") }
             }
-            TextButton(onClick={ enabled = !enabled; warning="" }) {
+            if(privateInput) {
+                TextButton(onClick={privateInput=false; enabled=true; warning=""}) { Text("กรอกเสร็จ · เปิด AI") }
+                TextButton(onClick={privateInput=false}) { Text("ปิดโหมดกรอก") }
+            } else TextButton(onClick={ enabled = !enabled; warning="" }) {
                 Text(if(enabled) "หยุด AI" else "เปิด AI",color=Color(0xff78baff))
             }
             if(enabled) {
@@ -618,7 +686,7 @@ internal fun BrowserPane(session: String, modifier: Modifier, visible: Boolean, 
                 Text("ทำงานเบื้องหลัง",color=Color.LightGray)
                 Spacer(Modifier.width(8.dp))
             }
-            if(local(address.trim())!=null) TextButton(onClick={
+            if(!privateInput && local(address.trim())!=null) TextButton(onClick={
                 allowGame=!allowGame
                 approved=local(address.trim()).orEmpty()
                 rawEvents.clear()
@@ -675,6 +743,10 @@ internal fun BrowserPane(session: String, modifier: Modifier, visible: Boolean, 
                         TextButton(onClick={ if (validPage(address)) navigate(address) }) { Text("ลองอีกครั้ง") }
                     } else if (!started) {
                         Text("พิมพ์ที่อยู่เว็บด้านบน หรือเปิด AI แล้วสั่งในแชท",color=Color.LightGray)
+                        if(restore.isNotBlank())TextButton(onClick={
+                            approved=local(restore).orEmpty()
+                            if(validPage(restore))navigate(restore)
+                        }) { Text("เปิดเว็บเดิม "+restore.take(64)) }
                         TextButton(onClick={ navigate("https://example.org") }) { Text("ทดสอบเปิด example.org") }
                     }
                 }
@@ -756,7 +828,15 @@ internal fun BrowserTab(session: String, slot: BrowserSlot, minimize: () -> Unit
         LaunchedEffect(shown) {
             Diagnostics.log("browser","shown=$shown tab=${width}x$height at $x,$y host=${w}x$h")
         }
-        BrowserPane(session,size,shown,if(floating) ({ docked=true }) else minimize,close)
+        var generation by remember { mutableIntStateOf(0) }
+        val browserContext=LocalContext.current
+        val forget:()->Unit={
+            browserContext.getSharedPreferences("browser-return",0).edit().remove(session).apply()
+            close()
+        }
+        key(generation) {
+            BrowserPane(session,size,shown,if(floating) ({ docked=true }) else minimize,forget) { generation++ }
+        }
         if(floating && docked) {
             Button(onClick={docked=false},modifier=Modifier.align(Alignment.CenterEnd).width(48.dp),contentPadding=PaddingValues(0.dp)){ Text("‹ เว็บ") }
         } else if(floating && shown) {
@@ -772,7 +852,7 @@ internal fun BrowserTab(session: String, slot: BrowserSlot, minimize: () -> Unit
                         }
                     }.padding(8.dp))
                 TextButton(onClick={docked=true},contentPadding=PaddingValues(0.dp)){Text("ซ่อน")}
-                TextButton(onClick=close,contentPadding=PaddingValues(0.dp)){Text("×")}
+                TextButton(onClick=forget,contentPadding=PaddingValues(0.dp)){Text("×")}
             }
             Box(Modifier.absoluteOffset { IntOffset(left+fw-bar,top+fh-bar) }.size(36.dp)
                 .background(Color(0xcc21334a),RoundedCornerShape(topStart=12.dp))
