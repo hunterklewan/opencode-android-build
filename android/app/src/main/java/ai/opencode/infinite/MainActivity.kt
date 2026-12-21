@@ -802,6 +802,12 @@ private fun App(controller: InfiniteController) {
         }
     }
 
+    val barPrefs = remember(context) { context.getSharedPreferences("infinite-layout", 0) }
+    var barHidden by remember(barPrefs) { mutableStateOf(barPrefs.getBoolean("hideConnectionBar", false)) }
+    fun showBar(show: Boolean) {
+        barHidden = !show
+        barPrefs.edit().putBoolean("hideConnectionBar", !show).apply()
+    }
     Column(Modifier.fillMaxSize().background(Pal.bgBase)) {
         Box(Modifier.fillMaxWidth().weight(1f)) {
             // Keying by generation is what makes renderer-crash recovery visible: AndroidView does
@@ -834,6 +840,17 @@ private fun App(controller: InfiniteController) {
                         try { filePicker.launch(types) } catch (_: RuntimeException) { finishPick(emptyList()) }
                     })
             }
+            if (barHidden && server.running) {
+                Box(
+                    Modifier.align(Alignment.CenterStart).width(24.dp).height(56.dp)
+                        .clickable(onClickLabel = "แสดงแถบรีลิมิต") { showBar(true) }
+                        .padding(start = 3.dp),
+                    contentAlignment = Alignment.CenterStart,
+                ) {
+                    Box(Modifier.width(4.dp).height(32.dp)
+                        .background(Color(0x998FA7C5), RoundedCornerShape(2.dp)))
+                }
+            }
             if (!server.running) EngineStarting(server)
             ErrorBanner(ui.error) { controller.clearError() }
         }
@@ -850,7 +867,7 @@ private fun App(controller: InfiniteController) {
                 }
             }
         }) { insertVoice(it) }
-        InfiniteBar(ui, controller, reloadUi)
+        if (!barHidden || !server.running) InfiniteBar(ui, controller, reloadUi) { showBar(false) }
     }
     InfiniteSheet(ui, controller, requestStorage)
 }
