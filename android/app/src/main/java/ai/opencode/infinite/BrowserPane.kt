@@ -265,6 +265,7 @@ internal fun BrowserPane(session: String, modifier: Modifier, visible: Boolean, 
     val rawEvents = remember { ArrayDeque<String>() }
     val canvasScript = remember { ctx.assets.open("browser-canvas.js").bufferedReader().use { it.readText() } }
     val cacheReader = remember { ctx.assets.open("browser-cache.js").bufferedReader().use { it.readText() } }
+    val tapProbe = remember { ctx.assets.open("browser-tap.js").bufferedReader().use { it.readText() } }
     val network = remember { ctx.assets.open("browser-network.js").bufferedReader().use { it.readText() } }
     val game = remember { ctx.assets.open("browser-game.js").bufferedReader().use { it.readText() } }
     fun local(value: String) = testOrigin(value, ServerManager.currentPort())
@@ -504,9 +505,13 @@ internal fun BrowserPane(session: String, modifier: Modifier, visible: Boolean, 
                     val w=web.width
                     val h=web.height
                     if(w<1 || h<1)throw BrowserNotice("Browser is resizing")
+                    val probeKey="oc"+UUID.randomUUID().toString().replace("-","")
+                    web.requestFocus()
+                    web.js("($tapProbe)('$probeKey',${pos.x},${pos.y})")
+                    guard()
+                    if(!foreground() || web.width!=w || web.height!=h)throw BrowserNotice("Viewport changed before tap")
                     cursor=pos
                     shotView=""
-                    web.requestFocus()
                     val down=android.os.SystemClock.uptimeMillis()
                     fun emit(type:Int):Boolean {
                         val ev=android.view.MotionEvent.obtain(down,android.os.SystemClock.uptimeMillis(),type,pos.x*w,pos.y*h,0)
@@ -522,7 +527,10 @@ internal fun BrowserPane(session: String, modifier: Modifier, visible: Boolean, 
                         val accepted=emit(android.view.MotionEvent.ACTION_UP)
                         done=true
                         Diagnostics.log("browser","$action touch accepted=$accepted viewport=${w}x$h")
-                        return if(accepted)"Touch dispatched once. Verify result before retrying." else "Touch up not handled. Check page before retrying."
+                        delay(110)
+                        val receipt=if(generation==epoch && ready() && !loading)
+                            withTimeoutOrNull(400L) { web.js("window['$probeKey']?.()") } else null
+                        return "Touch sent once. accepted=$accepted receipt=${receipt ?: "unavailable"}. Verify state before retrying."
                     } finally {
                         if(!done && web.isAttachedToWindow)emit(android.view.MotionEvent.ACTION_CANCEL)
                     }
@@ -632,7 +640,9 @@ internal fun BrowserPane(session: String, modifier: Modifier, visible: Boolean, 
                 }
                 if(action in listOf("browser_record_moves","browser_replay_moves","browser_multitouch","browser_frame_diff","browser_drag_image","browser_click_image","browser_hold","browser_eval","browser_key","browser_key_down","browser_key_up","browser_click_xy","browser_console_raw")){
                     val origin=local(web.url.orEmpty())
-                    if(!allowGame || origin==null || approved!=origin) throw BrowserNotice("Tap Game on this local test page to allow test tools.")
+                    val visibleTap=foreground() && (action=="browser_click_image" || action=="browser_click_xy")
+                    if(!visibleTap && (!allowGame || origin==null || approved!=origin))
+                        throw BrowserNotice("Restore the visible page for a tap, or enable Game + JS for local game tools.")
                     if(action=="browser_console_raw") return@servePane JSONArray(rawEvents.toList()).toString()
                     val key="oc"+UUID.randomUUID().toString().replace("-","")
                     require(request.toString().length<12000)
@@ -742,6 +752,7 @@ internal fun BrowserPane(session: String, modifier: Modifier, visible: Boolean, 
                             } finally { if(!finished)touch(android.view.MotionEvent.ACTION_CANCEL,pos) }
                         }
                     }
+                    if(visibleTap)throw BrowserNotice("Visible page changed. Restore before tapping.")
                     request.put("origin",origin)
                     val command="($game)('$action',JSON.parse(${JSONObject.quote(request.toString())}),'$key')"
                     val result=web.js(command)
