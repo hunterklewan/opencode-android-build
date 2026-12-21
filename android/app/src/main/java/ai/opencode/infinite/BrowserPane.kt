@@ -203,6 +203,22 @@ private suspend fun servePane(dir: File, session: String, execute: suspend (JSON
     }
 }
 
+// Only creates a pane in the active OpenCode chat. Navigation stays on the session socket.
+internal suspend fun WebView.serveBrowserLauncher() {
+    try {
+        servePane(File(context.filesDir,"vision"),"launcher") { request ->
+            val id=request.getString("session")
+            require(id.matches(Regex("ses_[a-zA-Z0-9_-]{1,80}")) && request.getString("action")=="launch")
+            if(!WebRoutes.isServerPage(url.orEmpty(),ServerManager.currentPort()))
+                throw BrowserNotice("Wait for OpenCode to load.")
+            if(js("window.ocBrowserTab?.launch('$id')")!="true")
+                throw BrowserNotice("Open the requesting chat in OpenCode first.")
+            "Opening browser"
+        }
+    } catch(e: CancellationException) { throw e }
+    catch(e: Exception) { Diagnostics.log("browser","launcher unavailable ${e.javaClass.simpleName}") }
+}
+
 @Suppress("SetJavaScriptEnabled")
 @Composable
 private fun BrowserCloseButton(close: () -> Unit) {
@@ -240,6 +256,10 @@ internal fun BrowserPane(session: String, modifier: Modifier, visible: Boolean, 
     val devScript=remember { ctx.assets.open("browser-devtools.js").bufferedReader().use { it.readText() } }
     val qa=remember { ctx.assets.open("browser-qa.js").bufferedReader().use { it.readText() } }
     var enabled by remember { mutableStateOf(false) }
+    val control=remember { ctx.getSharedPreferences("browser-control",0) }
+    fun setStopped(value:Boolean) {
+        control.edit().apply { if(value)putBoolean(session,true) else remove(session) }.apply()
+    }
     var background by remember { mutableStateOf(true) }
     var approved by remember { mutableStateOf("") }
     val rawEvents = remember { ArrayDeque<String>() }
@@ -350,6 +370,7 @@ internal fun BrowserPane(session: String, modifier: Modifier, visible: Boolean, 
     } }
     fun requestPrivateInput() {
         val page=instance.value
+        setStopped(true)
         enabled=false
         page.evaluateJavascript("($devScript)('stop')",null)
         privateInput=true
@@ -451,7 +472,11 @@ internal fun BrowserPane(session: String, modifier: Modifier, visible: Boolean, 
                     .put("capture",available).toString()
                 }
                 if(privateInput)throw BrowserNotice("Manual login active. Wait for the user to resume AI.")
-                if(!enabled) throw BrowserNotice("Browser open. Enable AI in the tab once.")
+                if(action=="browser_open" && !enabled && !control.getBoolean(session,false)){
+                    if(!validPage(request.getString("url"))) throw BrowserNotice("Use HTTPS or an approved local test address.")
+                    enabled=true
+                }
+                if(!enabled) throw BrowserNotice("AI paused or browser idle. Use browser_open, or resume AI manually if stopped.")
                 if(!ready()) throw BrowserNotice("Browser paused. Restore its tab and foreground OpenCode. AI permission is retained.")
                 if (action == "browser_open") {
                     val url = request.getString("url")
@@ -879,9 +904,9 @@ internal fun BrowserPane(session: String, modifier: Modifier, visible: Boolean, 
                     if(compact) TextButton(onClick=minimize) { Text("ย่อ") }
                 }
                 if(privateInput) {
-                    TextButton(onClick={privateInput=false; enabled=true; warning=""}) { Text("กรอกเสร็จ · เปิด AI") }
+                    TextButton(onClick={privateInput=false; setStopped(false); enabled=true; warning=""}) { Text("กรอกเสร็จ · เปิด AI") }
                     TextButton(onClick={privateInput=false}) { Text("ปิดโหมดกรอก") }
-                } else TextButton(onClick={ enabled = !enabled; warning="" }) {
+                } else TextButton(onClick={ setStopped(enabled); enabled = !enabled; warning="" }) {
                     Text(if(enabled) "หยุด AI" else "เปิด AI",color=Color(0xff78baff))
                 }
                 if(enabled) {

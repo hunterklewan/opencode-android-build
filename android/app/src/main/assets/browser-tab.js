@@ -108,6 +108,22 @@
     send({state:keep ? "pause" : "close"})
   }
   window.ocBrowserTab={
+    launch:id=>{
+      switchSession()
+      if(!session || session!==id)return false
+      if(saved.get(id)==="floating" || (owner?.isConnected && owner.getAttribute("aria-selected")==="true" && body?.isConnected)){
+        previous=""
+        queue()
+        return true
+      }
+      detach()
+      const slot=document.querySelector('[data-pane-content] [role=tab][aria-selected=true][data-value^="new:"],[data-slot=session-side-pane] [role=tab][aria-selected=true][data-value^="new:"]')
+      save(slot?"open":"floating")
+      park(false)
+      previous=""
+      queue()
+      return true
+    },
     recover:ids=>{
       for(const id of ids)if(!saved.has(id))saved.set(id,"minimized")
       previous=""

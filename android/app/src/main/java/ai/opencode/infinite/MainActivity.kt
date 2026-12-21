@@ -690,6 +690,7 @@ private fun App(controller: InfiniteController) {
         }
     }
 
+    LaunchedEffect(view) { view.serveBrowserLauncher() }
     DisposableEffect(view) {
         viewRef.set(view)
         onDispose {

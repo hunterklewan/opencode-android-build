@@ -39,3 +39,31 @@ with tempfile.TemporaryDirectory() as tmp:
     assert latest.exists() and sum(f.stat().st_size for f in folder.iterdir())<=20*1024*1024
     assert keep.read_bytes()==b"keep"
     print("Capture expiry, count, size and preserved files passed")
+
+with tempfile.TemporaryDirectory() as tmp:
+    root=pathlib.Path(tmp)
+    browser=module["browser"]
+    browser.__globals__["root"]=root
+    def listen(key):
+        sock=socket.socket(socket.AF_UNIX)
+        name=root.name+key
+        sock.bind("\0"+name)
+        sock.listen()
+        (root/f"browser-{key}.socket").write_text(name)
+        return sock
+    def bootstrap():
+        with launcher.accept()[0] as client:
+            assert json.loads(client.recv(4096))=={"action":"launch","session":"ses_auto"}
+            client.sendall(b'{"text":"Opening browser"}\n')
+        import time
+        time.sleep(.12)
+        with listen("ses_auto") as target, target.accept()[0] as client:
+            assert json.loads(client.recv(4096))=={"action":"browser_open","url":"https://example.org/"}
+            client.sendall(b'{"text":"Opening page"}\n')
+    with listen("launcher") as launcher:
+        worker=threading.Thread(target=bootstrap,daemon=True)
+        worker.start()
+        assert browser("browser_open",{"url":"https://example.org/"},"ses_auto")[0]["text"]=="Opening page"
+        worker.join(2)
+        assert not worker.is_alive()
+    print("Browser auto launch and delayed session socket passed")
