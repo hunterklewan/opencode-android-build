@@ -27,6 +27,7 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -841,14 +842,23 @@ private fun App(controller: InfiniteController) {
                     })
             }
             if (barHidden && server.running) {
-                Box(
-                    Modifier.align(Alignment.CenterStart).width(24.dp).height(56.dp)
-                        .clickable(onClickLabel = "แสดงแถบรีลิมิต") { showBar(true) }
-                        .padding(start = 3.dp),
-                    contentAlignment = Alignment.CenterStart,
+                Surface(
+                    onClick = { showBar(true) },
+                    modifier = Modifier.align(Alignment.CenterStart).width(34.dp).height(64.dp),
+                    shape = RoundedCornerShape(topEnd = 14.dp, bottomEnd = 14.dp),
+                    color = Pal.layer2,
+                    contentColor = Pal.accent,
+                    border = BorderStroke(1.dp, Pal.accent.copy(alpha = 0.8f)),
+                    shadowElevation = 6.dp,
                 ) {
-                    Box(Modifier.width(4.dp).height(32.dp)
-                        .background(Color(0x998FA7C5), RoundedCornerShape(2.dp)))
+                    Column(
+                        Modifier.fillMaxSize(),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center,
+                    ) {
+                        Text("»", color = Pal.accent, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                        Text("แถบ", color = Pal.accent, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                    }
                 }
             }
             if (!server.running) EngineStarting(server)

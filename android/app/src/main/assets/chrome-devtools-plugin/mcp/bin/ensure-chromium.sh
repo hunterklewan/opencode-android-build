@@ -71,7 +71,9 @@ launch_mode() {
     "$CHROME_BIN" \
         "$mode_flag" \
         --no-sandbox \
-        --disable-gpu \
+        --enable-webgl \
+        --ignore-gpu-blocklist \
+        --enable-unsafe-swiftshader \
         --disable-dev-shm-usage \
         --no-first-run \
         --no-default-browser-check \

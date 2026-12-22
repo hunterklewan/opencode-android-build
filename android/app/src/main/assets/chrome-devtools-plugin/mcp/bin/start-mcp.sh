@@ -49,7 +49,9 @@ if has_chromium_deps; then
         --headless \
         --executablePath="$CHROME_BIN" \
         --chromeArg=--no-sandbox \
-        --chromeArg=--disable-gpu \
+        --chromeArg=--enable-webgl \
+        --chromeArg=--ignore-gpu-blocklist \
+        --chromeArg=--enable-unsafe-swiftshader \
         --chromeArg=--disable-dev-shm-usage \
         --chromeArg=--remote-debugging-address=127.0.0.1 \
         --chromeArg="--remote-debugging-port=${CDP_PORT}" \
