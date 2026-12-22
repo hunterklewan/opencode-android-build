@@ -4,7 +4,7 @@
   style.textContent = `
     [role=tab][data-oc-browser] { font-size:0!important }
     [role=tab][data-oc-browser] > * { display:none!important }
-    [role=tab][data-oc-browser]::before { content:"Browser AI";font:500 14px system-ui;color:#8bc6ff }
+    [role=tab][data-oc-browser]::before { content:"Live Browser";font:500 14px system-ui;color:#8bc6ff }
 
     [data-component="tool-result-images"]{width:100%;max-width:100%;min-width:0}
     [data-slot="tool-result-image"]:has(img){width:var(--oc-shot-width,80%)!important;height:auto!important;aspect-ratio:auto!important;max-width:100%;flex:none}
@@ -42,7 +42,7 @@
   const save=(mode)=>{if(session) saved.set(session,mode)}
   const resume=document.createElement("button")
   resume.type="button"
-  resume.textContent="‹ Browser AI"
+  resume.textContent="‹ Live Browser"
   resume.hidden=true
   resume.dataset.ocResume=""
   resume.style.cssText="position:fixed;right:0;top:42%;z-index:9999;padding:10px 12px;background:#162338;color:#abd3ff;border:1px solid #39516e;border-radius:14px 0 0 14px;font:500 13px system-ui"
@@ -96,7 +96,7 @@
   function park(value) {
     parked=value
     for(const label of document.querySelectorAll("[data-oc-web-title]")) {
-      const title=value ? "กลับไปที่เบราว์เซอร์ AI" : "เบราว์เซอร์ AI"
+      const title=value ? "กลับไปที่ Live Browser" : "Live Browser"
       if(label.textContent!==title) label.textContent=title
     }
   }
@@ -143,7 +143,7 @@
     button.type="button"
     button.dataset.ocWebLaunch=""
     button.className=last.className
-    button.innerHTML='<span style="display:flex;gap:8px;align-items:center;font-size:13px;font-weight:440"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="12" cy="12" r="10"/><ellipse cx="12" cy="12" rx="4" ry="10"/><path d="M2 12h20"/></svg><span data-oc-web-title>เบราว์เซอร์ AI</span></span>'
+    button.innerHTML='<span style="display:flex;gap:8px;align-items:center;font-size:13px;font-weight:440"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="12" cy="12" r="10"/><ellipse cx="12" cy="12" rx="4" ry="10"/><path d="M2 12h20"/></svg><span data-oc-web-title>Live Browser</span></span>'
     button.onclick=()=>{
       switchSession()
       if(!session && location.protocol!=="file:"){

@@ -535,7 +535,7 @@ internal fun BrowserTab(session: String, slot: BrowserSlot, minimize: () -> Unit
             Row(Modifier.absoluteOffset { IntOffset(left,top) }.size(with(density){fw.toDp()},36.dp)
                 .background(Color(0xff21334a),RoundedCornerShape(topStart=10.dp,topEnd=10.dp)),
                 verticalAlignment=Alignment.CenterVertically) {
-                Text("⠿  Browser AI",color=Color.White,fontSize=13.sp,
+                Text("⠿  Live Browser",color=Color.White,fontSize=13.sp,
                     modifier=Modifier.weight(1f).fillMaxHeight().pointerInput(w,h,fw,fh){
                         detectDragGestures { change,d ->
                             change.consume()
