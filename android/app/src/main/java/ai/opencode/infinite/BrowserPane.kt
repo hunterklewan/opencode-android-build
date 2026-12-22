@@ -17,7 +17,9 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.LocalDensity
 import kotlin.math.roundToInt
+import android.content.Context
 import ai.opencode.infinite.runtime.ServerManager
+import ai.opencode.infinite.ui.LiveBrowser
 import android.os.Process
 import android.os.Handler
 import android.os.Looper
@@ -252,7 +254,7 @@ private class LiveBrowserBridge(private val web: WebView, private val client: Li
 
 internal class LiveBrowserClient(private val ctx: Context) {
     private val lock = Any()
-    private var proc: Process? = null
+    private var proc: java.lang.Process? = null
     private var writer: java.io.BufferedWriter? = null
     private var mcpReady = false
     private var initId = -1
@@ -353,7 +355,7 @@ internal class LiveBrowserClient(private val ctx: Context) {
         }
     }
 
-    private fun readLoop(p: Process) {
+    private fun readLoop(p: java.lang.Process) {
         runCatching {
             p.inputStream.bufferedReader().forEachLine { line ->
                 if (line.isBlank()) return@forEachLine
