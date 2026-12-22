@@ -1,0 +1,27 @@
+{
+  "name": "chrome-devtools-plugin",
+  "displayName": "Chrome DevTools",
+  "version": "2.0.0-android",
+  "description": "Android ARM64 Chromium automation, DOM/network inspection, Core Web Vitals debugging, and a built-in interactive Live Browser MCP App panel (shared CDP session with real-time view & touch takeover).",
+  "logo": "assets/logo.svg",
+  "author": {
+    "name": "Chrome DevTools Team & Yhoanes (Android Port)",
+    "email": "devtools-dev@chromium.org"
+  },
+  "repository": "https://github.com/Yhoanes/antigravity-android-plugins",
+  "license": "Apache-2.0",
+  "keywords": [
+    "chrome",
+    "devtools",
+    "browser",
+    "live-browser",
+    "cdp",
+    "mcp",
+    "mcp-app",
+    "puppeteer",
+    "debugging",
+    "automation",
+    "performance",
+    "lighthouse"
+  ]
+}

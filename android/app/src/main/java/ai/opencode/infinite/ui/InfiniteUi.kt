@@ -602,6 +602,7 @@ private fun SettingsSheet(ui: InfiniteUi, controller: InfiniteController, onRequ
     if(page==SettingsPage.Media) VoiceSetting()
     ExtensionSettings(page==SettingsPage.Extensions)
     VisionSettings(page==SettingsPage.Media)
+    LiveBrowserSettings(page==SettingsPage.Media)
     if(page==SettingsPage.Tools) DevicePanel(onRequestStorage)
     if(page==SettingsPage.Network && (!ui.booted || !opts.has("attempts"))) {
         Text("ยังอ่านการตั้งค่าเครือข่ายไม่ได้ รอให้ระบบพร้อมก่อนบันทึก", color=Pal.muted)

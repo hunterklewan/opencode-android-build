@@ -440,6 +440,7 @@ object ServerManager {
         }.onFailure { ai.opencode.infinite.Diagnostics.log("access", "rish setup failed: ${it.message}") }
         TerminalTools.configure(ctx, env)
         ai.opencode.infinite.ui.Vision.configure(ctx, env)
+        ai.opencode.infinite.ui.LiveBrowser.configure(ctx, env)
         return env
     }
 

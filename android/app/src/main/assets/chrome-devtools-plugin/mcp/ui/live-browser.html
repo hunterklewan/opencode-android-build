@@ -1,0 +1,569 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>Live Browser</title>
+<style>
+  :root {
+    --bg: var(--color-background-primary, #0b0d12);
+    --bg2: var(--color-background-secondary, #13161f);
+    --bg3: var(--color-background-tertiary, #1c2130);
+    --fg: var(--color-text-primary, #f1f5f9);
+    --muted: var(--color-text-secondary, #94a3b8);
+    --border: var(--color-border-primary, rgba(255,255,255,0.12));
+    --accent: #3b82f6;
+    --ok: #22c55e;
+    --warn: #f59e0b;
+    --font: var(--font-sans, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif);
+  }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body {
+    margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden;
+    background: var(--bg); color: var(--fg); font-family: var(--font);
+    font-size: 13px;
+  }
+  .shell {
+    display: flex; flex-direction: column; width: 100%; height: 100%;
+  }
+  .tabs-bar {
+    display: flex; align-items: center; gap: 4px; padding: 6px 8px 4px;
+    background: var(--bg2); border-bottom: 1px solid var(--border);
+    overflow-x: auto; flex-shrink: 0; scrollbar-width: none;
+  }
+  .tabs-bar::-webkit-scrollbar { display: none; }
+  .tab {
+    display: inline-flex; align-items: center; gap: 6px; max-width: 170px;
+    padding: 4px 8px; border-radius: 8px; border: 1px solid transparent;
+    background: transparent; color: var(--muted); cursor: pointer;
+    font-size: 12px; white-space: nowrap; flex-shrink: 0;
+  }
+  .tab.active {
+    background: var(--bg3); color: var(--fg); border-color: var(--border);
+  }
+  .tab-title { overflow: hidden; text-overflow: ellipsis; max-width: 120px; }
+  .tab-x {
+    border: none; background: transparent; color: inherit; opacity: .65;
+    cursor: pointer; padding: 0 2px; font-size: 12px; line-height: 1;
+  }
+  .tab-x:hover { opacity: 1; }
+  .toolbar {
+    display: flex; align-items: center; gap: 5px; padding: 6px 8px;
+    background: var(--bg2); border-bottom: 1px solid var(--border);
+    flex-shrink: 0; flex-wrap: nowrap;
+  }
+  .icon-btn {
+    height: 30px; min-width: 30px; padding: 0 7px; border-radius: 8px;
+    border: 1px solid var(--border); background: var(--bg3); color: var(--fg);
+    cursor: pointer; font-size: 12px; display: inline-flex; align-items: center;
+    justify-content: center; gap: 4px; flex-shrink: 0;
+  }
+  .icon-btn:active { opacity: .75; }
+  .icon-btn.on { border-color: var(--accent); color: #fff; background: var(--accent); }
+  .url-form { display: flex; flex: 1; min-width: 0; gap: 4px; }
+  .url-input {
+    flex: 1; min-width: 0; height: 30px; padding: 0 10px; border-radius: 8px;
+    border: 1px solid var(--border); background: var(--bg); color: var(--fg);
+    font-size: 12px; outline: none; font-family: inherit;
+  }
+  .url-input:focus { border-color: var(--accent); }
+  .dot {
+    width: 7px; height: 7px; border-radius: 999px; background: var(--warn);
+    flex-shrink: 0;
+  }
+  .dot.live { background: var(--ok); }
+  .stage {
+    position: relative; flex: 1; min-height: 0; overflow: auto;
+    display: flex; align-items: flex-start; justify-content: center;
+    background: #06070a; touch-action: none;
+  }
+  .frame-wrap {
+    position: relative; display: inline-block; max-width: 100%;
+    user-select: none; -webkit-user-select: none;
+  }
+  #viewport {
+    display: block; max-width: 100%; max-height: 100%; height: auto;
+    cursor: crosshair; background: #fff;
+  }
+  .ripple {
+    position: absolute; width: 22px; height: 22px; border-radius: 999px;
+    border: 2px solid var(--accent); background: rgba(59,130,246,0.28);
+    transform: translate(-50%, -50%) scale(0.5); pointer-events: none;
+    animation: pop 380ms ease-out forwards;
+  }
+  @keyframes pop {
+    0% { opacity: 1; transform: translate(-50%, -50%) scale(0.4); }
+    100% { opacity: 0; transform: translate(-50%, -50%) scale(1.6); }
+  }
+  .setup-card {
+    margin: auto; max-width: 440px; width: calc(100% - 24px); padding: 20px;
+    border-radius: 14px; border: 1px solid var(--border); background: var(--bg2);
+  }
+  .setup-card h2 { margin: 0 0 8px; font-size: 16px; }
+  .setup-card p { margin: 0 0 12px; color: var(--muted); line-height: 1.5; }
+  .setup-card pre {
+    margin: 0 0 14px; padding: 10px 12px; border-radius: 8px;
+    background: rgba(0,0,0,0.4); font-size: 12px; overflow-x: auto; user-select: all;
+  }
+  .kbd-bar {
+    display: flex; align-items: center; gap: 5px; padding: 6px 8px;
+    background: var(--bg2); border-top: 1px solid var(--border);
+    flex-shrink: 0; overflow-x: auto;
+  }
+  .kbd-input {
+    flex: 1; min-width: 120px; height: 30px; padding: 0 10px; border-radius: 8px;
+    border: 1px solid var(--border); background: var(--bg); color: var(--fg);
+    font-size: 12px; outline: none; font-family: inherit;
+  }
+  .kbd-input:focus { border-color: var(--accent); }
+  .status-pill {
+    position: absolute; bottom: 8px; right: 8px; padding: 3px 8px;
+    border-radius: 999px; background: rgba(15,17,23,0.78); color: #e2e8f0;
+    font-size: 11px; border: 1px solid rgba(255,255,255,0.12);
+    pointer-events: none;
+  }
+  .hidden { display: none !important; }
+</style>
+</head>
+<body>
+<div class="shell">
+  <div class="tabs-bar" id="tabsBar">
+    <button type="button" class="icon-btn" id="newTabBtn" title="New Tab">+</button>
+  </div>
+
+  <div class="toolbar">
+    <button type="button" class="icon-btn" id="backBtn" title="Back">&#8592;</button>
+    <button type="button" class="icon-btn" id="fwdBtn" title="Forward">&#8594;</button>
+    <button type="button" class="icon-btn" id="reloadBtn" title="Reload">&#8635;</button>
+    <form class="url-form" id="urlForm">
+      <input class="url-input" id="urlInput" type="text" placeholder="https://..., localhost:3000, 192.168.1.1" autocomplete="off" spellcheck="false" />
+      <button type="submit" class="icon-btn">Go</button>
+    </form>
+    <button type="button" class="icon-btn" id="modeBtn" title="Toggle Mobile / Desktop">Desk</button>
+    <button type="button" class="icon-btn on" id="liveBtn" title="Toggle Live Auto-Refresh"><span class="dot live" id="liveDot"></span>Live</button>
+  </div>
+
+  <div class="stage" id="stage">
+    <div class="setup-card hidden" id="setupCard">
+      <h2>Live Browser — Shared ARM64 Chromium</h2>
+      <p id="setupMsg">Install ARM64 Node.js and Chromium once in the Antigravity terminal to watch the agent browse in real time and take over via touch:</p>
+      <pre id="setupCmd">pkg update &amp;&amp; pkg install nodejs chromium</pre>
+      <button type="button" class="icon-btn on" id="retryBtn">Retry Connection</button>
+    </div>
+    <div class="frame-wrap hidden" id="frameWrap">
+      <img id="viewport" alt="Live Browser Viewport" draggable="false" />
+    </div>
+    <div class="status-pill" id="statusPill">Connecting…</div>
+  </div>
+
+  <div class="kbd-bar">
+    <form class="url-form" id="textForm">
+      <input class="kbd-input" id="textInput" type="text" placeholder="Type into focused element on page…" autocomplete="off" />
+      <button type="submit" class="icon-btn on">Send</button>
+    </form>
+    <button type="button" class="icon-btn" data-key="Enter">Enter</button>
+    <button type="button" class="icon-btn" data-key="Backspace">&#9003;</button>
+    <button type="button" class="icon-btn" data-key="Tab">Tab</button>
+    <button type="button" class="icon-btn" data-key="Escape">Esc</button>
+    <button type="button" class="icon-btn" id="scrollUpBtn" title="Scroll Up">&#9650;</button>
+    <button type="button" class="icon-btn" id="scrollDnBtn" title="Scroll Down">&#9660;</button>
+  </div>
+</div>
+
+<script>
+(function() {
+  'use strict';
+
+  // ---- Minimal SEP-1865 MCP App Bridge (postMessage JSON-RPC 2.0) ----
+  var nextRpcId = 1;
+  var pendingRpc = {};
+  var connected = false;
+
+  function postRpc(msg) {
+    if (window.__ocLivePost) return window.__ocLivePost(msg);
+    window.parent.postMessage(msg, '*');
+  }
+
+  function callHost(method, params) {
+    return new Promise(function(resolve, reject) {
+      var id = nextRpcId++;
+      var timer = setTimeout(function() {
+        delete pendingRpc[id];
+        reject(new Error('Host RPC timeout: ' + method));
+      }, 20000);
+      pendingRpc[id] = { resolve: resolve, reject: reject, timer: timer };
+      postRpc({ jsonrpc: '2.0', id: id, method: method, params: params || {} });
+    });
+  }
+
+  function callTool(name, args) {
+    return callHost('tools/call', { name: name, arguments: args || {} });
+  }
+
+  function applyHostContext(ctx) {
+    if (!ctx) return;
+    if (ctx.theme) {
+      document.documentElement.setAttribute('data-theme', ctx.theme);
+      document.documentElement.style.colorScheme = ctx.theme;
+    }
+    var vars = ctx.styles && ctx.styles.variables;
+    if (vars && typeof vars === 'object') {
+      var keys = Object.keys(vars);
+      for (var i = 0; i < keys.length; i++) {
+        document.documentElement.style.setProperty(keys[i], vars[keys[i]]);
+      }
+    }
+  }
+
+  // ---- UI state ----
+  var state = {
+    ready: false,
+    activeTargetId: null,
+    url: '',
+    title: '',
+    width: 1024,
+    height: 720,
+    mobile: false,
+    tabs: []
+  };
+  var autoRefresh = true;
+  var pollTimer = null;
+  var inFlight = false;
+  var urlFocused = false;
+
+  var tabsBar = document.getElementById('tabsBar');
+  var newTabBtn = document.getElementById('newTabBtn');
+  var backBtn = document.getElementById('backBtn');
+  var fwdBtn = document.getElementById('fwdBtn');
+  var reloadBtn = document.getElementById('reloadBtn');
+  var urlForm = document.getElementById('urlForm');
+  var urlInput = document.getElementById('urlInput');
+  var modeBtn = document.getElementById('modeBtn');
+  var liveBtn = document.getElementById('liveBtn');
+  var liveDot = document.getElementById('liveDot');
+  var setupCard = document.getElementById('setupCard');
+  var setupMsg = document.getElementById('setupMsg');
+  var setupCmd = document.getElementById('setupCmd');
+  var retryBtn = document.getElementById('retryBtn');
+  var frameWrap = document.getElementById('frameWrap');
+  var viewportImg = document.getElementById('viewport');
+  var statusPill = document.getElementById('statusPill');
+  var textForm = document.getElementById('textForm');
+  var textInput = document.getElementById('textInput');
+  var scrollUpBtn = document.getElementById('scrollUpBtn');
+  var scrollDnBtn = document.getElementById('scrollDnBtn');
+
+  function setStatus(txt) {
+    statusPill.textContent = txt;
+  }
+
+  function renderTabs(tabs, activeId) {
+    while (tabsBar.firstChild && tabsBar.firstChild !== newTabBtn) {
+      tabsBar.removeChild(tabsBar.firstChild);
+    }
+    if (!Array.isArray(tabs)) return;
+    for (var i = 0; i < tabs.length; i++) {
+      (function(tab) {
+        var el = document.createElement('div');
+        el.className = 'tab' + (tab.id === activeId ? ' active' : '');
+        var span = document.createElement('span');
+        span.className = 'tab-title';
+        span.textContent = tab.title || tab.url || 'Tab';
+        el.appendChild(span);
+
+        if (tabs.length > 1) {
+          var close = document.createElement('button');
+          close.type = 'button';
+          close.className = 'tab-x';
+          close.textContent = '\u2715';
+          close.addEventListener('click', function(ev) {
+            ev.stopPropagation();
+            runNav({ action: 'close_tab', targetId: tab.id });
+          });
+          el.appendChild(close);
+        }
+
+        el.addEventListener('click', function() {
+          if (tab.id !== state.activeTargetId) {
+            runNav({ action: 'switch_tab', targetId: tab.id });
+          }
+        });
+        tabsBar.insertBefore(el, newTabBtn);
+      })(tabs[i]);
+    }
+  }
+
+  function applyState(sc) {
+    if (!sc || typeof sc !== 'object') return;
+    state.ready = !!sc.ready;
+    if (!sc.ready) {
+      frameWrap.classList.add('hidden');
+      setupCard.classList.remove('hidden');
+      if (sc.reason) setupMsg.textContent = sc.reason;
+      if (sc.installCmd) setupCmd.textContent = sc.installCmd;
+      liveDot.classList.remove('live');
+      setStatus('Setup required');
+      renderTabs([], null);
+      return;
+    }
+
+    setupCard.classList.add('hidden');
+    frameWrap.classList.remove('hidden');
+    state.activeTargetId = sc.activeTargetId || state.activeTargetId;
+    state.url = sc.url || state.url;
+    state.title = sc.title || state.title;
+    if (sc.width) state.width = sc.width;
+    if (sc.height) state.height = sc.height;
+    if (typeof sc.mobile === 'boolean') state.mobile = sc.mobile;
+    state.tabs = sc.tabs || [];
+
+    if (!urlFocused && sc.url) {
+      urlInput.value = sc.url;
+    }
+    modeBtn.textContent = state.mobile ? 'Mob' : 'Desk';
+    if (sc.frameBase64) {
+      viewportImg.src = 'data:image/jpeg;base64,' + sc.frameBase64;
+    }
+    renderTabs(state.tabs, state.activeTargetId);
+    liveDot.classList.toggle('live', autoRefresh);
+    setStatus((autoRefresh ? 'Live · ' : 'Paused · ') + state.width + '×' + state.height);
+  }
+
+  function schedulePoll(delayMs) {
+    if (pollTimer) clearTimeout(pollTimer);
+    if (!autoRefresh || !connected || document.visibilityState === 'hidden') return;
+    pollTimer = setTimeout(fetchFrame, delayMs || 1500);
+  }
+
+  function fetchFrame() {
+    if (!connected || inFlight || !autoRefresh || document.visibilityState === 'hidden') return;
+    inFlight = true;
+    callTool('live_browser_frame', { targetId: state.activeTargetId || undefined, quality: 60 })
+      .then(function(res) {
+        if (res && res.structuredContent) applyState(res.structuredContent);
+      })
+      .catch(function() {})
+      .finally(function() {
+        inFlight = false;
+        schedulePoll(1500);
+      });
+  }
+
+  function runNav(params) {
+    if (!connected) return;
+    setStatus('Loading…');
+    inFlight = true;
+    callTool('live_browser_navigate', params)
+      .then(function(res) {
+        if (res && res.structuredContent) applyState(res.structuredContent);
+      })
+      .catch(function(err) { setStatus('Error: ' + err.message); })
+      .finally(function() {
+        inFlight = false;
+        schedulePoll(1200);
+      });
+  }
+
+  function runInput(params) {
+    if (!connected || !state.ready) return;
+    params.targetId = state.activeTargetId || undefined;
+    inFlight = true;
+    callTool('live_browser_input', params)
+      .then(function(res) {
+        if (res && res.structuredContent) applyState(res.structuredContent);
+      })
+      .catch(function(err) { setStatus('Input error: ' + err.message); })
+      .finally(function() {
+        inFlight = false;
+        schedulePoll(1200);
+      });
+  }
+
+  function showRipple(localX, localY) {
+    var r = document.createElement('span');
+    r.className = 'ripple';
+    r.style.left = localX + 'px';
+    r.style.top = localY + 'px';
+    frameWrap.appendChild(r);
+    setTimeout(function() {
+      if (r.parentNode) r.parentNode.removeChild(r);
+    }, 420);
+  }
+
+  // ---- Pointer / touch interaction on viewport ----
+  var ptrStart = null;
+  viewportImg.addEventListener('pointerdown', function(ev) {
+    ptrStart = { x: ev.clientX, y: ev.clientY, t: Date.now() };
+  });
+  viewportImg.addEventListener('pointerup', function(ev) {
+    if (!ptrStart) return;
+    var dx = ev.clientX - ptrStart.x;
+    var dy = ev.clientY - ptrStart.y;
+    var dist = Math.hypot(dx, dy);
+    var rect = viewportImg.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) { ptrStart = null; return; }
+
+    var localX = ev.clientX - rect.left;
+    var localY = ev.clientY - rect.top;
+    var vx = Math.round((localX / rect.width) * state.width);
+    var vy = Math.round((localY / rect.height) * state.height);
+
+    if (dist > 18) {
+      // Swipe -> scroll
+      runInput({
+        type: 'scroll',
+        x: Math.round(state.width / 2),
+        y: Math.round(state.height / 2),
+        deltaX: Math.round(-dx * 2.2),
+        deltaY: Math.round(-dy * 2.2)
+      });
+    } else {
+      showRipple(localX, localY);
+      runInput({ type: 'click', x: vx, y: vy });
+    }
+    ptrStart = null;
+  });
+
+  viewportImg.addEventListener('wheel', function(ev) {
+    ev.preventDefault();
+    runInput({
+      type: 'scroll',
+      x: Math.round(state.width / 2),
+      y: Math.round(state.height / 2),
+      deltaX: Math.round(ev.deltaX),
+      deltaY: Math.round(ev.deltaY)
+    });
+  }, { passive: false });
+
+  // ---- Controls ----
+  urlInput.addEventListener('focus', function() { urlFocused = true; });
+  urlInput.addEventListener('blur', function() { urlFocused = false; });
+
+  urlForm.addEventListener('submit', function(ev) {
+    ev.preventDefault();
+    var u = urlInput.value.trim();
+    if (!u) return;
+    urlInput.blur();
+    runNav({ action: 'goto', url: u, targetId: state.activeTargetId || undefined });
+  });
+
+  backBtn.addEventListener('click', function() { runNav({ action: 'back', targetId: state.activeTargetId || undefined }); });
+  fwdBtn.addEventListener('click', function() { runNav({ action: 'forward', targetId: state.activeTargetId || undefined }); });
+  reloadBtn.addEventListener('click', function() { runNav({ action: 'reload', targetId: state.activeTargetId || undefined }); });
+  newTabBtn.addEventListener('click', function() { runNav({ action: 'new_tab', url: 'about:blank' }); });
+
+  modeBtn.addEventListener('click', function() {
+    var nextMob = !state.mobile;
+    runInput({
+      type: 'viewport',
+      mobile: nextMob,
+      width: nextMob ? 390 : 1024,
+      height: nextMob ? 844 : 720
+    });
+  });
+
+  liveBtn.addEventListener('click', function() {
+    autoRefresh = !autoRefresh;
+    liveBtn.classList.toggle('on', autoRefresh);
+    liveDot.classList.toggle('live', autoRefresh && state.ready);
+    if (autoRefresh) {
+      fetchFrame();
+    } else if (pollTimer) {
+      clearTimeout(pollTimer);
+      setStatus('Paused · ' + state.width + '×' + state.height);
+    }
+  });
+
+  retryBtn.addEventListener('click', function() {
+    setStatus('Connecting…');
+    callTool('open_live_browser', {})
+      .then(function(res) {
+        if (res && res.structuredContent) applyState(res.structuredContent);
+        schedulePoll(1500);
+      })
+      .catch(function(err) { setStatus('Error: ' + err.message); });
+  });
+
+  textForm.addEventListener('submit', function(ev) {
+    ev.preventDefault();
+    var txt = textInput.value;
+    if (!txt) return;
+    textInput.value = '';
+    runInput({ type: 'text', text: txt });
+  });
+
+  var keyBtns = document.querySelectorAll('[data-key]');
+  for (var k = 0; k < keyBtns.length; k++) {
+    keyBtns[k].addEventListener('click', function() {
+      runInput({ type: 'key', key: this.getAttribute('data-key') });
+    });
+  }
+
+  scrollUpBtn.addEventListener('click', function() {
+    runInput({ type: 'scroll', deltaX: 0, deltaY: -360 });
+  });
+  scrollDnBtn.addEventListener('click', function() {
+    runInput({ type: 'scroll', deltaX: 0, deltaY: 360 });
+  });
+
+  document.addEventListener('visibilitychange', function() {
+    if (document.visibilityState === 'visible' && autoRefresh && connected) {
+      fetchFrame();
+    } else if (pollTimer) {
+      clearTimeout(pollTimer);
+    }
+  });
+
+  // ---- Host message listener & handshake ----
+  window.addEventListener('message', function(ev) {
+    var msg = ev.data;
+    if (!msg || msg.jsonrpc !== '2.0') return;
+
+    if (msg.id !== undefined && !msg.method && pendingRpc[msg.id]) {
+      var p = pendingRpc[msg.id];
+      delete pendingRpc[msg.id];
+      clearTimeout(p.timer);
+      if (msg.error) {
+        p.reject(new Error(msg.error.message || 'RPC error'));
+      } else {
+        p.resolve(msg.result);
+      }
+      return;
+    }
+
+    if (msg.method === 'ping' && msg.id !== undefined) {
+      postRpc({ jsonrpc: '2.0', id: msg.id, result: {} });
+      return;
+    }
+    if (msg.method === 'ui/notifications/host-context-changed') {
+      applyHostContext(msg.params);
+      return;
+    }
+    if (msg.method === 'ui/notifications/tool-result' && msg.params && msg.params.structuredContent) {
+      applyState(msg.params.structuredContent);
+      schedulePoll(1500);
+      return;
+    }
+  });
+
+  callHost('ui/initialize', {
+    appInfo: { name: 'Live Browser', version: '2.0.0' },
+    appCapabilities: {},
+    protocolVersion: '2026-01-26'
+  }).then(function(res) {
+    connected = true;
+    if (res && res.hostContext) applyHostContext(res.hostContext);
+    postRpc({ jsonrpc: '2.0', method: 'ui/notifications/initialized', params: {} });
+    // Fetch initial frame if tool-result hasn't arrived yet
+    setTimeout(function() {
+      if (!state.ready && !inFlight) {
+        fetchFrame();
+      }
+    }, 600);
+  }).catch(function(err) {
+    setStatus('Bridge error: ' + err.message);
+  });
+})();
+</script>
+</body>
+</html>

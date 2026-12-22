@@ -1,5 +1,7 @@
 # Infinite Tools สำหรับ Android
 
+tools.11.67 เบราว์เซอร์ใหม่จาก Yhoanes Chrome DevTools + Live Browser MCP: แผง Live Browser แทนเบราว์เซอร์ WebView เดิม ใช้ Chromium headless ผ่าน CDP พร้อมแท็บ ที่อยู่ ป้อนข้อความ/สัมผัส และคุกกี้ แคช โปรไฟล์เว็บเก็บถาวร (ติดตั้ง Node.js + Chromium ใน Tools ด้วย `pkg update && pkg install nodejs chromium`)
+
 tools.11.66 อัปเดตจาก upstream main: ตรวจ HTTP 429 ของ WARP ทั่วไปและหยุดวนลงทะเบียนซ้ำ รอเซสชันอื่นทำงานเสร็จก่อนเปลี่ยน IP และให้ rotate-forever ลองใหม่พร้อมคงสถานะพัก/คูลดาวน์
 
 tools.11.24 AI Designer สร้าง 8 ชิ้นจากพรีเซ็ต ภาพ หรือคำสั่ง แสดงผลทีละชุดพร้อมรายการตรวจสอบ สูงสุด 3 คำขอ ปิดตัวเลือกนี้เพื่อใช้ครั้งเดียว ล็อก สร้างซ้ำ และเก็บได้ 12 พรีเซ็ตในเครื่อง
