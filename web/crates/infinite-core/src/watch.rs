@@ -12,6 +12,8 @@ use crate::engine::{
 };
 use crate::host;
 use serde_json::Value;
+use std::collections::HashSet;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -149,12 +151,13 @@ const LIMIT_RETRY_MS: u64 = 180_000;
 /// Automatic retries in a row; after that only a new limit event or the person starts another.
 const LIMIT_RETRIES: u32 = 3;
 
-/// Try the rotation again later? Only while chats wait, not after a None that cut in, and a few times at most.
-fn should_retry(result: &Value, waiting: bool, retries: u32) -> bool {
+/// Try the rotation again later? Only while chats wait, not after a None that cut in, and a few
+/// times at most unless `Rotate until it works` (`forever`) is enabled.
+fn should_retry(result: &Value, waiting: bool, retries: u32, forever: bool) -> bool {
     waiting
         && result["superseded"].as_bool() != Some(true)
         && result["stopped"].as_bool() != Some(true)
-        && retries < LIMIT_RETRIES
+        && (forever || retries < LIMIT_RETRIES)
 }
 
 static WATCH_STATE: OnceLock<Mutex<WatchState>> = OnceLock::new();
@@ -174,6 +177,183 @@ fn wst() -> &'static Mutex<WatchState> {
 /// recovers chats for the rest of the session.
 fn wst_lock() -> std::sync::MutexGuard<'static, WatchState> {
     wst().lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+static ACTIVE_CHANGED: OnceLock<tokio::sync::Notify> = OnceLock::new();
+fn active_changed() -> &'static tokio::sync::Notify {
+    ACTIVE_CHANGED.get_or_init(tokio::sync::Notify::new)
+}
+
+static LIMIT_RETRY_SESSIONS: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
+fn limit_retry_sessions() -> &'static Mutex<HashSet<String>> {
+    LIMIT_RETRY_SESSIONS.get_or_init(|| Mutex::new(HashSet::new()))
+}
+
+static LIMIT_SWAP_WAITING: AtomicBool = AtomicBool::new(false);
+struct ResetBool(&'static AtomicBool);
+impl Drop for ResetBool {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::Release);
+    }
+}
+
+fn parse_sse_json(block: &str) -> Option<Value> {
+    let data: String = block
+        .split('\n')
+        .filter(|l| l.starts_with("data:"))
+        .map(|l| l[5..].trim())
+        .collect();
+    serde_json::from_str(&data).ok()
+}
+
+fn sse_event_meta(block: &str) -> Option<(String, Option<String>)> {
+    let ev = parse_sse_json(block)?;
+    let ty = ev["type"].as_str()?.to_string();
+    let sid = ev["data"]["sessionID"]
+        .as_str()
+        .or_else(|| ev["properties"]["sessionID"].as_str())
+        .filter(|s| !s.is_empty())
+        .map(ToOwned::to_owned);
+    Some((ty, sid))
+}
+
+fn note_limit_retry_session(sid: &str, active: bool) {
+    if sid.is_empty() {
+        return;
+    }
+    if let Ok(mut set) = limit_retry_sessions().lock() {
+        if active {
+            set.insert(sid.to_string());
+        } else {
+            set.remove(sid);
+        }
+    }
+}
+
+fn snapshot_limit_retry_sessions() -> HashSet<String> {
+    limit_retry_sessions()
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .clone()
+}
+
+fn parse_active_session_ids(body: &Value) -> Vec<String> {
+    body["data"]
+        .as_object()
+        .map(|m| m.keys().cloned().collect())
+        .unwrap_or_default()
+}
+
+fn blocking_active_sessions<F>(
+    active_ids: &[String],
+    mut is_pending: F,
+    limit_retry_ids: &HashSet<String>,
+) -> Vec<String>
+where
+    F: FnMut(&str) -> bool,
+{
+    active_ids
+        .iter()
+        .filter(|id| {
+            !id.starts_with("ses_probe")
+                && !is_pending(id)
+                && !limit_retry_ids.contains(id.as_str())
+        })
+        .cloned()
+        .collect()
+}
+
+fn active_client() -> Option<&'static reqwest::Client> {
+    static CLIENT: OnceLock<Option<reqwest::Client>> = OnceLock::new();
+    CLIENT
+        .get_or_init(|| {
+            reqwest::Client::builder()
+                .no_proxy()
+                .timeout(Duration::from_secs(5))
+                .build()
+                .ok()
+        })
+        .as_ref()
+}
+
+async fn fetch_active_sessions(
+    sidecar_url: &(dyn Fn() -> Option<(String, Option<String>)> + Send + Sync),
+) -> Vec<String> {
+    use base64::{Engine, engine::general_purpose::STANDARD};
+    let (Some(client), Some((base, pass))) = (active_client(), sidecar_url()) else {
+        return Vec::new();
+    };
+    let url = format!("{}/api/session/active", base.trim_end_matches('/'));
+    let mut req = client.get(&url);
+    if let Some(p) = pass.filter(|s| !s.is_empty()) {
+        req = req.header(
+            "Authorization",
+            format!("Basic {}", STANDARD.encode(format!("opencode:{p}"))),
+        );
+    }
+    let Ok(resp) = req.send().await else {
+        return Vec::new();
+    };
+    if !resp.status().is_success() {
+        return Vec::new();
+    }
+    resp.json::<Value>()
+        .await
+        .ok()
+        .map(|b| parse_active_session_ids(&b))
+        .unwrap_or_default()
+}
+
+async fn current_blocking_sessions(
+    sidecar_url: &(dyn Fn() -> Option<(String, Option<String>)> + Send + Sync),
+) -> Vec<String> {
+    let active = fetch_active_sessions(sidecar_url).await;
+    let retrying = snapshot_limit_retry_sessions();
+    blocking_active_sessions(&active, pending_contains, &retrying)
+}
+
+/// Waits until all other active (non-probe, non-free-limit-waiting) sessions finish their turn
+/// before rotating the exit IP, so parallel requests are never dropped mid-flight.
+/// Returns `true` when safe to rotate, or `false` if cancelled / turned off / no chats wait.
+async fn wait_for_other_sessions(
+    sidecar_url: &Arc<dyn Fn() -> Option<(String, Option<String>)> + Send + Sync>,
+    on_update: &OnStatusFn,
+    cancel_at: u64,
+    abort_if_pending_empty: bool,
+) -> bool {
+    let mut last_count: Option<usize> = None;
+    loop {
+        if rotation_cancelled(cancel_at) {
+            return false;
+        }
+        if abort_if_pending_empty && pending_is_empty() {
+            return false;
+        }
+        if get_options().ok().is_none_or(|v| v["auto"].as_bool() != Some(true) || v["retryRounds"].as_bool() == Some(true)) {
+            return false;
+        }
+        let blocking = current_blocking_sessions(sidecar_url.as_ref()).await;
+        if blocking.is_empty() {
+            return true;
+        }
+        let count = blocking.len();
+        if last_count != Some(count) {
+            last_count = Some(count);
+            let word = if count == 1 { "session" } else { "sessions" };
+            let msg = format!(
+                "Free limit reached; waiting for {count} active {word} to finish before changing IP…"
+            );
+            let _ = auto_status(msg.clone(), None, None);
+            on_update(StatusEvent {
+                rotating: false,
+                recovering: Some(true),
+                message: msg,
+                ..Default::default()
+            });
+        }
+        let notified = active_changed().notified();
+        let _ = tokio::time::timeout(Duration::from_millis(1_000), notified).await;
+    }
 }
 
 /// Spawns background SSE + 15s IP watchdog loops inside the shared Tokio runtime.
@@ -321,6 +501,21 @@ pub fn start_background_watch(
                         while let Some(idx) = buffer.find("\n\n") {
                             let block = buffer[..idx].to_string();
                             buffer.drain(..idx + 2);
+                            let meta = sse_event_meta(&block);
+                            if let Some((ref ty, Some(ref ev_sid))) = meta {
+                                if matches!(
+                                    ty.as_str(),
+                                    "session.execution.succeeded"
+                                        | "session.execution.failed"
+                                        | "session.execution.interrupted"
+                                        | "session.step.started"
+                                ) {
+                                    note_limit_retry_session(ev_sid, false);
+                                    if ty != "session.step.started" {
+                                        active_changed().notify_waiters();
+                                    }
+                                }
+                            }
                             let event = sse_event(&block);
                             if let Some(ev) = event.as_ref() {
                                 if matches!(ev["type"].as_str(), Some("session.error" | "session.step.failed" | "session.retry.scheduled")) {
@@ -340,37 +535,79 @@ pub fn start_background_watch(
                                 trig_sse("limit reached".into(), sid, true);
                             } else if limit_retry_event(event.as_ref()).ok().and_then(|v| v.as_bool()) == Some(true)
                             {
-                                // Background swap on free-limit retry
-                                let should_swap = {
+                                if let Some((_, Some(ref retry_sid))) = meta {
+                                    note_limit_retry_session(retry_sid, true);
+                                    active_changed().notify_waiters();
+                                }
+                                // Background swap on free-limit retry: spawned off the SSE reader so
+                                // completion events for parallel sessions keep arriving while we wait.
+                                let should_spawn = {
                                     let now = now_ms();
-                                    let mut g = wst_lock();
+                                    let g = wst_lock();
                                     let locked = super::engine::lock_holder(Some(now))
                                         .ok()
                                         .and_then(|v| v.as_str().map(|s| !s.is_empty()))
                                         .unwrap_or(false);
                                     let auto = get_options().ok().is_some_and(|v|
                                         v["auto"].as_bool() == Some(true) && v["retryRounds"].as_bool() != Some(true));
-                                    if auto && !locked && now - g.swapped_at >= 3_000.0 {
-                                        g.swapped_at = now;
-                                        true
-                                    } else {
-                                        false
-                                    }
+                                    auto
+                                        && !locked
+                                        && now - g.swapped_at >= 3_000.0
+                                        && LIMIT_SWAP_WAITING
+                                            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+                                            .is_ok()
                                 };
-                                if should_swap {
-                                    let rec_guard = RecoveryGuard::enter();
-                                    let init_msg = "Free limit reached, changing the IP while the chat waits…".to_string();
-                                    let _ = auto_status(init_msg.clone(), None, None);
-                                    upd_sse(StatusEvent {
-                                        rotating: true,
-                                        recovering: Some(true),
-                                        attempt: Some(1),
-                                        budget: None,
-                                        forever: get_options().ok().and_then(|v| v["rotateForever"].as_bool()).unwrap_or(false),
-                                        message: init_msg,
-                                        ip: None,
-                                    });
-                                    if let Some(epoch) = lock(Some("limit swap".into()), Some(now_ms())).ok().and_then(|v| v.as_f64()) {
+                                if should_spawn {
+                                    let sc_swap = Arc::clone(&sc_sse);
+                                    let upd_swap = Arc::clone(&upd_sse);
+                                    let cancel_at = rotate_cancel_token();
+                                    runtime().spawn(async move {
+                                        let _waiting = ResetBool(&LIMIT_SWAP_WAITING);
+                                        let rec_guard = RecoveryGuard::enter();
+                                        let epoch = loop {
+                                            if !wait_for_other_sessions(&sc_swap, &upd_swap, cancel_at, false).await {
+                                                rec_guard.finish();
+                                                upd_swap(StatusEvent {
+                                                    rotating: false,
+                                                    recovering: Some(false),
+                                                    ..Default::default()
+                                                });
+                                                return;
+                                            }
+                                            let Some(epoch) = lock(Some("limit swap".into()), Some(now_ms()))
+                                                .ok()
+                                                .and_then(|v| v.as_f64())
+                                            else {
+                                                rec_guard.finish();
+                                                upd_swap(StatusEvent {
+                                                    rotating: false,
+                                                    recovering: Some(false),
+                                                    attempt: None,
+                                                    budget: None,
+                                                    forever: false,
+                                                    message: String::new(),
+                                                    ip: None,
+                                                });
+                                                return;
+                                            };
+                                            if current_blocking_sessions(sc_swap.as_ref()).await.is_empty() {
+                                                break epoch;
+                                            }
+                                            let _ = unlock_epoch(epoch);
+                                        };
+                                        wst_lock().swapped_at = now_ms();
+                                        let init_msg = "Free limit reached, changing the IP while the chat waits…".to_string();
+                                        let _ = auto_status(init_msg.clone(), None, None);
+                                        let forever = get_options().ok().and_then(|v| v["rotateForever"].as_bool()).unwrap_or(false);
+                                        upd_swap(StatusEvent {
+                                            rotating: true,
+                                            recovering: Some(true),
+                                            attempt: Some(1),
+                                            budget: None,
+                                            forever,
+                                            message: init_msg,
+                                            ip: None,
+                                        });
                                         let budget = get_options()
                                             .ok()
                                             .and_then(|v| v["attempts"].as_i64())
@@ -378,7 +615,7 @@ pub fn start_background_watch(
                                         let r = rotate_until_answer(budget).await.unwrap_or(Value::Null);
                                         let _ = unlock_epoch(epoch);
                                         rec_guard.finish();
-                                        upd_sse(StatusEvent {
+                                        upd_swap(StatusEvent {
                                             rotating: false,
                                             recovering: Some(false),
                                             attempt: r["tries"].as_u64(),
@@ -387,21 +624,7 @@ pub fn start_background_watch(
                                             message: r["message"].as_str().unwrap_or("").into(),
                                             ip: r["ip"].as_str().map(ToOwned::to_owned),
                                         });
-                                    } else {
-                                        // Another action held the lock, so no rotation ran. Close the
-                                        // progress event sent above or the bar keeps spinning and the
-                                        // IP poll stays off.
-                                        rec_guard.finish();
-                                        upd_sse(StatusEvent {
-                                            rotating: false,
-                                            recovering: Some(false),
-                                            attempt: None,
-                                            budget: None,
-                                            forever: false,
-                                            message: String::new(),
-                                            ip: None,
-                                        });
-                                    }
+                                    });
                                 }
                             }
                             if let Ok(parsed) = infinite_tokens::parse_sse_usage(block)
@@ -441,14 +664,15 @@ fn retry_later(
     on_update: OnStatusFn,
     command_cli: Arc<dyn Fn() -> Vec<String> + Send + Sync>,
     cancel_at: u64,
+    delay_ms: u64,
 ) -> std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>> {
     Box::pin(async move {
         let mut waited = 0u64;
-        while waited < LIMIT_RETRY_MS {
+        while waited < delay_ms {
             if rotation_cancelled(cancel_at) || pending_is_empty() {
                 return;
             }
-            let step = (LIMIT_RETRY_MS - waited).min(500);
+            let step = (delay_ms - waited).min(500);
             tokio::time::sleep(Duration::from_millis(step)).await;
             waited += step;
         }
@@ -568,22 +792,22 @@ async fn await_rotation_turn(
                 "pending": !pending_is_empty(),
             }))
             .unwrap_or(Value::Null);
+            if decision["pause"].as_bool() == Some(true) {
+                let msg =
+                    "auto-rotate paused: 10 rotations in a row, it tries again in 3 minutes"
+                        .to_string();
+                let _ = auto_status(msg.clone(), None, None);
+                on_update(StatusEvent {
+                    rotating: false,
+                    recovering: Some(true),
+                    message: msg,
+                    ..Default::default()
+                });
+            }
             if let Some(retry_ms) = decision["retryMs"].as_f64() {
                 return RetryStep::RetryMs(retry_ms.max(100.0) as u64);
             }
             if decision["run"].as_bool() != Some(true) {
-                if decision["pause"].as_bool() == Some(true) {
-                    let msg =
-                        "auto-rotate paused: 10 rotations in a row, it tries again in 3 minutes"
-                            .to_string();
-                    let _ = auto_status(msg.clone(), Some(true), None);
-                    on_update(StatusEvent {
-                        rotating: false,
-                        recovering: Some(false),
-                        message: msg,
-                        ..Default::default()
-                    });
-                }
                 return RetryStep::Stop;
             }
             RetryStep::Proceed(is_limit_reason(why).then(RecoveryGuard::enter))
@@ -611,24 +835,55 @@ async fn trigger_rotate_async(
         TurnDecision::Abort => return,
         TurnDecision::Run(guard) => guard,
     };
+    let cancel_at = rotate_cancel_token();
+    let epoch = loop {
+        if is_limit_reason(&why)
+            && !wait_for_other_sessions(&sidecar_url, &on_update, cancel_at, true).await
+        {
+            if let Some(g) = rec_guard {
+                g.finish();
+            }
+            on_update(StatusEvent {
+                rotating: false,
+                recovering: Some(false),
+                ..Default::default()
+            });
+            return;
+        }
+        let Some(epoch) = lock(Some("auto-rotate".into()), Some(now_ms()))
+            .ok()
+            .and_then(|v| v.as_f64())
+        else {
+            if let Some(g) = rec_guard {
+                g.finish();
+            }
+            // Lost the lock race after `await_rotation_turn` cleared us: retry shortly instead of
+            // leaving waiting chats stuck in `pending` until another limit event arrives.
+            if !pending_is_empty() && !rotation_cancelled(cancel_at) {
+                runtime().spawn(retry_later(
+                    sidecar_url,
+                    restart_sidecar,
+                    on_update,
+                    _command_cli,
+                    cancel_at,
+                    2_000,
+                ));
+            }
+            return;
+        };
+        if !is_limit_reason(&why) || current_blocking_sessions(sidecar_url.as_ref()).await.is_empty() {
+            break epoch;
+        }
+        let _ = unlock_epoch(epoch);
+    };
     let now = now_ms();
     {
         let mut g = wst_lock();
         g.last = now;
         g.streak += 1;
     }
-    let cancel_at = rotate_cancel_token();
     let start_msg = format!("{why}, changing the IP…");
     let _ = auto_status(start_msg.clone(), None, None);
-    let Some(epoch) = lock(Some("auto-rotate".into()), Some(now_ms()))
-        .ok()
-        .and_then(|v| v.as_f64())
-    else {
-        if let Some(g) = rec_guard {
-            g.finish();
-        }
-        return;
-    };
     let opts = get_options().unwrap_or(Value::Null);
     let budget = opts["attempts"].as_i64().unwrap_or(15);
     let forever = opts["rotateForever"].as_bool().unwrap_or(false);
@@ -652,7 +907,7 @@ async fn trigger_rotate_async(
     if r["ok"].as_bool() != Some(true) {
         let (again, round) = {
             let mut g = wst_lock();
-            let again = should_retry(&r, !pending_is_empty(), g.retries);
+            let again = should_retry(&r, !pending_is_empty(), g.retries, forever);
             if again {
                 g.retries += 1;
             }
@@ -662,12 +917,17 @@ async fn trigger_rotate_async(
             g.finish();
         }
         if again {
-            let reason = match r["watchReason"].as_str() {
-                Some("route_failed") => "Auto เชื่อมต่อหรือทดสอบไม่ผ่าน 2 ครั้งติด",
-                Some("route_limit") => "Auto พบลิมิต 2 ครั้งติด",
-                Some("none") => "ไม่มีเส้นทางที่ใช้งานอยู่",
-                _ if r["limited"].as_bool() == Some(true) => "ผู้ให้บริการยังจำกัดการใช้งาน",
-                _ => "ยังเชื่อมต่อไม่ได้",
+            let raw_msg = r["message"].as_str().unwrap_or("");
+            let reason = if r["rateLimited"].as_bool() == Some(true) && !raw_msg.is_empty() {
+                raw_msg.to_string()
+            } else {
+                match r["watchReason"].as_str() {
+                    Some("route_failed") => "Auto เชื่อมต่อหรือทดสอบไม่ผ่าน 2 ครั้งติด",
+                    Some("route_limit") => "Auto พบลิมิต 2 ครั้งติด",
+                    Some("none") => "ไม่มีเส้นทางที่ใช้งานอยู่",
+                    _ if r["limited"].as_bool() == Some(true) => "ผู้ให้บริการยังจำกัดการใช้งาน",
+                    _ => "ยังเชื่อมต่อไม่ได้",
+                }.to_string()
             };
             let count = r["tries"].as_u64().map(|n| format!(" · ลอง {n} ครั้ง")).unwrap_or_default();
             let msg = format!("{reason}{count} · trying again in 3 minutes ({round}/{LIMIT_RETRIES})");
@@ -681,7 +941,14 @@ async fn trigger_rotate_async(
                 message: msg,
                 ip: r["ip"].as_str().map(ToOwned::to_owned),
             });
-            runtime().spawn(retry_later(sidecar_url, restart_sidecar, on_update, _command_cli, cancel_at));
+            runtime().spawn(retry_later(
+                sidecar_url,
+                restart_sidecar,
+                on_update,
+                _command_cli,
+                cancel_at,
+                LIMIT_RETRY_MS,
+            ));
         } else {
             let exhausted = round >= LIMIT_RETRIES && !pending_is_empty()
                 && r["stopped"].as_bool() != Some(true) && r["superseded"].as_bool() != Some(true);
@@ -749,11 +1016,74 @@ mod tests {
     #[test]
     fn a_failed_rotation_is_retried_only_while_chats_wait() {
         let failed = json!({ "ok": false });
-        assert!(should_retry(&failed, true, 0));
-        assert!(!should_retry(&failed, false, 0), "no chat waits");
-        assert!(!should_retry(&failed, true, LIMIT_RETRIES), "retries used up");
-        assert!(!should_retry(&json!({ "ok": false, "superseded": true }), true, 0), "None cut in");
-        assert!(!should_retry(&json!({ "ok": false, "stopped": true }), true, 0), "user stopped");
-        assert!(should_retry(&serde_json::Value::Null, true, 0), "an error result is retried too");
+        assert!(should_retry(&failed, true, 0, false));
+        assert!(!should_retry(&failed, false, 0, false), "no chat waits");
+        assert!(!should_retry(&failed, true, LIMIT_RETRIES, false), "retries used up");
+        assert!(
+            should_retry(&failed, true, LIMIT_RETRIES, true),
+            "rotateForever keeps retrying while chats wait"
+        );
+        assert!(
+            !should_retry(&json!({ "ok": false, "superseded": true }), true, 0, true),
+            "None cut in"
+        );
+        assert!(
+            !should_retry(&json!({ "ok": false, "stopped": true }), true, 0, true),
+            "user stopped"
+        );
+        assert!(
+            should_retry(&serde_json::Value::Null, true, 0, false),
+            "an error result is retried too"
+        );
+    }
+
+
+
+    #[test]
+    fn active_sessions_filter_excludes_probes_pending_and_limit_retries() {
+        use std::collections::HashSet;
+        let active = vec![
+            "ses_keep_running".to_string(),
+            "ses_probe_abc123".to_string(),
+            "ses_waiting_pending".to_string(),
+            "ses_waiting_retry".to_string(),
+            "ses_other_running".to_string(),
+        ];
+        let mut retry = HashSet::new();
+        retry.insert("ses_waiting_retry".to_string());
+        let blocking = super::blocking_active_sessions(
+            &active,
+            |id| id == "ses_waiting_pending",
+            &retry,
+        );
+        assert_eq!(
+            blocking,
+            vec!["ses_keep_running".to_string(), "ses_other_running".to_string()]
+        );
+    }
+
+    #[test]
+    fn parses_active_session_ids_and_sse_meta() {
+        let body = json!({
+            "data": {
+                "ses_a": { "type": "running" },
+                "ses_b": { "type": "running" }
+            }
+        });
+        let mut ids = super::parse_active_session_ids(&body);
+        ids.sort();
+        assert_eq!(ids, vec!["ses_a".to_string(), "ses_b".to_string()]);
+        assert!(super::parse_active_session_ids(&json!({})).is_empty());
+
+        let block = "data: {\"type\":\"session.retry.scheduled\",\"data\":{\"sessionID\":\"ses_x\",\"error\":{\"type\":\"provider.free-limit\"}}}";
+        assert_eq!(
+            super::sse_event_meta(block),
+            Some(("session.retry.scheduled".to_string(), Some("ses_x".to_string())))
+        );
+        let prop_block = "data: {\"type\":\"session.execution.succeeded\",\"properties\":{\"sessionID\":\"ses_y\"}}";
+        assert_eq!(
+            super::sse_event_meta(prop_block),
+            Some(("session.execution.succeeded".to_string(), Some("ses_y".to_string())))
+        );
     }
 }
