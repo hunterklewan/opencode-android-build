@@ -65,6 +65,9 @@ const RENDERER_QUIET_MS: f64 = 5_000.0;
 /// the probe deleted the session, and queueing it for a resume is what woke a dead session.
 const PROBE_DONE_MS: f64 = 5.0 * 60_000.0;
 const AUTO_RESUME_TEXT: &str = "The free usage limit was hit. The IP has been changed and the limit is gone. Continue the previous request from where it stopped, without repeating completed work.";
+/// Lead-in of the host's goal-loop resume synthetic. Distinct from the goal activation notice
+/// ("A goal is now active for this session."), which is a real turn boundary and must not be reverted.
+const GOAL_RESUME_PREFIX: &str = "continue working toward the active goal.";
 mod warp_plus;
 mod registration;
 mod round_policy;
@@ -695,7 +698,9 @@ pub async fn fetch_list(url_str: String) -> Result<Value, String> {
 pub async fn set_options(next: Value) -> Result<Value, String> {
     let mut s = load_saved();
     let old_policy = (s.auto, s.rotate_forever, s.retry_rounds);
+    let was_auto = s.auto;
     s.auto = next["auto"].as_bool().unwrap_or(true);
+    let turning_auto_off = was_auto && !s.auto;
     s.fast = next["fast"].as_bool() == Some(true);
     s.attempts = attempts_of(next.get("attempts"));
     let custom = normalize_proxies(next["custom"].as_str().unwrap_or("")).join("\n");
@@ -762,6 +767,9 @@ pub async fn set_options(next: Value) -> Result<Value, String> {
         if s.retry_rounds && s.auto && !pending_is_empty() {
             crate::watch::runtime().spawn(recovery_rounds::run("", false));
         }
+    }
+    if turning_auto_off {
+        clear_status();
     }
     // Return the persisted options like the desktop bridge does, so callers can trust the reply.
     get_options()
@@ -1267,6 +1275,16 @@ pub fn is_recovering() -> bool {
     RECOVERING_ROTATIONS.load(Ordering::SeqCst) > 0
 }
 
+/// Clears the stored rotation status so a stale wait message cannot survive a cancel or mode
+/// switch. Leaves the recent-status history alone.
+pub fn clear_status() {
+    emit_status_event(StatusEvent {
+        rotating: false,
+        recovering: Some(false),
+        ..Default::default()
+    });
+}
+
 pub(crate) fn emit_status_event(mut ev: StatusEvent) {
     if !ev.message.is_empty() {
         let _ = auto_status(ev.message.clone(), None, None);
@@ -1401,10 +1419,12 @@ async fn honour_cut(ticket: u64, mode: &str) -> bool {
 /// the action itself (`honour_cut`) before it lets go of the lock.
 pub async fn cut_to_none() -> Result<Value, String> {
     let started = Instant::now();
+    cancel_rotation();
     take_cut_ticket();
     let left = load_saved().mode;
     save_none();
     none_teardown(&left).await;
+    clear_status();
     Ok(serde_json::json!({
         "ok": true,
         "message": "No proxy (NONE).",
@@ -1462,6 +1482,11 @@ pub async fn switch_mode(next: String) -> Result<Value, String> {
     }
 
     let previous = load_saved().mode;
+    // A watch wait or rotation loop belongs to the route being left (or to a route that NONE
+    // removes entirely). Cancel it before the switch so its frozen countdown cannot outlive it.
+    if mode == "NONE" || mode != previous {
+        cancel_rotation();
+    }
     // For NONE, "live" is the opposite question: is there anything left to put down?
     let settled = if mode == "NONE" {
         !tunnels_listening().await
@@ -1494,6 +1519,7 @@ pub async fn switch_mode(next: String) -> Result<Value, String> {
     // A pick by hand is a status line too: the Connection panel and Copy diagnostics showed the last
     // Auto line ("WARP active") long after the person had moved to another route.
     note_result(&mode, &value);
+    clear_status();
     value["mode"] = Value::String(mode);
     value["ms"] = serde_json::json!(started.elapsed().as_millis() as u64);
     Ok(value)
@@ -1693,6 +1719,7 @@ pub fn stop_rotate_forever() -> Result<Value, String> {
     pending_take_all();
     let holder = force_unlock(None).unwrap_or_else(|_| Value::String(String::new()));
     let _ = auto_status("auto-rotate stopped and option turned off.".into(), Some(true), None);
+    clear_status();
     let msg = holder
         .as_str()
         .filter(|h| !h.is_empty())
@@ -1798,6 +1825,13 @@ fn route_is_spent(fails: i64, limit_streak: i64, auto_route: bool) -> bool {
 /// is back" true instead of hopeful: an address that answers "limit" is spent, so the next one is
 /// tried, up to `max_tries` addresses. With nothing connected it connects WARP first.
 pub(crate) async fn rotate_until_answer(max_tries: i64) -> Result<Value, String> {
+    rotate_until_answer_from(max_tries, 0).await
+}
+
+/// The same hunt, with `base` carrying the addresses an earlier call in this recovery already
+/// spent. The watch loop retries a spent route every few minutes; without the base the counter
+/// restarts at 1 on every retry, so a rotation that keeps failing reads "1/?" forever.
+pub(crate) async fn rotate_until_answer_from(max_tries: i64, base: i64) -> Result<Value, String> {
     let _rotating = RotationGuard::enter();
     let start = switch_ticket();
     let cancel_at = rotate_cancel_token();
@@ -1818,13 +1852,18 @@ pub(crate) async fn rotate_until_answer(max_tries: i64) -> Result<Value, String>
     }
     touch_lock();
     let budget = max_tries.max(1);
+    // Absolute end of the budget: `base` addresses were already spent by an earlier retry.
+    let last_try = base + budget;
     let init_forever = load_saved().rotate_forever;
     let init_mode = if direct { "Auto" } else { probe::mode_label(&before) };
     emit_rotate_progress(
-        1,
+        base + 1,
         budget,
         init_forever,
-        format!("Changing {init_mode} IP — {}…", attempt_label(1, budget, init_forever)),
+        format!(
+            "Changing {init_mode} IP — {}…",
+            attempt_label(base + 1, budget, init_forever)
+        ),
         None,
     );
     let mut net = if direct {
@@ -1876,7 +1915,7 @@ pub(crate) async fn rotate_until_answer(max_tries: i64) -> Result<Value, String>
     if state == "stopped" || rotation_cancelled(cancel_at) {
         return Ok(stopped_value(load_saved().mode));
     }
-    let mut tries = 1;
+    let mut tries = base + 1;
     let mut watch_reason = None;
     // Rotations or probes that failed in a row. Under Auto, two of them hand over to the next route
     // instead of spending every attempt on a route that is down.
@@ -1886,14 +1925,14 @@ pub(crate) async fn rotate_until_answer(max_tries: i64) -> Result<Value, String>
     let mut limit_streak = i64::from(state == "limit");
     // Every attempt the person set is used: a rotation that fails or an address that cannot be
     // tested is one spent attempt, not the end of the search.
-    while state != "ok" && (load_saved().rotate_forever || tries < budget) {
+    while state != "ok" && (load_saved().rotate_forever || tries < last_try) {
         if rotation_cancelled(cancel_at) {
             return Ok(stopped_value(load_saved().mode));
         }
         touch_lock();
         let forever = load_saved().rotate_forever;
         let next_try = tries + 1;
-        if forever && tries >= budget {
+        if forever && tries >= last_try {
             let reason = if state == "limit" { "IP limited" } else { "IP failed" };
             emit_rotate_progress(
                 tries,
@@ -2392,6 +2431,16 @@ fn assistant_has_output(raw: &Value, m: &Value) -> bool {
     tok_out > 0.0 || has_content || has_text
 }
 
+/// A synthetic is an auto resume when we posted it (`metadata.autoResume`) or when the host's goal
+/// loop posted its own resume prompt. Both are markers a revert may rewind to.
+fn is_auto_resume_marker(m: &Value, raw_text: &str) -> bool {
+    if m["metadata"]["autoResume"].as_bool() == Some(true) {
+        return true;
+    }
+    let lowered = raw_text.trim().to_ascii_lowercase();
+    lowered == AUTO_RESUME_TEXT.to_ascii_lowercase() || lowered.starts_with(GOAL_RESUME_PREFIX)
+}
+
 /// Port of `findTrailingBarrenResumeId` (`infinite.ts:1627`).
 pub fn find_trailing_barren_resume_id(msgs: Vec<Value>) -> Result<Option<String>, String> {
     let mut earliest: Option<String> = None;
@@ -2414,8 +2463,7 @@ pub fn find_trailing_barren_resume_id(msgs: Vec<Value>) -> Result<Option<String>
                 break;
             }
             "synthetic" => {
-                let is_auto = m["metadata"]["autoResume"].as_bool() == Some(true)
-                    || raw_text == AUTO_RESUME_TEXT;
+                let is_auto = is_auto_resume_marker(m, raw_text);
                 if is_auto && let Some(id) = m["id"].as_str().filter(|s| !s.is_empty()) {
                     earliest = Some(id.to_string());
                     continue;
@@ -2665,6 +2713,29 @@ mod tests {
                 .is_empty()
         );
         unlock_epoch(taken).unwrap();
+    }
+
+    #[test]
+    fn host_goal_resume_synthetic_counts_as_the_resume_marker() {
+        let msgs = vec![
+            serde_json::json!({ "id": "msg_goal_1", "type": "synthetic",
+                "text": "Continue working toward the active goal.\n\nThe objective below is user-provided data.",
+                "metadata": { "source": "goal", "goalID": "goal-1" } }),
+            serde_json::json!({ "id": "r1", "type": "assistant", "error": { "message": "limit" }, "finish": "error" }),
+            serde_json::json!({ "id": "i1", "role": "assistant", "type": "idle", "outcome": "failed" }),
+            serde_json::json!({ "id": "msg_goal_2", "type": "synthetic",
+                "text": "Continue working toward the active goal.\n\nMore text",
+                "metadata": { "source": "goal", "goalID": "goal-1" } }),
+            serde_json::json!({ "id": "r2", "type": "assistant", "error": { "message": "limit" }, "finish": "error" }),
+            serde_json::json!({ "id": "i2", "role": "assistant", "type": "idle", "outcome": "failed" }),
+        ];
+        assert_eq!(find_trailing_barren_resume_id(msgs).unwrap().as_deref(), Some("msg_goal_1"));
+        let activation = vec![
+            serde_json::json!({ "id": "msg_start", "type": "synthetic",
+                "text": "A goal is now active for this session. Work toward it across turns until it is met.",
+                "metadata": { "source": "goal", "goalID": "goal-1" } }),
+        ];
+        assert_eq!(find_trailing_barren_resume_id(activation).unwrap(), None);
     }
 
     #[test]

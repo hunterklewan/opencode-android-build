@@ -279,6 +279,11 @@ jobs:
 
           ---
 
+          ## tools.11.72
+          - Backport engine fixes from GitLab upstream `plugin-v0.4.0` / `v2.67.x` maintenance: limit-hit session no longer blocks its own rotation, stale rotation wait/status messages are cleared on cancel/NONE/auto-off/mode switch, and rotation attempt count keeps climbing across retries in Rotate forever mode (fixed budget still restarts its own 1..N).
+          - Goal-loop resume synthetics ("Continue working toward the active goal.") are treated as resume markers when cleaning limit-failed goal turns.
+          - GitLab's newer `opencode-app` / desktop plugin code is not directly compatible with this Android APK; Android remains based on `v2.64.0-android.17` + these engine backports.
+
           ## tools.11.71
           - **Rotate forever / ลองใหม่เป็นรอบ**: แตะแล้วบันทึกทันที ไม่หลุดกลับเป็น "ปกติ" หลัง Save (เอา rotateForever ออกจากค่า local ที่ถูกเขียนทับ)
           - โหมด Rotate forever ลองใหม่ต่อเนื่องไม่หยุด พัก 30 วินาทีต่อรอบ (เดิม 3 นาที/stuck กับ 3 รอบ) และไม่ขึ้น "ลองใหม่ครบ 3 รอบแล้ว"
@@ -489,7 +494,7 @@ jobs:
           EOF
           apk_url="https://github.com/$GITHUB_REPOSITORY/releases/download/tools-$GITHUB_RUN_ID/OpenCode-Infinite-Tools-arm64.apk"
           sed -i "s|@APK_URL@|$apk_url|g" "$notes"
-          gh release create "tools-$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest --title "OpenCode Infinite tools.11.71 · Rotate forever fix" --notes-file "$notes" OpenCode-Infinite-Tools-arm64.apk OpenCode-Infinite-Tools-arm64.apk.sha256
+          gh release create "tools-$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest --title "OpenCode Infinite tools.11.72 · Upstream plugin-v0.4.0 engine fixes" --notes-file "$notes" OpenCode-Infinite-Tools-arm64.apk OpenCode-Infinite-Tools-arm64.apk.sha256
   blender:
     if: inputs.blender
     runs-on: ubuntu-latest

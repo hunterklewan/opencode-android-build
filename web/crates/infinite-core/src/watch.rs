@@ -7,8 +7,8 @@ use crate::engine::{
     RecoveryGuard, StatusEvent, auto_status, check_ip, cleanup_probe_sessions, decide, get_mode,
     get_options, hunt_ip, known_ip, leave_mode, limit_retry_event, limit_session_event, sse_event, lock,
     pending_contains, pending_insert, pending_is_empty, pending_take_all, prepare_mode, proxy_env,
-    resume_session, rotate_cancel_token, rotate_only, rotate_until_answer, rotation_cancelled,
-    service_env, session_model, set_sidecar, set_status_hook, unlock_epoch,
+    resume_session, rotate_cancel_token, rotate_only, rotate_until_answer, rotate_until_answer_from,
+    rotation_cancelled, service_env, session_model, set_sidecar, set_status_hook, unlock_epoch,
 };
 use crate::host;
 use serde_json::Value;
@@ -132,6 +132,8 @@ pub fn request_limit_recovery(session_id: &str) -> bool {
     let Some(trigger) = LIMIT_TRIGGER.get() else {
         return false;
     };
+    // The handed-over session is waiting on the rotation, not doing work that blocks it.
+    mark_limit_waiting_session(session_id);
     // `true` for `from_stream`: the caller saw the event on the sidecar's own stream, so the quiet
     // window that only guards the renderer's duplicate deliveries must not block it.
     trigger("limit reached".into(), session_id.to_string(), true);
@@ -144,6 +146,9 @@ struct WatchState {
     swapped_at: f64,
     /// Automatic retries since the last limit event or working rotation.
     retries: u32,
+    /// Addresses already spent earlier in this recovery, so the attempt counter keeps climbing
+    /// across `retry_later` hops instead of restarting at 1 on every retry.
+    attempt_base: i64,
 }
 
 /// How long a failed rotation waits before it is tried again for chats still waiting.
@@ -171,6 +176,7 @@ fn wst() -> &'static Mutex<WatchState> {
             streak: 0,
             swapped_at: 0.0,
             retries: 0,
+            attempt_base: 0,
         })
     })
 }
@@ -230,6 +236,42 @@ fn note_limit_retry_session(sid: &str, active: bool) {
         } else {
             set.remove(sid);
         }
+    }
+}
+
+/// Marks the session that hit the free limit as waiting on rotation, not as an active blocker.
+fn mark_limit_waiting_session(sid: &str) {
+    note_limit_retry_session(sid, true);
+    active_changed().notify_waiters();
+}
+
+/// Whether automatic limit recovery has a route to rotate: `NONE` has no exit to change, and
+/// `auto` off means the person does not want background rotations.
+fn route_available_for(auto: bool, mode: &str) -> bool {
+    auto && !mode.is_empty() && mode != "NONE"
+}
+
+fn rotation_route_available() -> bool {
+    let auto = get_options()
+        .ok()
+        .and_then(|v| v["auto"].as_bool())
+        .unwrap_or(true);
+    let mode = get_mode()
+        .ok()
+        .and_then(|v| v.as_str().map(ToOwned::to_owned))
+        .unwrap_or_default();
+    route_available_for(auto, &mode)
+}
+
+/// Emits an empty status event when no rotation or recovery is active, so a cancelled wait cannot
+/// leave its message (and recovering flag) frozen in the status slot.
+fn clear_status_if_idle(on_update: &OnStatusFn) {
+    if !super::engine::is_rotating() && !super::engine::is_recovering() {
+        on_update(StatusEvent {
+            rotating: false,
+            recovering: Some(false),
+            ..Default::default()
+        });
     }
 }
 
@@ -326,13 +368,13 @@ async fn wait_for_other_sessions(
 ) -> bool {
     let mut last_count: Option<usize> = None;
     loop {
-        if rotation_cancelled(cancel_at) {
+        if rotation_cancelled(cancel_at) || !rotation_route_available() {
             return false;
         }
         if abort_if_pending_empty && pending_is_empty() {
             return false;
         }
-        if get_options().ok().is_none_or(|v| v["auto"].as_bool() != Some(true) || v["retryRounds"].as_bool() == Some(true)) {
+        if get_options().ok().is_some_and(|v| v["retryRounds"].as_bool() == Some(true)) {
             return false;
         }
         let blocking = current_blocking_sessions(sidecar_url.as_ref()).await;
@@ -535,6 +577,11 @@ pub fn start_background_watch(
                             if let Ok(Value::String(sid)) = limit_session_event(event.as_ref())
                                 && !sid.is_empty()
                             {
+                                // The host does not emit `session.retry.scheduled` for a free-limit
+                                // failure, so this is the only place that marks the limit session
+                                // as waiting; without it the session counts as an active blocker
+                                // of its own rotation.
+                                mark_limit_waiting_session(&sid);
                                 trig_sse("limit reached".into(), sid, true);
                             } else if limit_retry_event(event.as_ref()).ok().and_then(|v| v.as_bool()) == Some(true)
                             {
@@ -551,9 +598,14 @@ pub fn start_background_watch(
                                         .ok()
                                         .and_then(|v| v.as_str().map(|s| !s.is_empty()))
                                         .unwrap_or(false);
-                                    let auto = get_options().ok().is_some_and(|v|
+                                    let opts_ok = get_options().ok();
+                                    let auto = opts_ok.as_ref().is_some_and(|v|
                                         v["auto"].as_bool() == Some(true) && v["retryRounds"].as_bool() != Some(true));
-                                    auto
+                                    let mode = get_mode()
+                                        .ok()
+                                        .and_then(|v| v.as_str().map(ToOwned::to_owned))
+                                        .unwrap_or_default();
+                                    route_available_for(auto, &mode)
                                         && !locked
                                         && now - g.swapped_at >= 3_000.0
                                         && LIMIT_SWAP_WAITING
@@ -615,7 +667,18 @@ pub fn start_background_watch(
                                             .ok()
                                             .and_then(|v| v["attempts"].as_i64())
                                             .unwrap_or(15);
-                                        let r = rotate_until_answer(budget).await.unwrap_or(Value::Null);
+                                        let base = wst_lock().attempt_base;
+                                        let r = rotate_until_answer_from(budget, base)
+                                            .await
+                                            .unwrap_or(Value::Null);
+                                        let next_base = if r["ok"].as_bool() == Some(true) {
+                                            0
+                                        } else {
+                                            r["tries"].as_i64().unwrap_or(base).max(base)
+                                        };
+                                        // Only "rotate until it works" counts across retries; a
+                                        // fixed budget restarts with its own 1..N on each call.
+                                        wst_lock().attempt_base = if forever { next_base } else { 0 };
                                         let _ = unlock_epoch(epoch);
                                         rec_guard.finish();
                                         upd_swap(StatusEvent {
@@ -672,14 +735,15 @@ fn retry_later(
     Box::pin(async move {
         let mut waited = 0u64;
         while waited < delay_ms {
-            if rotation_cancelled(cancel_at) || pending_is_empty() {
+            if rotation_cancelled(cancel_at) || pending_is_empty() || !rotation_route_available() {
                 return;
             }
             let step = (delay_ms - waited).min(500);
             tokio::time::sleep(Duration::from_millis(step)).await;
             waited += step;
         }
-        if rotation_cancelled(cancel_at) || pending_is_empty() {
+        if rotation_cancelled(cancel_at) || pending_is_empty() || !rotation_route_available() {
+            clear_status_if_idle(&on_update);
             return;
         }
         trigger_rotate_async(
@@ -768,7 +832,14 @@ async fn await_rotation_turn(
             {
                 return RetryStep::Stop;
             }
-            if get_options().ok().and_then(|v| v["auto"].as_bool()) != Some(true) {
+            let opts = get_options().unwrap_or(Value::Null);
+            let mode = get_mode()
+                .ok()
+                .and_then(|v| v.as_str().map(ToOwned::to_owned))
+                .unwrap_or_default();
+            if !route_available_for(opts["auto"].as_bool() == Some(true), &mode)
+                || opts["retryRounds"].as_bool() == Some(true)
+            {
                 return RetryStep::Stop;
             }
             if !sid.is_empty() {
@@ -834,8 +905,14 @@ async fn trigger_rotate_async(
         super::engine::recovery_rounds::run(&session_id, from_stream).await;
         return;
     }
+    if is_limit_reason(&why) && !session_id.is_empty() {
+        mark_limit_waiting_session(&session_id);
+    }
     let rec_guard = match await_rotation_turn(&why, session_id, from_stream, &on_update).await {
-        TurnDecision::Abort => return,
+        TurnDecision::Abort => {
+            clear_status_if_idle(&on_update);
+            return;
+        }
         TurnDecision::Run(guard) => guard,
     };
     let cancel_at = rotate_cancel_token();
@@ -901,7 +978,8 @@ async fn trigger_rotate_async(
     });
     // A new address is only worth resuming the chat on when the free model really answers on it;
     // an address that still says "limit" is spent, so the next one is tried before the wait ends.
-    let res = rotate_until_answer(budget).await;
+    let base = wst_lock().attempt_base;
+    let res = rotate_until_answer_from(budget, base).await;
     let _ = unlock_epoch(epoch);
     let r = res.unwrap_or(Value::Null);
     // A rotation that found no working address is not a reason to wake the chats: they would each
@@ -910,6 +988,11 @@ async fn trigger_rotate_async(
     if r["ok"].as_bool() != Some(true) {
         let (again, round) = {
             let mut g = wst_lock();
+            g.attempt_base = if forever {
+                r["tries"].as_i64().unwrap_or(base).max(base)
+            } else {
+                0
+            };
             let again = should_retry(&r, !pending_is_empty(), g.retries, forever);
             if again {
                 g.retries += 1;
@@ -990,7 +1073,11 @@ async fn trigger_rotate_async(
             ip: r["ip"].as_str().map(ToOwned::to_owned),
         });
     }
-    wst_lock().retries = 0;
+    {
+        let mut g = wst_lock();
+        g.retries = 0;
+        g.attempt_base = 0;
+    }
     let mode = get_mode().ok().and_then(|v| v.as_str().map(ToOwned::to_owned)).unwrap_or_default();
     if mode != "WARP" && mode != "PROXY" {
         restart_sidecar();
@@ -1045,6 +1132,27 @@ mod tests {
     }
 
 
+
+    #[test]
+    fn route_availability_excludes_none_and_auto_off() {
+        assert!(super::route_available_for(true, "WARP"));
+        assert!(super::route_available_for(true, "PSIPHON"));
+        assert!(!super::route_available_for(true, "NONE"));
+        assert!(!super::route_available_for(false, "WARP"));
+        assert!(!super::route_available_for(true, ""));
+    }
+
+    #[test]
+    fn marked_limit_session_is_not_an_active_blocker() {
+        let sid = "ses_limit_self_test";
+        super::mark_limit_waiting_session(sid);
+        let retrying = super::snapshot_limit_retry_sessions();
+        assert!(retrying.contains(sid));
+        let active = vec![sid.to_string(), "ses_other".to_string()];
+        let blocking = super::blocking_active_sessions(&active, |_| false, &retrying);
+        assert_eq!(blocking, vec!["ses_other".to_string()]);
+        super::note_limit_retry_session(sid, false);
+    }
 
     #[test]
     fn active_sessions_filter_excludes_probes_pending_and_limit_retries() {
