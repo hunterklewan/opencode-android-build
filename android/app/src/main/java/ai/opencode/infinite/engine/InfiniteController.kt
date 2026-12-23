@@ -408,6 +408,34 @@ class InfiniteController(private val display: android.content.SharedPreferences)
         display.edit().putBoolean("verboseStatus", _state.value.verboseStatus).apply()
     }
 
+    /**
+     * Saves the retry policy immediately when a mode chip is tapped. Keeping these two flags out
+     * of the sheet's local state makes the choice stick even if another field is edited later or
+     * the Save button is tapped after a recomposition.
+     */
+    fun setRotationMode(rotateForever: Boolean, retryRounds: Boolean) {
+        val before = _state.value
+        val update = JSONObject()
+            .put("rotateForever", rotateForever)
+            .put("retryRounds", retryRounds)
+        submit {
+            val saved = saveOptions(update)
+            if (saved == null) {
+                publish {
+                    it.copy(
+                        rotateForever = before.rotateForever,
+                        options = before.options,
+                        saveError = "The engine did not save the rotation mode.",
+                    )
+                }
+            } else if (!saved.optBoolean("rotateForever") && rotateForever) {
+                // The engine also enforces mutual exclusivity; if it still reports off, surface
+                // the real state instead of leaving a chip highlighted that is not active.
+                publish { it.copy(saveError = "Rotate forever was not accepted by the engine.") }
+            }
+        }
+    }
+
     fun saveSettings(update: JSONObject) {
         if (_state.value.saving != null) return
         val before = _state.value
@@ -602,7 +630,8 @@ class InfiniteController(private val display: android.content.SharedPreferences)
 
     fun onStatus(status: EngineStatus) {
         val stage = when {
-            status.message.contains("trying again in 3 minutes") -> "retry scheduled"
+            status.message.contains("trying again in 3 minutes") ||
+                status.message.contains("กำลังลองใหม่ใน") -> "retry scheduled"
             status.message.startsWith("ลองใหม่ครบ") -> "retry exhausted"
             status.message.contains("changing the IP") -> "rotation started"
             status.message.startsWith("รอบ ") -> status.message

@@ -148,6 +148,9 @@ struct WatchState {
 
 /// How long a failed rotation waits before it is tried again for chats still waiting.
 const LIMIT_RETRY_MS: u64 = 180_000;
+/// Forever mode rotates and retries without ever exhausting its rounds; retry promptly instead
+/// of making the user wait the full three-minute recovery-round delay after one failed attempt.
+const FOREVER_RETRY_MS: u64 = 30_000;
 /// Automatic retries in a row; after that only a new limit event or the person starts another.
 const LIMIT_RETRIES: u32 = 3;
 
@@ -930,7 +933,11 @@ async fn trigger_rotate_async(
                 }.to_string()
             };
             let count = r["tries"].as_u64().map(|n| format!(" · ลอง {n} ครั้ง")).unwrap_or_default();
-            let msg = format!("{reason}{count} · trying again in 3 minutes ({round}/{LIMIT_RETRIES})");
+            let msg = if forever {
+                format!("{reason}{count} · กำลังลองใหม่ใน 30 วินาที (รอบ {round} · ต่อเนื่องไม่หยุด)")
+            } else {
+                format!("{reason}{count} · trying again in 3 minutes ({round}/{LIMIT_RETRIES})")
+            };
             let _ = auto_status(msg.clone(), None, None);
             on_update(StatusEvent {
                 rotating: false,
@@ -947,7 +954,7 @@ async fn trigger_rotate_async(
                 on_update,
                 _command_cli,
                 cancel_at,
-                LIMIT_RETRY_MS,
+                if forever { FOREVER_RETRY_MS } else { LIMIT_RETRY_MS },
             ));
         } else {
             let exhausted = round >= LIMIT_RETRIES && !pending_is_empty()

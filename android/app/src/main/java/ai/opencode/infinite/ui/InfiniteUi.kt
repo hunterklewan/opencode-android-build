@@ -603,8 +603,6 @@ private fun SettingsSheet(ui: InfiniteUi, controller: InfiniteController, onRequ
     var socks by remember(ui.settingsSaveRevision, ui.booted, opts.has("attempts")) { mutableStateOf(opts.optString("socks")) }
     var vpnLocations by remember(ui.settingsSaveRevision, ui.booted, opts.has("attempts")) { mutableStateOf(opts.optString("vpnLocations")) }
     var fast by remember(ui.settingsSaveRevision, ui.booted, opts.has("attempts")) { mutableStateOf(opts.optBoolean("fast")) }
-    var retryRounds by remember(ui.settingsSaveRevision, ui.booted, opts.has("attempts")) { mutableStateOf(opts.optBoolean("retryRounds")) }
-    var rotateForever by remember(ui.settingsSaveRevision, ui.booted, opts.has("attempts")) { mutableStateOf(opts.optBoolean("rotateForever")) }
     var autoResumeGoal by remember(ui.settingsSaveRevision, ui.booted, opts.has("attempts")) { mutableStateOf(opts.optBoolean("autoResumeGoal")) }
     var allowDirect by remember(ui.settingsSaveRevision, ui.booted, opts.has("attempts")) { mutableStateOf(opts.optBoolean("allowDirect", false)) }
     var warpEngine by remember(ui.settingsSaveRevision, ui.booted, opts.has("attempts")) { mutableStateOf(opts.optString("warpEngine", "auto")) }
@@ -624,15 +622,24 @@ private fun SettingsSheet(ui: InfiniteUi, controller: InfiniteController, onRequ
         Spacer(Modifier.height(8.dp))
         Text("กด Save เพื่อใช้การตั้งค่า Rotation, WARP และ Advanced", color = Pal.muted, fontSize = 11.sp)
         ToggleRow("Fast rotation", fast) { fast = it }
+        val rotationMode = when {
+            opts.optBoolean("retryRounds") -> "retry"
+            opts.optBoolean("rotateForever") || ui.rotateForever -> "forever"
+            else -> "normal"
+        }
+        val modeSaving = ui.saving != null
         Text("รูปแบบการลองใหม่", color=Pal.text, fontSize=13.sp)
         FlowRow(horizontalArrangement=Arrangement.spacedBy(6.dp), verticalArrangement=Arrangement.spacedBy(6.dp)) {
-            ModeChip("ปกติ", !rotateForever && !retryRounds, false) { retryRounds=false; rotateForever=false }
-            ModeChip("ลองใหม่เป็นรอบ", retryRounds, false) { retryRounds=true; rotateForever=false }
-            ModeChip("Rotate forever", rotateForever, false) { retryRounds=false; rotateForever=true }
+            ModeChip("ปกติ", rotationMode == "normal", modeSaving) { controller.setRotationMode(false, false) }
+            ModeChip("ลองใหม่เป็นรอบ", rotationMode == "retry", modeSaving) { controller.setRotationMode(false, true) }
+            ModeChip("Rotate forever", rotationMode == "forever", modeSaving) { controller.setRotationMode(true, false) }
         }
-        if(retryRounds) {
+        if(rotationMode == "retry") {
             Text("เมื่อเครือข่ายขัดข้อง ลองตาม Attempts แล้วพัก 3 นาที ทำซ้ำจนสำเร็จ ถ้าผู้ให้บริการแจ้งลิมิตจะพักทันที ปิด Auto-rotate เพื่อหยุด",color=Pal.muted,fontSize=12.sp)
             if(!ui.autoRotate) Text("เปิด Auto-rotate ที่แถบล่างเพื่อให้ทำงาน",color=Pal.warning)
+        } else if(rotationMode == "forever") {
+            Text("ลองใหม่ไปเรื่อย ๆ ไม่หยุด พัก 30 วินาทีแล้วเปลี่ยน IP ใหม่เมื่อยังไม่สำเร็จ — บันทึกทันทีที่กดเลือก ไม่ต้องรอ Save", color=Pal.muted, fontSize=12.sp)
+            if(!ui.autoRotate) Text("เปิด Auto-rotate ที่แถบล่างเพื่อให้ทำงาน", color=Pal.warning)
         }
         ToggleRow("Resume the session after a limit", autoResumeGoal) { autoResumeGoal = it }
         Spacer(Modifier.height(8.dp))
@@ -687,8 +694,6 @@ private fun SettingsSheet(ui: InfiniteUi, controller: InfiniteController, onRequ
                     .put("vpnLocations", vpnLocations)
                     .put("allowDirect", allowDirect)
                     .put("warpEngine", warpEngine)
-                    .put("rotateForever", rotateForever)
-                    .put("retryRounds",retryRounds)
                     .put("autoResumeGoal", autoResumeGoal)
                 controller.saveSettings(payload)
             }

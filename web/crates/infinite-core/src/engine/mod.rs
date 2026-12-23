@@ -748,6 +748,9 @@ pub async fn set_options(next: Value) -> Result<Value, String> {
     }
     if let Some(b) = next["rotateForever"].as_bool() { s.rotate_forever = b; }
     if let Some(b) = next["retryRounds"].as_bool() { s.retry_rounds = b; }
+    // The two modes are mutually exclusive. Giving `rotateForever` priority also prevents a
+    // stale `retryRounds=true` from silently turning forever off during a save.
+    if s.rotate_forever { s.retry_rounds = false; }
     if s.retry_rounds { s.rotate_forever = false; }
     if let Some(b) = next["autoResumeGoal"].as_bool() {
         s.auto_resume_goal = b;
@@ -760,7 +763,8 @@ pub async fn set_options(next: Value) -> Result<Value, String> {
             crate::watch::runtime().spawn(recovery_rounds::run("", false));
         }
     }
-    Ok(js::undefined())
+    // Return the persisted options like the desktop bridge does, so callers can trust the reply.
+    get_options()
 }
 
 /// Port of `getMode` (`infinite.ts:336`).
