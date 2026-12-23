@@ -803,6 +803,16 @@ private fun App(controller: InfiniteController) {
         }
     }
 
+    // Explicit "Reset limit" action: clear every stored free-limit timestamp + reload guard, then
+    // reload with the auth token. Works even if the stored value is malformed, expired, or missing.
+    val resetLimit: () -> Unit = {
+        if (server.running && viewAlive.get()) {
+            view.evaluateJavascript(FREE_LIMIT_RESET_JS) {
+                if (viewAlive.get()) reloadPage(view)
+            }
+        }
+    }
+
     val barPrefs = remember(context) { context.getSharedPreferences("infinite-layout", 0) }
     var barHidden by remember(barPrefs) { mutableStateOf(barPrefs.getBoolean("hideConnectionBar", false)) }
     fun showBar(show: Boolean) {
@@ -877,7 +887,7 @@ private fun App(controller: InfiniteController) {
                 }
             }
         }) { insertVoice(it) }
-        if (!barHidden || !server.running) InfiniteBar(ui, controller, reloadUi) { showBar(false) }
+        if (!barHidden || !server.running) InfiniteBar(ui, controller, reloadUi, resetLimit) { showBar(false) }
     }
     InfiniteSheet(ui, controller, requestStorage)
 }
@@ -1097,35 +1107,60 @@ private fun reloadPage(view: WebView) {
 // The web app remembers a free-usage reset time in localStorage. It stores it as a future timestamp
 // for the network the limit was hit on, and replaces the composer with a "Free limit reached" card
 // until then. Once the connection is on another IP the limit is gone, so the stored timestamp is
-// stale: drop it and return "reload", and the native side reloads with the auth token so the
-// composer mounts again. A real limit is the app's own concern and is not touched until it has been
-// recorded again on this IP. The guard stops a loop if a page ever writes the timestamp back while
-// reloading.
+// stale: drop every free-limit key (expired, malformed or alternate-prefix too), return "reload" and
+// the native side reloads with the auth token so the composer mounts again. The guard stops a loop
+// if a page ever writes the timestamp back while reloading.
 private const val FREE_LIMIT_JS = """
 (function () {
-  var key = 'opencode.global.dat:free-limit';
   var guard = 'opencode.android.free-limit-reload';
-  var blocked = false;
+  var removed = false;
   try {
-    var raw = localStorage.getItem(key);
-    if (raw) {
-      var at = JSON.parse(raw).resetAt;
-      blocked = typeof at === 'number' && at > Date.now();
+    var keys = [];
+    for (var i = 0; i < localStorage.length; i++) {
+      var k = localStorage.key(i);
+      if (k && /(^|[:.])free-limit$/.test(k)) keys.push(k);
+    }
+    for (var j = 0; j < keys.length; j++) {
+      try {
+        localStorage.removeItem(keys[j]);
+        if (localStorage.getItem(keys[j]) === null) removed = true;
+      } catch (e) {}
     }
   } catch (e) {
     return 'read-failed';
   }
-  if (!blocked) return 'clear';
-  try {
-    localStorage.removeItem(key);
-  } catch (e) {}
-  if (localStorage.getItem(key) !== null) return 'stuck';
+  if (!removed) return 'clear';
   try {
     var last = Number(sessionStorage.getItem(guard) || 0);
     if (Date.now() - last < 10000) return 'cleared-guarded';
     sessionStorage.setItem(guard, String(Date.now()));
   } catch (e) {}
   return 'reload';
+})();
+"""
+
+// Explicit menu action: drop every stored free-limit timestamp (including malformed/expired values
+// and alternate storage prefixes) and the reload guard, then the caller reloads the page. Unlike
+// FREE_LIMIT_JS this does not depend on the stored reset time still being in the future, so a stale
+// card can always be recovered without reinstalling the app.
+private const val FREE_LIMIT_RESET_JS = """
+(function () {
+  var removed = 0;
+  try {
+    var keys = [];
+    for (var i = 0; i < localStorage.length; i++) {
+      var k = localStorage.key(i);
+      if (k && /(^|[:.])free-limit$/.test(k)) keys.push(k);
+    }
+    for (var j = 0; j < keys.length; j++) {
+      try {
+        localStorage.removeItem(keys[j]);
+        if (localStorage.getItem(keys[j]) === null) removed++;
+      } catch (e) {}
+    }
+  } catch (e) {}
+  try { sessionStorage.removeItem('opencode.android.free-limit-reload'); } catch (e) {}
+  return String(removed);
 })();
 """
 

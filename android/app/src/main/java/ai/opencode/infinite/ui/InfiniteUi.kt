@@ -131,7 +131,7 @@ private fun Modifier.winterSurface(active: Boolean = false): Modifier {
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun InfiniteBar(ui: InfiniteUi, controller: InfiniteController, onReloadUi: () -> Unit, onHide: () -> Unit) {
+fun InfiniteBar(ui: InfiniteUi, controller: InfiniteController, onReloadUi: () -> Unit, onResetLimit: () -> Unit, onHide: () -> Unit) {
     val (winter,gifts) = winterSelected()
     val config = androidx.compose.ui.platform.LocalConfiguration.current
     androidx.compose.runtime.CompositionLocalProvider(WinterBar provides winter) {
@@ -154,7 +154,7 @@ fun InfiniteBar(ui: InfiniteUi, controller: InfiniteController, onReloadUi: () -
             BarButton("Change IP", Modifier.weight(1f), enabled = !ui.busy) { controller.changeIp() }
             AutoRotateButton(ui.autoRotate, Modifier.weight(1.2f)) { controller.toggleAutoRotate() }
             Spacer(Modifier.width(2.dp))
-            MoreMenu(ui, controller, onReloadUi, onHide)
+            MoreMenu(ui, controller, onReloadUi, onResetLimit, onHide)
         }
         StatusLine(ui)
         val wide = config.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE
@@ -187,7 +187,8 @@ fun InfiniteBar(ui: InfiniteUi, controller: InfiniteController, onReloadUi: () -
 
 /** Status, Auto JB, Settings and the rest live here so the bar stays two rows. */
 @Composable
-private fun MoreMenu(ui: InfiniteUi, controller: InfiniteController, onReloadUi: () -> Unit, onHide: () -> Unit) {    var open by remember { mutableStateOf(false) }
+private fun MoreMenu(ui: InfiniteUi, controller: InfiniteController, onReloadUi: () -> Unit, onResetLimit: () -> Unit, onHide: () -> Unit) {
+    var open by remember { mutableStateOf(false) }
     Box {
         Surface(
             color = Pal.layer2,
@@ -212,6 +213,18 @@ private fun MoreMenu(ui: InfiniteUi, controller: InfiniteController, onReloadUi:
                     }
                 },
                 onClick = { open = false; onHide() },
+            )
+            DropdownMenuItem(
+                text = {
+                    Column {
+                        Text("Reset limit · รีเซ็ตลิมิต", color = Pal.text, fontSize = 13.sp)
+                        Text("ล้างสถานะฟรีลิมิตในเครื่องแล้วโหลดหน้าใหม่ (ต้องเปลี่ยน IP จริงถ้าเซิร์ฟเวอร์ยังบล็อก)", color = Pal.muted, fontSize = 10.sp)
+                    }
+                },
+                onClick = {
+                    open = false
+                    onResetLimit()
+                },
             )
             DropdownMenuItem(
                 text = { Text(if (ui.showAllModes) "Hide advanced modes" else "All modes", color = Pal.text, fontSize = 13.sp) },

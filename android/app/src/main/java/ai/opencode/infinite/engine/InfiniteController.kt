@@ -293,10 +293,11 @@ class InfiniteController(private val display: android.content.SharedPreferences)
                         currentIp = ipOf(checked) ?: it.currentIp,
                         statusMessage = result?.optString("message").takeUnless { m -> m.isNullOrEmpty() }
                             ?: checked?.optString("message").orEmpty(),
-                        // The composer is replaced while a stored free limit holds. Reloading after a
-                        // manual rotation drops that in-memory state even when the key was already
-                        // cleared, which is what left the chat untypable after Change IP.
-                        rotation = if (ok) it.rotation + 1 else it.rotation,
+                        // A manual rotation drops that in-memory state even when the key was already
+                        // cleared, which is what left the chat untypable after Change IP. Reload when
+                        // the engine reports it rotated even if the follow-up connectivity probe is
+                        // inconclusive (just changed the exit IP -> the new one may still be warming up).
+                        rotation = if (ok || result?.optBoolean("ok") == true) it.rotation + 1 else it.rotation,
                     )
                 }
             } catch (e: Exception) {

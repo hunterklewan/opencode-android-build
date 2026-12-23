@@ -279,6 +279,11 @@ jobs:
 
           ---
 
+          ## tools.11.70
+          - เมนู Options → **Reset limit · รีเซ็ตลิมิต**: ล้างสถานะฟรีลิมิตในเครื่องทั้งหมด (รวมค่าที่หมดอายุหรือรูปแบบผิด) แล้วโหลดหน้าใหม่ทันที
+          - กด Change IP แล้วจะโหลดหน้าใหม่ทันทีเมื่อเปลี่ยน IP สำเร็จ แม้การตรวจ connectivity ชั่วคราวจะยังไม่ผ่าน
+          - การโหลดหน้าใหม่ล้างคีย์ `free-limit` ทุก prefix ที่ค้างอยู่ ไม่ค้างที่การ์ด "Free limit reached" อีก (ถ้าเซิร์ฟเวอร์ยังบล็อกอยู่ ต้องเปลี่ยน IP/เส้นทางใหม่จริง)
+
           ## tools.11.69
           - ปุ่ม « แถบ ที่ขอบซ้ายมองเห็นชัดขึ้น แตะเพื่อเปิดแถบควบคุมคืนหลังซ่อน
           - Live Browser เปิด WebGL2 ใน Chromium headless (เอา `--disable-gpu` ออก เพิ่ม `--enable-webgl --ignore-gpu-blocklist --enable-unsafe-swiftshader`) แสดงโมเดล 3D ได้
@@ -479,7 +484,7 @@ jobs:
           EOF
           apk_url="https://github.com/$GITHUB_REPOSITORY/releases/download/tools-$GITHUB_RUN_ID/OpenCode-Infinite-Tools-arm64.apk"
           sed -i "s|@APK_URL@|$apk_url|g" "$notes"
-          gh release create "tools-$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest --title "OpenCode Infinite tools.11.69 · Live Browser and WebGL2" --notes-file "$notes" OpenCode-Infinite-Tools-arm64.apk OpenCode-Infinite-Tools-arm64.apk.sha256
+          gh release create "tools-$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest --title "OpenCode Infinite tools.11.70 · Reset limit button and Change IP reload" --notes-file "$notes" OpenCode-Infinite-Tools-arm64.apk OpenCode-Infinite-Tools-arm64.apk.sha256
   blender:
     if: inputs.blender
     runs-on: ubuntu-latest
