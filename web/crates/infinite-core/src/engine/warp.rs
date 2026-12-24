@@ -637,13 +637,15 @@ pub(super) async fn warp_direct_start(
                     if super::is_cancelled(cancel_at) || first_err == "Stopped." {
                         return Err("Stopped.".into());
                     }
-                    if let Ok(backup) = register_warp_profile().await {
+                    if !registration_blocked()
+                        && let Ok(backup) = register_warp_profile().await
+                    {
                         if super::is_cancelled(cancel_at) {
                             return Err("Stopped.".into());
                         }
                         let backup = seed_endpoint(backup, preferred_ep.as_deref());
                         if let Ok(found) = try_profile_endpoints(
-                            &exe, &conf_f, &log_f, &state_f, port, &backup, None, cancel_at,
+                            &exe, &conf_f, &log_f, &state_f, port, &backup, Some(4), cancel_at,
                         )
                         .await
                         {
@@ -687,6 +689,11 @@ pub(super) async fn warp_direct_start(
             Some(p) => p,
             None => seed_endpoint(register_warp_profile().await?, preferred_ep.as_deref()),
         };
+        let first_limit = if registration_blocked() {
+            Some(3)
+        } else {
+            Some(5)
+        };
         return match try_profile_endpoints(
             &exe,
             &conf_f,
@@ -694,7 +701,7 @@ pub(super) async fn warp_direct_start(
             &state_f,
             port,
             &profile,
-            Some(5),
+            first_limit,
             cancel_at,
         )
         .await
@@ -704,10 +711,12 @@ pub(super) async fn warp_direct_start(
                 if super::is_cancelled(cancel_at) || first_err == "Stopped." {
                     return Err("Stopped.".into());
                 }
-                if let Ok(fresh) = register_warp_profile().await {
+                if !registration_blocked()
+                    && let Ok(fresh) = register_warp_profile().await
+                {
                     let fresh = seed_endpoint(fresh, preferred_ep.as_deref());
                     if let Ok(found) = try_profile_endpoints(
-                        &exe, &conf_f, &log_f, &state_f, port, &fresh, None, cancel_at,
+                        &exe, &conf_f, &log_f, &state_f, port, &fresh, Some(4), cancel_at,
                     )
                     .await
                     {
@@ -715,9 +724,10 @@ pub(super) async fn warp_direct_start(
                     }
                 }
                 if used_cached
+                    && !registration_blocked()
                     && !super::is_cancelled(cancel_at)
                     && let Ok(found) = try_profile_endpoints(
-                        &exe, &conf_f, &log_f, &state_f, port, &profile, None, cancel_at,
+                        &exe, &conf_f, &log_f, &state_f, port, &profile, Some(4), cancel_at,
                     )
                     .await
                 {
@@ -728,11 +738,52 @@ pub(super) async fn warp_direct_start(
         };
     }
 
-    warp_direct_stop().await;
+    let prev_profile = read_cached_profile(&state_f);
     if force_new {
-        let _ = std::fs::remove_file(&state_f);
+        // Register BEFORE dropping active tunnels, stopping wireproxy, or replacing
+        // warp-direct.json: an HTTP 429 or outage on /reg keeps the live tunnel serving
+        // instead of failing the gate with 502 Bad Gateway for the entire cooldown.
+        let fresh = register_warp_profile().await?;
+        if super::is_cancelled(cancel_at) {
+            return Err("Stopped.".into());
+        }
+        drop_gate_tunnels();
+        warp_direct_stop().await;
+        return match try_profile_endpoints(
+            &exe, &conf_f, &log_f, &state_f, port, &fresh, None, cancel_at,
+        )
+        .await
+        {
+            Ok(found) => {
+                write_state_profile(&state_f, &fresh);
+                Ok(found)
+            }
+            Err(first_err) => {
+                if super::is_cancelled(cancel_at) || first_err == "Stopped." {
+                    return Err("Stopped.".into());
+                }
+                if let Some(prev) = prev_profile
+                    && !super::is_cancelled(cancel_at)
+                    && try_profile_endpoints(
+                        &exe, &conf_f, &log_f, &state_f, port, &prev, None, cancel_at,
+                    )
+                    .await
+                    .is_ok()
+                {
+                    if let Ok(mut g) = st().lock() {
+                        g.warp_tunnel = true;
+                    }
+                    return Err(format!(
+                        "Could not get a new WARP address ({first_err}). The previous WARP connection is still on."
+                    ));
+                }
+                Err(first_err)
+            }
+        };
     }
-    let profile = match read_cached_profile(&state_f) {
+
+    warp_direct_stop().await;
+    let profile = match prev_profile {
         Some(p) => p,
         None => {
             let p = register_warp_profile().await?;
@@ -904,12 +955,14 @@ async fn connect_builtin(force_new: bool, cancel_at: Option<u64>) -> (Value, Opt
     if super::is_cancelled(cancel_at) {
         return (serde_json::json!({ "ok": false, "stopped": true, "message": "Stopped." }), None);
     }
-    if force_new && !warp_stable() {
-        drop_gate_tunnels();
-    }
     let found = match warp_direct_start(WARP_DIRECT_PORT, force_new, cancel_at).await {
         Ok(f) => f,
         Err(e) => {
+            if !super::local_listening(WARP_DIRECT_PORT)
+                && let Ok(mut g) = st().lock()
+            {
+                g.warp_tunnel = false;
+            }
             let stopped = e == "Stopped." || super::is_cancelled(cancel_at);
             return (
                 serde_json::json!({ "ok": false, "stopped": stopped, "message": e }),
@@ -952,7 +1005,7 @@ async fn connect_builtin(force_new: bool, cancel_at: Option<u64>) -> (Value, Opt
 
 /// The Cloudflare app failed (no registration, it will not run as a proxy on 40000, or it does not
 /// answer). Under "Automatic" the bundled tunnel takes over instead of WARP failing outright.
-async fn client_failed(res: Value) -> (Value, Option<String>) {
+async fn client_failed(res: Value, cancel_at: Option<u64>) -> (Value, Option<String>) {
     if warp_engine() == "client" || !warp_tunnel_path().exists() {
         return (res, None);
     }
@@ -961,7 +1014,9 @@ async fn client_failed(res: Value) -> (Value, Option<String>) {
         g.warp_client_failed = true;
     }
     run_warp(&["disconnect"]).await;
-    connect_builtin(false, None).await
+    // The Stop token goes through: the fallback is a registration plus up to twelve endpoint
+    // attempts, and a Stop pressed while the Cloudflare app was failing used to be ignored.
+    connect_builtin(false, cancel_at).await
 }
 
 /// The trace says the request went through WARP: `warp=on`, `warp=plus` (WARP+), anything but `off`.
@@ -1035,9 +1090,11 @@ async fn connect_warp_cancellable(cancel_at: Option<u64>) -> (Value, Option<Stri
             return client_failed(serde_json::json!({
                 "ok": false,
                 "message": "Cloudflare is refusing new WARP registrations from this network right now (HTTP 429). The built-in tunnel or another mode takes over; try Change IP again later."
-            })).await;
+            }), cancel_at).await;
         }
-        for wait_ms in [0u64, 2000, 4000, 8000, 12000, 16000] {
+        // Two attempts, ten seconds apart, then the bundled tunnel or the next engine mode takes
+        // over. (Six fresh keys in 42 seconds is what burned a machine into a permanent 429.)
+        for wait_ms in [0u64, 10_000] {
             if wait_ms > 0
                 && super::cancellable_sleep(Duration::from_millis(wait_ms), cancel_at).await
             {
@@ -1055,14 +1112,14 @@ async fn connect_warp_cancellable(cancel_at: Option<u64>) -> (Value, Option<Stri
         }
     }
     if !reg_ok {
-        return client_failed(serde_json::json!({ "ok": false, "message": "Could not create a WARP registration (Cloudflare is refusing new ones for now)." })).await;
+        return client_failed(serde_json::json!({ "ok": false, "message": "Could not create a WARP registration (Cloudflare is refusing new ones for now)." }), cancel_at).await;
     }
     remember_client_mode().await;
     run_warp(&["mode", "proxy"]).await;
     let port_s = WARP_PORT.to_string();
     run_warp(&["proxy", "port", &port_s]).await;
     if !run_warp(&["connect"]).await.0 {
-        return client_failed(serde_json::json!({ "ok": false, "message": "warp-cli connect failed." })).await;
+        return client_failed(serde_json::json!({ "ok": false, "message": "warp-cli connect failed." }), cancel_at).await;
     }
     match wait_warp_proxy(cancel_at).await {
         Some((ip, loc)) => (
@@ -1074,7 +1131,7 @@ async fn connect_warp_cancellable(cancel_at: Option<u64>) -> (Value, Option<Stri
             None,
         ),
         None => {
-            client_failed(serde_json::json!({ "ok": false, "message": "WARP does not answer on 127.0.0.1:40000." })).await
+            client_failed(serde_json::json!({ "ok": false, "message": "WARP does not answer on 127.0.0.1:40000." }), cancel_at).await
         }
     }
 }

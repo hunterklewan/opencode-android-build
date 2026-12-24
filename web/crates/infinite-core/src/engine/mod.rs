@@ -84,10 +84,12 @@ const MODES: [&str; 10] = [
     "LANTERN",
     "URNETWORK",
 ];
-const LISTS: [&str; 3] = [
+const LISTS: [&str; 5] = [
     "https://api.proxyscrape.com/v4/free-proxy-list/get?request=display_proxies&protocol=http&proxy_format=protocolipport&format=text",
     "https://raw.githubusercontent.com/TheSpeedX/PROXY-List/master/http.txt",
     "https://raw.githubusercontent.com/monosans/proxy-list/main/proxies/http.txt",
+    "https://raw.githubusercontent.com/proxifly/free-proxy-list/main/proxies/protocols/https/data.txt",
+    "https://raw.githubusercontent.com/vakhov/fresh-proxy-list/master/https.txt",
 ];
 
 #[derive(Clone, Default)]
@@ -572,15 +574,53 @@ pub fn upstream_url() -> Option<String> {
     }
 }
 
+static EGRESS_EPOCH_SEQ: AtomicU64 = AtomicU64::new(0);
+
+/// Token file bumped every time the egress changes; anything caching an address (the gate, a
+/// dashboard, the resume path) watches it instead of guessing from the mode alone.
+fn egress_epoch_path() -> Option<PathBuf> {
+    if let Some(p) = std::env::var_os("OPENCODE_EGRESS_EPOCH_FILE").filter(|v| !v.is_empty()) {
+        return Some(PathBuf::from(p));
+    }
+    if cfg!(test) {
+        return None;
+    }
+    Some(user_data_dir().join("opencode-infinite").join("egress-epoch"))
+}
+
+pub(self) fn write_egress_epoch(path: &Path) {
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    let seq = EGRESS_EPOCH_SEQ.fetch_add(1, Ordering::Relaxed) + 1;
+    let ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis())
+        .unwrap_or(0);
+    let _ = std::fs::write(path, format!("{seq}-{ms}"));
+}
+
+pub(crate) fn bump_egress_epoch() {
+    let Some(path) = egress_epoch_path() else {
+        return;
+    };
+    write_egress_epoch(&path);
+}
+
 pub(self) fn remember_result(res: Value) -> Value {
     let mode = load_saved().mode;
     if res["ok"].as_bool() == Some(true)
         && let Some(ip) = res["ip"].as_str().filter(|s| !s.is_empty())
     {
         let prev = st().lock().ok().and_then(|g| g.known.get(&mode).cloned());
+        // Moving off an address is not evidence that it is spent, and this wraps every connect path:
+        // Warp, Tor, Psiphon, Lantern, Urnetwork, the proxy lists and every reconnect. Burning the
+        // address it left filled `burned` (200 entries, forgotten only 24 h after the first one) with
+        // healthy exits until rotation could no longer accept any of them and Auto answered "no
+        // working IP" with a fine connection.
         if prev.as_deref() != Some(ip) {
-            burn_ip(prev.as_deref());
             drop_gate_tunnels();
+            bump_egress_epoch();
         }
         if let Ok(mut g) = st().lock() {
             g.known.insert(mode, ip.to_string());
@@ -670,21 +710,101 @@ pub fn parse_socks(token: String) -> Result<Value, String> {
     Ok(Value::Object(obj))
 }
 
-/// Port of `fetchList` (`infinite.ts:310`).
+fn ip_is_public(ip: std::net::IpAddr) -> bool {
+    match ip {
+        std::net::IpAddr::V4(v4) => ipv4_is_public(v4),
+        std::net::IpAddr::V6(v6) => ipv6_is_public(v6),
+    }
+}
+
+fn ipv4_is_public(ip: std::net::Ipv4Addr) -> bool {
+    let o = ip.octets();
+    !(o[0] == 0
+        || o[0] == 10
+        || o[0] == 127
+        || (o[0] == 100 && (o[1] & 0xc0) == 64)
+        || (o[0] == 169 && o[1] == 254)
+        || (o[0] == 172 && (16..=31).contains(&o[1]))
+        || (o[0] == 192 && o[1] == 0 && o[2] == 0)
+        || (o[0] == 192 && o[1] == 0 && o[2] == 2)
+        || (o[0] == 192 && o[1] == 168)
+        || (o[0] == 198 && (o[1] == 18 || o[1] == 19))
+        || (o[0] == 198 && o[1] == 51 && o[2] == 100)
+        || (o[0] == 203 && o[1] == 0 && o[2] == 113)
+        || o[0] >= 224
+        || ip.is_broadcast()
+        || ip.is_documentation())
+}
+
+fn ipv6_is_public(ip: std::net::Ipv6Addr) -> bool {
+    if let Some(v4) = ip.to_ipv4_mapped() {
+        return ipv4_is_public(v4);
+    }
+    let seg = ip.segments();
+    if seg[0] == 0x0064 && seg[1] == 0xff9b {
+        let v4 = std::net::Ipv4Addr::new(
+            (seg[6] >> 8) as u8,
+            seg[6] as u8,
+            (seg[7] >> 8) as u8,
+            seg[7] as u8,
+        );
+        return ipv4_is_public(v4);
+    }
+    !(ip.is_unspecified()
+        || ip.is_loopback()
+        || (seg[0] & 0xfe00) == 0xfc00
+        || (seg[0] & 0xffc0) == 0xfe80
+        || (seg[0] & 0xff00) == 0xff00
+        || (seg[0] == 0x2001 && seg[1] == 0x0db8))
+}
+
+/// Port of `fetchList` (`infinite.ts:310`). Only public http(s) targets are allowed: the control
+/// API is loopback-only, so an unguarded fetch would let any local caller read internal services
+/// or cloud metadata through the sidecar. DNS is resolved once and pinned to the checked address
+/// so a rebinding answer cannot bypass the check between validation and connect.
 pub async fn fetch_list(url_str: String) -> Result<Value, String> {
     let t = url_str.trim();
-    if (!t.to_ascii_lowercase().starts_with("http://")
-        && !t.to_ascii_lowercase().starts_with("https://"))
-        || url::Url::parse(t).is_err()
-    {
+    let parsed = match url::Url::parse(t) {
+        Ok(u) if matches!(u.scheme(), "http" | "https") => u,
+        _ => return Ok(serde_json::json!({ "ok": false, "text": "" })),
+    };
+    if !parsed.username().is_empty() || parsed.password().is_some() {
         return Ok(serde_json::json!({ "ok": false, "text": "" }));
     }
-    let client = reqwest::Client::builder()
+    let Some(host) = parsed.host_str().map(ToOwned::to_owned) else {
+        return Ok(serde_json::json!({ "ok": false, "text": "" }));
+    };
+    let port = parsed
+        .port_or_known_default()
+        .unwrap_or(if parsed.scheme() == "https" { 443 } else { 80 });
+    let literal_ip = host.parse::<std::net::IpAddr>().ok();
+    let pinned: Vec<std::net::SocketAddr> = if let Some(ip) = literal_ip {
+        vec![std::net::SocketAddr::new(ip, port)]
+    } else {
+        match tokio::net::lookup_host((host.as_str(), port)).await {
+            Ok(addrs) => addrs.collect(),
+            Err(_) => return Ok(serde_json::json!({ "ok": false, "text": "" })),
+        }
+    };
+    if pinned.is_empty() || !pinned.iter().all(|a| ip_is_public(a.ip())) {
+        return Ok(serde_json::json!({ "ok": false, "text": "" }));
+    }
+    let mut builder = reqwest::Client::builder()
         .timeout(Duration::from_secs(10))
-        .build()
-        .map_err(|e| e.to_string())?;
-    let text = match client.get(t).send().await {
-        Ok(r) if r.status().is_success() => r.text().await.unwrap_or_default(),
+        .redirect(reqwest::redirect::Policy::none());
+    if literal_ip.is_none() {
+        for addr in &pinned {
+            builder = builder.resolve(&host, *addr);
+        }
+    }
+    let client = builder.build().map_err(|e| e.to_string())?;
+    let text = match client.get(parsed).send().await {
+        Ok(r) if r.status().is_success() => {
+            if r.content_length().is_some_and(|n| n > 2_000_000) {
+                return Ok(serde_json::json!({ "ok": false, "text": "" }));
+            }
+            r.text().await.unwrap_or_default()
+        }
         _ => String::new(),
     };
     if !text.is_empty() && text.len() <= 2_000_000 {
@@ -1628,9 +1748,28 @@ pub async fn check_ip() -> Result<Value, String> {
         return Ok(serde_json::json!({ "ok": false, "message": "connecting…" }));
     }
     let ip = net::exit_ip(url.as_deref(), "10", 20_000).await;
+    // A tunnel that is up keeps its own rule: a health check never reconfigures it. WARP was the
+    // one that did not — it reconnected from here whenever the probe failed, which hands out a new
+    // address and breaks a session that was counting on the old one, every 15 s if flaky.
+    let warp_down = st()
+        .lock()
+        .map(|g| {
+            let port = if g.warp_tunnel { WARP_DIRECT_PORT } else { WARP_PORT };
+            !local_listening(port)
+        })
+        .unwrap_or(false);
+    // With the tunnel still up, a failed probe is retried before it is reported as "not
+    // connected": roaming between access points drops one curl, and a red bar sends the person to
+    // Fix connection for a tunnel that never went down.
+    let ip = if ip.is_none() && !warp_down && mode == "WARP" {
+        net::exit_ip(url.as_deref(), "10", 8_000).await
+    } else {
+        ip
+    };
     let active_rotation = is_rotating() || st().lock().ok().is_some_and(|g| g.locked);
     if ip.is_none()
         && mode == "WARP"
+        && warp_down
         && !active_rotation
         && let Ok(epoch_val) = lock(None, None)
         && let Some(epoch) = epoch_val.as_f64()
@@ -2347,7 +2486,10 @@ pub(crate) fn limit_session_event(event: Option<&Value>) -> Result<Value, String
         return Ok(js::undefined());
     };
     let t = ev["type"].as_str().unwrap_or("");
-    if t != "session.step.failed" && t != "session.error" {
+    // `session.execution.failed` is the failure of the whole drain. A failure that happens before
+    // any step exists — a compaction that cannot run, the model refused before the first token —
+    // only ever produces this one, and it carries the same shape (`sessionID` plus `error.type`).
+    if t != "session.step.failed" && t != "session.execution.failed" && t != "session.error" {
         return Ok(js::undefined());
     }
     let body = if ev.get("data").is_some_and(|v| !v.is_null()) {
@@ -2713,6 +2855,33 @@ mod tests {
                 .is_empty()
         );
         unlock_epoch(taken).unwrap();
+    }
+
+    #[test]
+    fn a_limit_that_fails_the_drain_is_still_a_limit() {
+        // A failure that happens before a step exists (a compaction that cannot run) only produces
+        // session.execution.failed. Auto-rotate has to see it too, or that chat never rotates while
+        // a fresh one, whose limit lands inside a step, rotates fine.
+        let drain = r#"data: {"type":"session.execution.failed","data":{"sessionID":"ses_drain_limit","error":{"type":"provider.free-limit","message":"Free usage limit reached."}}}"#;
+        assert_eq!(limit_session(drain.into()).unwrap(), "ses_drain_limit");
+        let other = r#"data: {"type":"session.execution.failed","data":{"sessionID":"ses_drain_limit","error":{"type":"provider.transport","message":"x"}}}"#;
+        assert_eq!(
+            limit_session(other.into()).unwrap(),
+            crate::js_shim::undefined()
+        );
+    }
+
+    #[test]
+    fn egress_epoch_bumps_write_distinct_tokens() {
+        let dir = std::env::temp_dir().join(format!("opencode-egress-epoch-test-{}", std::process::id()));
+        let file = dir.join("egress-epoch");
+        let _ = std::fs::remove_dir_all(&dir);
+        super::write_egress_epoch(&file);
+        let first = std::fs::read_to_string(&file).unwrap();
+        super::write_egress_epoch(&file);
+        let second = std::fs::read_to_string(&file).unwrap();
+        assert_ne!(first, second);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

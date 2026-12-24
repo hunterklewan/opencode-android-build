@@ -279,6 +279,18 @@ jobs:
 
           ---
 
+          ## tools.11.73
+          - Backport recovery/route engine updates from GitLab upstream `plugin-v0.5.0` (`6cee8cb9`): IP เปลี่ยนแล้วไม่ burn IP เดิมทิ้งอีกต่อไป (เดิม burned list เต็มด้วย IP ที่ยังใช้ได้ จน Auto หา IP ไม่เจอ) + เขียน egress-epoch token
+          - เพิ่มแหล่ง proxy: proxifly + vakhov (รายการ HTTP) และ Geonode fresh list (JSON) ต่อเข้ากับ pool เดิม + probe หลายเป้าหมาย (opencode.ai, Cloudflare trace, 1.1.1.1 trace) ให้ proxy ที่ยังใช้ได้ผ่านง่ายขึ้น
+          - WARP: ขอ registration ใหม่ก่อนตัด tunnel เดิม (ทั้งโหมด stable/non-stable) จึงไม่หลุดเป็น 502 ตอน 429; เคารพ cooldown 429 ของ registration ทุกจุด; ลด retry warp-cli จาก 6 ครั้ง/42 วิ เป็น 2 ครั้ง/10 วิ; ไม่ปิด tunnel ที่ยังฟังอยู่; ส่ง cancel token ตอน fallback
+          - ตรวจจับ free limit จาก `session.execution.failed` ด้วย (เคส compaction fail ก่อนมี step) → Auto หมุน IP ได้
+          - `check_ip`: ไม่ reconnect WARP มั่วขณะ tunnel ยังขึ้นอยู่ และลอง probe ซ้ำ 8 วิ ก่อนรายงานว่าหลุด
+          - Gate อ่าน CONNECT/request head จนครบ `\r\n\r\n` (แก้ headers หลาย segment ทำ Proxy-Authorization หาย/ข้อมูลปน)
+          - `clean_trailing_retries`: รอ session idle ก่อน revert และ retry เมื่อเจอ HTTP 409
+          - Watchdog หลัง rotate: เช็คทุก 5 วิในช่วง 60 วิแรก และหมุนทันทีถ้า probe ล้มครั้งเดียว (ปกติ 15 วิ / 2 ครั้ง)
+          - `fetch_list` ปิดช่อง SSRF: อนุญาตเฉพาะ public HTTP(S), pin DNS, ไม่ตาม redirect
+          - หมายเหตุ: ฟีเจอร์ desktop-only ของ upstream (failClosed, chainProxiesViaWarp, telemetry) ไม่ได้พอร์ตเข้า Android
+
           ## tools.11.72
           - Backport engine fixes from GitLab upstream `plugin-v0.4.0` / `v2.67.x` maintenance: limit-hit session no longer blocks its own rotation, stale rotation wait/status messages are cleared on cancel/NONE/auto-off/mode switch, and rotation attempt count keeps climbing across retries in Rotate forever mode (fixed budget still restarts its own 1..N).
           - Goal-loop resume synthetics ("Continue working toward the active goal.") are treated as resume markers when cleaning limit-failed goal turns.
@@ -494,7 +506,7 @@ jobs:
           EOF
           apk_url="https://github.com/$GITHUB_REPOSITORY/releases/download/tools-$GITHUB_RUN_ID/OpenCode-Infinite-Tools-arm64.apk"
           sed -i "s|@APK_URL@|$apk_url|g" "$notes"
-          gh release create "tools-$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest --title "OpenCode Infinite tools.11.72 · Upstream plugin-v0.4.0 engine fixes" --notes-file "$notes" OpenCode-Infinite-Tools-arm64.apk OpenCode-Infinite-Tools-arm64.apk.sha256
+          gh release create "tools-$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest --title "OpenCode Infinite tools.11.73 · IP rotation, WARP & proxy engine updates" --notes-file "$notes" OpenCode-Infinite-Tools-arm64.apk OpenCode-Infinite-Tools-arm64.apk.sha256
   blender:
     if: inputs.blender
     runs-on: ubuntu-latest
