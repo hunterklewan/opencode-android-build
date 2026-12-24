@@ -1,69 +1,45 @@
-import json, pathlib, runpy, socket, tempfile, threading
-module=runpy.run_path(str(pathlib.Path(__file__).parents[1]/"app/src/main/assets/vision.py"))
-def call(sid):
-    return module["handle"](dict(id=1,method="tools/call",params=dict(name="browser_status",_meta={"ai.opencode/sessionID":sid})))["result"]
-def serve(listener,sid):
-    for _ in range(2):
-        with listener.accept()[0] as client:
-            assert json.loads(client.recv(4096))["action"]=="browser_status"
-            client.sendall((json.dumps(dict(text=sid))+"\n").encode())
-with tempfile.TemporaryDirectory() as tmp:
-    root=pathlib.Path(tmp)
-    module["browser"].__globals__["root"]=root
-    for sid in ("ses_A","ses_B"):
-        sock=socket.socket(socket.AF_UNIX)
-        name=root.name+sid
-        sock.bind("\0"+name)
-        sock.listen()
-        (root/f"browser-{sid}.socket").write_text(name)
-        threading.Thread(target=serve,args=(sock,sid),daemon=True).start()
-    for sid in ("ses_A","ses_B","ses_B","ses_A"):
-        assert call(sid)["content"][0]["text"]==sid
-    for sid in (None,"ses_C","ses_../A"):
-        assert call(sid)["isError"]
-print("Browser session isolation passed")
+import base64, pathlib, runpy, tempfile
+
+module = runpy.run_path(str(pathlib.Path(__file__).parents[1] / "app/src/main/assets/vision.py"))
+
+def call(name, args=None):
+    q = dict(id=1, method="tools/call", params=dict(
+        name=name,
+        arguments={} if args is None else args,
+        _meta={"ai.opencode/sessionID": "ses_A"},
+    ))
+    return module["handle"](q)["result"]
+
+names = [t["name"] for t in module["handle"](dict(id=1, method="tools/list"))["result"]["tools"]]
+assert names == ["show_image", "show_video", "show_audio"], names
+assert not any(name.startswith("browser_") for name in names)
+
+for stale in ("browser_open", "browser_status", "browser_screenshot", "browser_read"):
+    result = call(stale)
+    assert result.get("isError"), stale
+    assert result["content"][0]["text"] == "Tool disabled or invalid parameters", result
 
 with tempfile.TemporaryDirectory() as tmp:
-    import os
-    root=pathlib.Path(tmp)
-    save=module["cache_shot"]
-    save.__globals__["root"]=root
-    folder=root/"capture-cache"
-    old=save(b"old")
-    os.utime(old,(0,0))
-    keep=folder/"saved.jpg"
-    keep.write_bytes(b"keep")
-    for i in range(25):latest=save(b"x")
-    assert not old.exists() and latest.exists() and len(list(folder.iterdir()))==21
-    for i in range(12):latest=save(bytes(2000000))
-    assert latest.exists() and sum(f.stat().st_size for f in folder.iterdir())<=20*1024*1024
-    assert keep.read_bytes()==b"keep"
-    print("Capture expiry, count, size and preserved files passed")
+    root = pathlib.Path(tmp)
+    png = root / "pixel.png"
+    png.write_bytes(b"\x89PNG\r\n\x1a\n" + b"\x00" * 8)
+    result = call("show_image", {"path": str(png)})
+    assert result["content"][0]["type"] == "image"
+    assert result["content"][0]["mimeType"] == "image/png"
+    assert base64.b64decode(result["content"][0]["data"]) == png.read_bytes()
 
-with tempfile.TemporaryDirectory() as tmp:
-    root=pathlib.Path(tmp)
-    browser=module["browser"]
-    browser.__globals__["root"]=root
-    def listen(key):
-        sock=socket.socket(socket.AF_UNIX)
-        name=root.name+key
-        sock.bind("\0"+name)
-        sock.listen()
-        (root/f"browser-{key}.socket").write_text(name)
-        return sock
-    def bootstrap():
-        with launcher.accept()[0] as client:
-            assert json.loads(client.recv(4096))=={"action":"launch","session":"ses_auto"}
-            client.sendall(b'{"text":"Opening browser"}\n')
-        import time
-        time.sleep(.12)
-        with listen("ses_auto") as target, target.accept()[0] as client:
-            assert json.loads(client.recv(4096))=={"action":"browser_open","url":"https://example.org/"}
-            client.sendall(b'{"text":"Opening page"}\n')
-    with listen("launcher") as launcher:
-        worker=threading.Thread(target=bootstrap,daemon=True)
-        worker.start()
-        assert browser("browser_open",{"url":"https://example.org/"},"ses_auto")[0]["text"]=="Opening page"
-        worker.join(2)
-        assert not worker.is_alive()
-    print("Browser auto launch and delayed session socket passed")
+    bad = root / "not-image.jpg"
+    bad.write_bytes(b"plain text")
+    result = call("show_image", {"path": str(bad)})
+    assert result.get("isError")
+    assert result["content"][0]["text"] == "Expected PNG/JPEG. For screens check Shizuku."
+
+    audio = root / "tone.mp3"
+    audio.write_bytes(b"ID3")
+    result = call("show_audio", {"path": str(audio)})
+    assert result["content"][0]["text"] == "OC_AUDIO: " + str(audio) + "\n"
+
+    result = call("show_audio", {"path": str(png)})
+    assert result.get("isError")
+
+print("Vision tools list, stale browser removal and media checks passed")
