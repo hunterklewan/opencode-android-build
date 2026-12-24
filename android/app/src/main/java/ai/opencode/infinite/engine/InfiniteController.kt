@@ -134,6 +134,14 @@ class InfiniteController(private val display: android.content.SharedPreferences)
                 NativeEngine.requestOrNull("prepareMode")
                 val opts = NativeEngine.requestOrNull("getOptions") ?: JSONObject()
                 val autoRoute = opts.optBoolean("autoRoute")
+                var autoOn = opts.optBoolean("auto", true)
+                // Older builds let a Direct choice save auto=true with no route behind it: the bar
+                // then showed a green Auto-rotate that the watch could never honour. Turn the flag
+                // off honestly; tapping Auto-rotate/AUTO brings the route back.
+                if (mode == "NONE" && !autoRoute && autoOn) {
+                    NativeEngine.requestOrNull("saveOptions", JSONObject().put("auto", false))
+                    autoOn = false
+                }
                 val checked = NativeEngine.requestOrNull("checkIp")
                 val stats = NativeEngine.requestOrNull("tokenStats")
                 val agents = NativeEngine.requestOrNull("agentsMdState")
@@ -150,9 +158,9 @@ class InfiniteController(private val display: android.content.SharedPreferences)
                     it.copy(
                         booted = true,
                         mode = mode,
-                        selected = if (autoRoute) "AUTO" else mode,
+                        selected = if (autoRoute && mode != "NONE") "AUTO" else mode,
                         autoRoute = autoRoute,
-                        autoRotate = opts.optBoolean("auto", true),
+                        autoRotate = autoOn,
                         rotationBudget = opts.optLong("attempts", 20),
                         rotateForever = opts.optBoolean("rotateForever"),
                         options = opts,
@@ -208,7 +216,7 @@ class InfiniteController(private val display: android.content.SharedPreferences)
                         it.copy(
                             mode = actualMode ?: it.mode,
                             autoRoute = auto ?: it.autoRoute,
-                            selected = if (auto == true) "AUTO" else actualMode ?: it.selected,
+                            selected = if (auto == true && (actualMode ?: it.mode) != "NONE") "AUTO" else actualMode ?: it.selected,
                             statusOk = checked.optBoolean("ok"),
                             // An empty IP means the connection is gone; keeping the last address
                             // made the bar claim an exit node that was no longer in use.
@@ -247,6 +255,11 @@ class InfiniteController(private val display: android.content.SharedPreferences)
                 if (ok && choice != "AUTO" && choice != "NONE") {
                     NativeEngine.requestOrNull("setAutoRoute", JSONObject().put("on", false))
                 }
+                if (ok && choice == "NONE") {
+                    // Direct has no IP to rotate. Persist auto=false so the bar never keeps a
+                    // green Auto-rotate dot that the watch cannot honour after a None tap.
+                    NativeEngine.requestOrNull("saveOptions", JSONObject().put("auto", false))
+                }
                 val checked = NativeEngine.requestOrNull("checkIp")
                 val actual = result?.optString("mode").takeUnless { m -> m.isNullOrEmpty() }
                 publish {
@@ -262,6 +275,7 @@ class InfiniteController(private val display: android.content.SharedPreferences)
                             choice == "AUTO" -> true
                             else -> false
                         },
+                        autoRotate = if (ok && choice == "NONE") false else it.autoRotate,
                         statusOk = checked?.optBoolean("ok") ?: false,
                         currentIp = ipOf(checked) ?: it.currentIp,
                         statusMessage = result?.optString("message").takeUnless { m -> m.isNullOrEmpty() }
@@ -370,9 +384,16 @@ class InfiniteController(private val display: android.content.SharedPreferences)
                 NativeEngine.requestOrNull("prepareMode")
                 val result = NativeEngine.requestOrNull("autoConnect")
                 val checked = NativeEngine.requestOrNull("checkIp")
+                val opts = NativeEngine.requestOrNull("getOptions") ?: JSONObject()
+                val autoRoute = opts.optBoolean("autoRoute")
                 publish {
+                    val mode = result?.optString("mode")?.takeUnless { m -> m.isNullOrEmpty() } ?: it.mode
                     it.copy(
-                        mode = result?.optString("mode")?.takeUnless { m -> m.isNullOrEmpty() } ?: it.mode,
+                        mode = mode,
+                        autoRoute = autoRoute,
+                        selected = if (autoRoute && mode != "NONE") "AUTO" else mode,
+                        autoRotate = opts.optBoolean("auto", it.autoRotate),
+                        options = opts,
                         statusOk = checked?.optBoolean("ok") ?: false,
                         currentIp = ipOf(checked) ?: it.currentIp,
                         statusMessage = checked?.optString("message").orEmpty(),
@@ -389,11 +410,16 @@ class InfiniteController(private val display: android.content.SharedPreferences)
     fun toggleAutoRotate() {
         val before = _state.value.autoRotate
         val next = !before
+        val needsRoute = next && _state.value.mode == "NONE"
         publish { it.copy(autoRotate = next) }
         submit {
             val options = JSONObject().put("auto", next)
             if (saveOptions(options) == null) {
                 publish { it.copy(autoRotate = before, error = "The engine did not save the auto-rotate setting.") }
+            } else if (needsRoute) {
+                // Turning auto-rotate on while Direct must reconnect: a green dot with no route
+                // is exactly the state that made users think rotation was running when it was not.
+                selectMode("AUTO")
             }
         }
     }

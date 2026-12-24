@@ -152,7 +152,7 @@ fun InfiniteBar(ui: InfiniteUi, controller: InfiniteController, onReloadUi: () -
         ) {
             BarButton("New session", Modifier.weight(1f), enabled = !ui.busy) { controller.newSession() }
             BarButton("Change IP", Modifier.weight(1f), enabled = !ui.busy) { controller.changeIp() }
-            AutoRotateButton(ui.autoRotate, Modifier.weight(1.2f)) { controller.toggleAutoRotate() }
+            AutoRotateButton(ui, Modifier.weight(1.2f)) { controller.toggleAutoRotate() }
             Spacer(Modifier.width(2.dp))
             MoreMenu(ui, controller, onReloadUi, onResetLimit, onHide)
         }
@@ -363,7 +363,7 @@ private fun BarButton(label: String, modifier: Modifier = Modifier, enabled: Boo
 }
 
 @Composable
-private fun AutoRotateButton(on: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
+private fun AutoRotateButton(ui: InfiniteUi, modifier: Modifier = Modifier, onClick: () -> Unit) {
     Surface(
         color = Pal.layer2,
         shape = RoundedCornerShape(if (WinterBar.current) 16.dp else 6.dp),
@@ -375,17 +375,30 @@ private fun AutoRotateButton(on: Boolean, modifier: Modifier = Modifier, onClick
             horizontalArrangement = Arrangement.Center,
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Box(Modifier.size(7.dp).background(if (on) Pal.success else Pal.faint, CircleShape))
+            val dot = when {
+                !ui.autoRotate -> Pal.faint
+                !rotatingRoute(ui) -> Pal.warning
+                else -> Pal.success
+            }
+            Box(Modifier.size(7.dp).background(dot, CircleShape))
             Spacer(Modifier.width(6.dp))
             Text("Auto-rotate", color = Pal.text, fontSize = 12.sp)
         }
     }
 }
 
+/** True when the current route can actually change the exit IP for Auto rotation. */
+private fun rotatingRoute(ui: InfiniteUi): Boolean =
+    ui.mode != "NONE" && !(ui.selected == "AUTO" && ui.mode == "TOR")
+
+/** Auto-rotate is on but nothing can rotate: never show this as a green success. */
+private fun autoNeedsRoute(ui: InfiniteUi): Boolean = ui.autoRotate && !rotatingRoute(ui)
+
 private fun statusColor(ui: InfiniteUi): Color = when {
     ui.busy -> Pal.warning
-    ui.statusOk == true -> Pal.success
     ui.statusOk == false -> Pal.danger
+    ui.statusOk == true && autoNeedsRoute(ui) -> Pal.warning
+    ui.statusOk == true -> Pal.success
     else -> Pal.warning
 }
 
@@ -400,6 +413,7 @@ private fun StatusLine(ui: InfiniteUi) {
         add(modeText)
         if (ui.currentIp.isNotEmpty()) add(ui.currentIp)
         if (ui.statusMessage.isNotEmpty() && (ui.verboseStatus || ui.busy)) add(ui.statusMessage)
+        if (autoNeedsRoute(ui)) add("ยังไม่มีเส้นทางหมุน IP — แตะ Auto-rotate เพื่อเชื่อมต่อ")
     }.joinToString(" · ")
     Text(
         detail,

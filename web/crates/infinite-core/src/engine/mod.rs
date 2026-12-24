@@ -2260,17 +2260,13 @@ pub fn set_auto_route(on: bool) -> Result<Value, String> {
 
 // Connectivity fallback is separate from the quota recovery order.
 fn connection_order() -> Vec<&'static str> {
+    // Auto must land on a route whose new IP can reset the free limit (see AUTO_ORDER).
+    // TOR and WARP_PLUS rotate but every exit still answered "limit" in live tests, so they
+    // must never be adopted as an Auto route: a green Connected Tor/WARP+ that cannot recover
+    // quota is exactly the misleading state users report.
     let mut routes = vec!["WARP"];
-    let android_dirs = if cfg!(target_os = "android") {
-        crate::host::resource_dirs()
-    } else {
-        Vec::new()
-    };
-    if android_dirs.iter().any(|p| p.join("libtor.so").is_file()) { routes.push("TOR"); }
     if psiphon_installed() { routes.push("PSIPHON"); }
     if lantern_installed() { routes.push("LANTERN"); }
-    // Leave the slowest helper until all other tunnels have failed.
-    if android_dirs.iter().any(|p| p.join("libwarpplus.so").is_file()) { routes.push("WARP_PLUS"); }
     routes
 }
 

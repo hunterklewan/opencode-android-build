@@ -279,6 +279,14 @@ jobs:
 
           ---
 
+          ## tools.11.76
+          - **Auto ไม่รับ TOR/WARP+ เป็นเส้นทาง Auto อีกต่อไป**: ก่อนหน้านี้ถ้า WARP/PSIPHON/LANTERN ต่อไม่ได้ `auto_connect` จะรับ TOR (หรือ WARP+) ทำให้ขึ้นเขียว Connected แต่ทุก exit ยังติด free limit เหมือนเดิม — ตอนนี้ Auto จะลองเฉพาะ WARP → PSIPHON → LANTERN และถ้าไม่มีเส้นทางที่ใช้ได้จะรายงานตรงๆ ว่าไม่มีเส้นทาง (ไม่ฟ้องสำเร็จเท็จ)
+          - **สถานะซื่อตรง**: จุดสถานะ/ป้าย Auto-rotate เป็นสีเหลือง (ไม่ใช่เขียว) เมื่อเปิด Auto-rotate แต่ยังไม่มีเส้นทางหมุน IP (เช่น Direct หรือ TOR ค้างจากค่าเก่า) พร้อมข้อความ `ยังไม่มีเส้นทางหมุน IP — แตะ Auto-rotate เพื่อเชื่อมต่อ`
+          - **เลือก None แล้วปิด Auto-rotate ให้อัตโนมัติ**: การแตะ None จะบันทึก `auto=false` จุด Auto-rotate ดับ ไม่ค้างเขียวเหมือนมีการหมุนอยู่; แตะ Auto-rotate ใหม่จะสลับกลับไปเชื่อมต่อ AUTO ให้เอง
+          - **Fix connection อัปเดตสถานะครบ**: หลัง `autoConnect` ระบบจะอัปเดต selected/autoRoute/options ตามผลจริง (เดิมค้างค่าเก่าทำให้ UI สับสน)
+          - กวาดค่า config เก่าที่ค้าง `mode=NONE + autoRoute=false + auto=true` ตอนเปิดแอป: ปิด `auto` เพื่อไม่ให้แสดงเขียวเท็จ แล้วให้แตะ Auto-rotate/AUTO เพื่อกลับมาหมุน
+          - อัปเดตอัตโนมัติทับ 11.75 ได้ (คีย์เดิม) — หลังอัปเดตแตะ **AUTO** หรือ **Auto-rotate** หนึ่งครั้งเพื่อกลับไปหมุน IP
+
           ## tools.11.75
           - **Live Browser เปิดแผงรีโมทอัตโนมัติเมื่อ AI เรียกใช้ browser**: MCP เขียน trigger เมื่อ AI เรียก `open_live_browser` / `*_navigate` (และ DOM tools) แอปเฝ้าไฟล์แล้วสั่ง `window.ocBrowserTab.autoOpen()` ให้แผงลอยเด้งขึ้นมาทันที ผู้ใช้แตะ/พิมพ์ช่วยเองได้ ถ้าปิดแผงไว้จะไม่เด้งซ้ำจนกว่า AI จะเรียกใหม่
           - **AI ใช้ DOM แทนภาพหน้าจอ**: เพิ่ม `live_browser_read` (อ่านข้อความ/ลิสต์ elements), `live_browser_click` (คลิกตาม id/text/selector), `live_browser_fill` (กรอกช่อง; ปฏิเสธช่องรหัสผ่าน), `live_browser_scroll`, `live_browser_wait` — ไม่ส่ง `frameBase64` ให้โมเดล จึงไม่เปลือง context และ AI ไม่แตะหน้าจอเรา; ภาพ预览มีแค่แผงรีโมทที่ผู้ใช้เห็น
@@ -521,7 +529,7 @@ jobs:
           EOF
           apk_url="https://github.com/$GITHUB_REPOSITORY/releases/download/tools-$GITHUB_RUN_ID/OpenCode-Infinite-Tools-arm64.apk"
           sed -i "s|@APK_URL@|$apk_url|g" "$notes"
-          gh release create "tools-$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest --title "OpenCode Infinite tools.11.75 · Live Browser auto-open + DOM tools" --notes-file "$notes" OpenCode-Infinite-Tools-arm64.apk OpenCode-Infinite-Tools-arm64.apk.sha256
+          gh release create "tools-$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest --title "OpenCode Infinite tools.11.76 · honest auto-rotate status + Auto no longer adopts Tor" --notes-file "$notes" OpenCode-Infinite-Tools-arm64.apk OpenCode-Infinite-Tools-arm64.apk.sha256
   blender:
     if: inputs.blender
     runs-on: ubuntu-latest
