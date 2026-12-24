@@ -2258,7 +2258,7 @@ pub fn set_auto_route(on: bool) -> Result<Value, String> {
     Ok(js::undefined())
 }
 
-// Connectivity fallback is separate from the quota recovery order.
+// Quota recovery order: only routes whose new IP resets the free limit.
 fn connection_order() -> Vec<&'static str> {
     // Auto must land on a route whose new IP can reset the free limit (see AUTO_ORDER).
     // TOR and WARP_PLUS rotate but every exit still answered "limit" in live tests, so they

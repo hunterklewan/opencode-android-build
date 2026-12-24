@@ -409,8 +409,17 @@ class InfiniteController(private val display: android.content.SharedPreferences)
 
     fun toggleAutoRotate() {
         val before = _state.value.autoRotate
+        val modeNone = _state.value.mode == "NONE"
+        if (before && modeNone) {
+            // Auto-rotate is already on but there is no route to rotate: a tap means "connect
+            // one", not "turn me off" — the status line promises a reconnect on this tap.
+            if (_state.value.busy) return
+            publish { it.copy(statusMessage = "Connecting a rotating route…") }
+            selectMode("AUTO")
+            return
+        }
         val next = !before
-        val needsRoute = next && _state.value.mode == "NONE"
+        val needsRoute = next && modeNone
         publish { it.copy(autoRotate = next) }
         submit {
             val options = JSONObject().put("auto", next)
