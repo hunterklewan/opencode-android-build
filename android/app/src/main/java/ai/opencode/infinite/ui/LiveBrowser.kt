@@ -22,7 +22,7 @@ import org.json.JSONObject
  * ($HOME/.gemini/antigravity-app/plugin_data/chrome-devtools-plugin/profile).
  */
 internal object LiveBrowser {
-    const val VERSION = "2.0.0-android-2"
+    const val VERSION = "2.0.0-android-3"
     const val ASSET = "chrome-devtools-plugin"
     const val PROFILE_NOTE = "คุกกี้ แคช และโปรไฟล์เว็บถูกเก็บถาวรในเครื่อง"
 

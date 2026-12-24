@@ -66,6 +66,13 @@ if [ -z "$REAL_CHROME" ]; then
 fi
 [ -z "$CHROME_BIN" ] && CHROME_BIN="$REAL_CHROME"
 
+# Stealth: present a regular Chrome UA matching the real browser major version
+# (drops the HeadlessChrome token) and a Thai locale consistent with TZ=Asia/Bangkok.
+CHROME_MAJOR="$("$REAL_CHROME" --version 2>/dev/null | sed -n 's/[^0-9]*\([0-9][0-9]*\)\..*/\1/p' | head -n 1)"
+[ -n "$CHROME_MAJOR" ] || CHROME_MAJOR=159
+STEALTH_UA="Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${CHROME_MAJOR}.0.0.0 Safari/537.36"
+export TZ="${TZ:-Asia/Bangkok}"
+
 launch_mode() {
     mode_flag="$1"
     "$CHROME_BIN" \
@@ -79,6 +86,13 @@ launch_mode() {
         --no-default-browser-check \
         --disable-background-networking \
         --disable-extensions \
+        --disable-blink-features=AutomationControlled \
+        --user-agent="$STEALTH_UA" \
+        --lang=th-TH \
+        --accept-lang=th-TH,th,en-US,en \
+        --disable-background-timer-throttling \
+        --disable-backgrounding-occluded-windows \
+        --disable-renderer-backgrounding \
         --remote-debugging-address=127.0.0.1 \
         --remote-debugging-port="$CDP_PORT" \
         --remote-allow-origins="http://127.0.0.1:${CDP_PORT},http://localhost:${CDP_PORT}" \

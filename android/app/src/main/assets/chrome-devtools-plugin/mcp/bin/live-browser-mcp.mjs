@@ -368,6 +368,60 @@ async function closePageTarget(targetId) {
   }
 }
 
+// Stealth pre-load: runs before any page script in every navigation on this target.
+const STEALTH_JS = `(() => {
+  const safeDefine = (obj, prop, getter) => {
+    try { Object.defineProperty(obj, prop, { get: getter, configurable: true }); } catch {}
+  };
+  safeDefine(Navigator.prototype, 'webdriver', () => undefined);
+  try {
+    if (!window.chrome) window.chrome = {};
+    if (!window.chrome.runtime) window.chrome.runtime = {};
+  } catch {}
+  const langs = ['th-TH', 'th', 'en-US', 'en'];
+  safeDefine(Navigator.prototype, 'languages', () => langs);
+  safeDefine(Navigator.prototype, 'language', () => 'th-TH');
+  safeDefine(Navigator.prototype, 'platform', () => 'Linux x86_64');
+  const glPatch = (proto) => {
+    if (!proto || !proto.getParameter) return;
+    const orig = proto.getParameter;
+    proto.getParameter = function (param) {
+      if (param === 37445) return 'Google Inc. (Intel)';
+      if (param === 37446) return 'ANGLE (Intel, Intel(R) UHD Graphics 630 (CFL GT2), OpenGL 4.6 (Core Profile) Mesa 24.0.0)';
+      return orig.call(this, param);
+    };
+  };
+  try { glPatch(window.WebGLRenderingContext && WebGLRenderingContext.prototype); } catch {}
+  try { glPatch(window.WebGL2RenderingContext && WebGL2RenderingContext.prototype); } catch {}
+  try {
+    if (navigator.permissions && navigator.permissions.query) {
+      const origQuery = navigator.permissions.query.bind(navigator.permissions);
+      navigator.permissions.query = (params) => {
+        if (params && params.name === 'notifications' && typeof Notification !== 'undefined' && Notification.permission === 'denied') {
+          return Promise.resolve({ state: 'prompt', onchange: null });
+        }
+        return origQuery(params);
+      };
+    }
+  } catch {}
+  try {
+    if (navigator.pdfViewerEnabled === false) {
+      Object.defineProperty(Navigator.prototype, 'pdfViewerEnabled', { get: () => true, configurable: true });
+    }
+  } catch {}
+})();`;
+
+async function installStealth(cdp) {
+  if (cdp.__stealthInstalled) return;
+  cdp.__stealthInstalled = true;
+  try {
+    await cdp.send('Page.addScriptToEvaluateOnNewDocument', { source: STEALTH_JS, runImmediately: true });
+  } catch {
+    try { await cdp.send('Page.addScriptToEvaluateOnNewDocument', { source: STEALTH_JS }); } catch {}
+  }
+  try { await cdp.send('Runtime.evaluate', { expression: STEALTH_JS, awaitPromise: false }); } catch {}
+}
+
 async function getCdpForTarget(requestedTargetId) {
   let pages = await listPageTargets();
   if (pages.length === 0) {
@@ -390,6 +444,7 @@ async function getCdpForTarget(requestedTargetId) {
   await cdp.connect();
   activeCdp = cdp;
   try { await cdp.send('Page.enable'); } catch {}
+  await installStealth(cdp);
   return { cdp, target, pages };
 }
 
@@ -556,10 +611,17 @@ async function handleNavigate(args = {}) {
   const action = String(args.action || 'goto');
   if (action === 'new_tab') {
     const dest = args.url ? normalizeUrl(args.url) : 'about:blank';
-    const created = await createPageTarget(dest);
+    const created = await createPageTarget('about:blank');
     activeTargetId = created.id;
     if (activeCdp) activeCdp.close();
-    await delay(300);
+    // Connect and install stealth before navigating the new tab to its destination.
+    const { cdp } = await getCdpForTarget(created.id);
+    if (dest && dest !== 'about:blank') {
+      await cdp.send('Page.navigate', { url: dest });
+      await delay(500);
+    } else {
+      await delay(150);
+    }
   } else if (action === 'close_tab') {
     const targetToClose = args.targetId || activeTargetId;
     if (targetToClose) {
