@@ -1,8 +1,16 @@
 # Infinite Tools สำหรับ Android
 
-tools.11.69 ปุ่ม « แถบ ที่ขอบซ้ายชัดเจนขึ้นสำหรับเปิดแถบควบคุมคืนหลังจากซ่อน และเปิด WebGL2/SwiftShader ใน Chromium headless ของ Live Browser เพื่อแสดงโมเดล 3D (อัปเดตปลั๊กเป็น 2.0.0-android-2)
+**สถานะล่าสุด (2026-12-24): `tools.11.75`** — ดูรายละเอียดงานส่งต่อ/build/ข้อควรรู้ทั้งหมดที่ [`docs/HANDOFF.md`](docs/HANDOFF.md)
 
-tools.11.68 เปลี่ยนชื่อป้ายเบราว์เซอร์เป็น Live Browser ทั้งแท็บ หน้าต่างลอย และหัวแผง
+- [⬇ ดาวน์โหลด APK ล่าสุด (tools.11.75)](https://github.com/hunterklewan/opencode-android-build/releases/download/tools-51499560651/OpenCode-Infinite-Tools-arm64.apk) — sha256 `4f1fe79379da456ea403048a7eb52de43e6325fe069c9a8acee16f7fcc8444ec`
+
+tools.11.75 Live Browser เปิดแผงรีโมทอัตโนมัติเมื่อ AI ใช้เบราว์เซอร์, AI ใช้ DOM (`live_browser_read/click/fill/scroll/wait`) โดยไม่ส่งภาพหน้าจอ/ไม่กิน context, ลบ tools `browser_*` เก่าที่ค้างออกจาก `vision.py`, ปิด `chrome-devtools` MCP อัตโนมัติเมื่อไม่มี `npx` และ bump `LiveBrowser.VERSION=2.0.0-android-4`
+
+tools.11.74 Live Browser stealth ใน APK: UA ปกติ, ภาษาไทย/timezone, ปิด AutomationControlled, ฉีดสคริปต์ซ่อน webdriver/ตั้ง WebGL เป็น Intel (ผ่าน Sannysoft; ไม่การันตี Turnstile/hCaptcha/DataDome)
+
+tools.11.73 Backport engine IP rotation/WARP fixes จาก upstream `plugin-v0.5.0`: ไม่ burn IP เดิม, เพิ่ม proxy lists/multi-probe, WARP 429 guards, watchdog หลัง rotate 5s/60s
+
+tools.11.69 ปุ่ม « แถบ ที่ขอบซ้ายชัดเจนขึ้นสำหรับเปิดแถบควบคุมคืนหลังจากซ่อน และเปิด WebGL2/SwiftShader ใน Chromium headless ของ Live Browser เพื่อแสดงโมเดล 3D (อัปเดตปลั๊กเป็น 2.0.0-android-2)
 
 tools.11.68 เปลี่ยนชื่อป้ายเบราว์เซอร์เป็น Live Browser ทั้งแท็บ หน้าต่างลอย และหัวแผง
 

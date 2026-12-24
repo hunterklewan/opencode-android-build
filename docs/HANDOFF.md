@@ -1,0 +1,135 @@
+# OpenCode Infinite Android — Handoff / สถานะล่าสุด
+
+อัปเดต: 2026-12-24 (Asia/Bangkok)
+
+## สรุปสั้น
+
+- โปรเจกต์หลัก: `/storage/emulated/0/Documents/Codex/opencode-android-build` (branch `main`)
+- โค้ด 11.75 ล่าสุด: `55cc86bd` — แก้เทสต์ `vision.py` หลังลบ tools เก่า (commit เอกสาร handoff ตามหลัง)
+- Release ล่าสุด: **`tools-51499560651` = tools.11.75**
+  - Release id: `495571573`
+  - Workflow run: `51499560651` (success)
+  - APK: `OpenCode-Infinite-Tools-arm64.apk` — 187,872,707 bytes
+  - SHA-256: `4f1fe79379da456ea403048a7eb52de43e6325fe069c9a8acee16f7fcc8444ec`
+  - URL: https://github.com/hunterklewan/opencode-android-build/releases/download/tools-51499560651/OpenCode-Infinite-Tools-arm64.apk
+  - `versionCode=2640103`, `versionName=2.64.0-android.17-tools.11.75`
+  - `LiveBrowser.VERSION=2.0.0-android-4`
+- บนเครื่องผู้ใช้ ณ ตรวจล่าสุด (ก่อนส่ง 11.75): ยังเป็น **tools.11.72 (`versionCode=2640100`)** — ไฟล์ 11.74/11.75 ต้องกดติดตั้งทับเอง (ยังไม่มีการยืนยันว่าติดตั้ง 11.75 แล้ว)
+- ลายเซ็น APK: `cc2614511732ff9b464e75b90459bbd539eaaefdfc9f848e9d2e63a101506f79` (คีย์เดิม ติดตั้งทับได้ ไม่ต้องถอน; ข้อมูล/automation ยังอยู่)
+- Release ที่ต้องเก็บไว้ตลอด: `tools-51499560651` และ `blender-runtime` (release id `485125608`) — ลบ release/tag/artifact เก่าของ `tools-*` แล้วเหลือชุดล่าสุดชุดเดียว
+- Artifacts ที่เหลือของ run 51499560651: `OpenCode-Infinite-Tools-arm64` (`17732593599`), `tor-check-arm64` (`17732038282`)
+
+## วิธีทำงาน (สำคัญ)
+
+1. **แก้โค้ดในเครื่อง** ที่ `/storage/emulated/0/Documents/Codex/opencode-android-build`
+2. bump `android/version.properties` (`versionCode` + `versionName`) ทุกครั้งที่จะปล่อย APK
+3. ถ้าแก้ไฟล์ใน `android/app/src/main/assets/chrome-devtools-plugin/` ต้อง bump `LiveBrowser.VERSION` ใน `LiveBrowser.kt` ด้วย เพื่อให้แอปคัดลอก plugin ใหม่ทับของเดิมเมื่อเปิดแอป
+4. ตรวจ syntax/test ในเครื่องเท่าที่ทำได้ (ดูหัวข้อ Tests)
+5. commit แล้ว push `main` ขึ้น GitHub (รายละเอียดด้านล่าง — ห้ามพิมพ์ PAT)
+6. dispatch workflow `.github/workflows/build-infinite.yml` ด้วย `publish=true`, `blender=false`
+7. รอ run สำเร็จ → ตรวจ release tag `tools-<run_id>` ว่ามี APK + sha256 → ลบ release/tag/artifact `tools-*` ชุดก่อนหน้า (เก็บ `blender-runtime` ไว้)
+8. ส่งลิงก์ APK + sha256 ให้ผู้ใช้ **กดติดตั้งทับเอง** (ไม่มี local Gradle/SDK/Rust จึง build ในเครื่องไม่ได้)
+
+### Push ขึ้น GitHub
+
+- PAT อยู่ที่ `/storage/emulated/0/Documents/Codex/token ห้ามลบ.txt` — **ห้ามพิมพ์หรือแสดงค่า token ในข้อความ/ไฟล์/เอกสารใด ๆ**
+- `GIT_ASKPASS` ใน tmp อาจถูกล้าง ให้สร้าง `askpass.sh` ใหม่จาก token แบบ private (`chmod 700`) แล้วใช้:
+  ```sh
+  GIT_ASKPASS=/data/user/0/com.oc.inf/files/usr/tmp/opencode/askpass.sh \
+  GIT_TERMINAL_PROMPT=0 git push https://github.com/hunterklewan/opencode-android-build.git main
+  ```
+- เรียก GitHub API ด้วย Python `Authorization: Bearer <token>` โดยอ่าน token จากไฟล์ในโค้ด ห้าม hardcode/print
+
+### Dispatch + release cleanup
+
+- Dispatch: `POST https://api.github.com/repos/hunterklewan/opencode-android-build/actions/workflows/build-infinite.yml/dispatches`
+  body `{"ref":"main","inputs":{"publish":true,"blender":false}}`
+- Workflow ใช้ native libs ปักเวอร์ชันจาก GitLab `v2.64.0-android.17` (ไม่ใช่ upstream main ใหม่), Build APK + เซ็นด้วยคีย์เดิม, สร้าง release `tools-$GITHUB_RUN_ID` พร้อม `OpenCode-Infinite-Tools-arm64.apk` และ `.sha256`
+- หลังสำเร็จ ให้ตรวจ sha256, อัปเดต URL/สรุปให้ผู้ใช้, ลบ release/tag/artifacts เก่าของ `tools-*` ผ่าน API และ **ห้ามลบ release `blender-runtime` (id `485125608`)**
+- Workflow ล่าสุด: run `51499560651` สำเร็จ; ก่อนหน้านั้น run `51499095818` ล้มเพราะเทสต์เก่าเรียก `browser`/`cache_shot` ที่ลบไปแล้ว (แก้ที่ `android/tests/browser-sessions.py`)
+
+### ข้อจำกัดของ build environment
+
+- ไม่มี Gradle/Android SDK, Rust/cargo/rustc, `npx`, `uv`, `glibc-runner`, Firefox ในเครื่อง
+- มี Node v26.15.1 และ Python 3.14.11; build APK ผ่าน GitHub Actions เท่านั้น
+- Upstream OpenCode ใหม่เป็น desktop/plugin-focused และไม่มี Android APK pipeline: คง native libs `v2.64.0-android.17` แล้วพอร์ตเฉพาะ engine fixes ที่ปลอดภัย (ดู 11.73/11.72)
+
+## สรุปการเปลี่ยนแปลงล่าสุด
+
+### tools.11.75 — Live Browser auto-open + AI DOM tools
+- **สาเหตุที่ Live Browser "ใช้ไม่ได้"**: `vision.py` ยังลงทะเบียน tools `browser_*` เก่า (~45 tools) ที่ชี้ Unix socket ซึ่งถูกลบตั้งแต่ 11.67 ทำให้ AI เรียก `browser_open` แล้วค้าง/error; และ `open_live_browser` ไม่ได้เปิดแผงรีโมทบน Android; ส่วน `chrome-devtools` MCP fail exit 127 เพราะไม่มี `npx`
+- **แก้แล้ว**:
+  - ลบ `browser_*` schemas/helper/`cache_shot`/`browser()` ออกจาก `android/app/src/main/assets/vision.py` — เหลือ `show_image`, `show_video`, `show_audio` (+ `screen`/`control` เมื่อเปิด flags)
+  - `live-browser-mcp.mjs`: แยก client ด้วย `clientInfo.name` (`opencode-android-live-browser` = app panel)
+    - โมเดลเห็น 7 tools: `open_live_browser`, `live_browser_navigate`, `live_browser_read`, `live_browser_click`, `live_browser_fill`, `live_browser_scroll`, `live_browser_wait`
+    - แผงแอปเห็น 4 tools: `open_live_browser`, `live_browser_navigate`, `live_browser_frame`, `live_browser_input`
+    - ตัด `frameBase64` ออกก่อนส่งให้โมเดล (ไม่กิน context / AI ไม่แคปหน้าจอ) และบล็อก app-only tools ไม่ให้โมเดลเรียก
+    - `live_browser_fill` ปฏิเสธช่องรหัสผ่าน (ให้ผู้ใช้พิมพ์เองในแผง)
+    - เมื่อ AI เรียกเปิด/นำทาง/ পড়/คลิก/กรอก/เลื่อน/รอสำเร็จ จะเขียน `show.trigger` ที่ `$HOME/.gemini/antigravity-app/plugin_data/chrome-devtools-plugin/show.trigger` (throttle 700ms; ไม่เขียนเมื่อเป็น app panel)
+  - `MainActivity.kt`: `LaunchedEffect` เฝ้า `show.trigger` ทุก 450ms แล้วเรียก `window.ocBrowserTab?.autoOpen()`
+  - `browser-tab.js`: เพิ่ม `autoOpen()` เปิดแผงแบบ floating (ไม่พึ่ง DOM/new tab), มี `dismissed` set — ถ้าผู้ใช้กดปิด/ซ่อน (`clear`/`minimize`) จะไม่เด้งซ้ำจนกว่าจะเปิดแผงเองใหม่หรือโหลดหน้าใหม่
+  - `LiveBrowser.kt`: `devtools` default `false` และตั้งค่า `chrome-devtools` MCP เฉพาะเมื่อมี `npx` (`$prefix/bin/npx` หรือ `$home/runtime/bin/npx`) + user เปิด toggle; diagnostic แสดง `npx`
+  - bump `LiveBrowser.VERSION` เป็น `2.0.0-android-4`
+  - แก้เทสต์ `android/tests/browser-sessions.py` ให้ตรวจ tools ใหม่ (ไม่มี browser_*) + show_image/show_audio
+
+### tools.11.74 — Stealth Live Browser ใน APK
+- `ensure-chromium.sh`: UA ปกติ `Chrome/<major>.0.0.0` (ไม่ใช่ HeadlessChrome), `--disable-blink-features=AutomationControlled`, `--lang=th-TH --accept-lang=th-TH,th,en-US,en`, `TZ=Asia/Bangkok`, anti-throttle flags (`--disable-background-timer-throttling`, `--disable-backgrounding-occluded-windows`, `--disable-renderer-backgrounding`)
+- `live-browser-mcp.mjs`: `STEALTH_JS` ฉีดผ่าน `Page.addScriptToEvaluateOnNewDocument` + `Runtime.evaluate` หลัง `Page.enable`; ซ่อน `navigator.webdriver`, เพิ่ม `window.chrome.runtime`, languages `th-TH,th,en-US,en`, platform `Linux x86_64`, WebGL เป็น `Google Inc. (Intel)` / `ANGLE (Intel UHD Graphics 630)`, notification permission `prompt`, `pdfViewerEnabled=true`; ครอบ `new_tab`
+- ทดสอบแล้ว `bot.sannysoft.com` ผ่าน WebDriver/WebDriver Advanced/Chrome/Permissions/Plugins/Languages/WebGL; **ไม่การันตี Turnstile/hCaptcha/DataDome**; `screen` ยัง 800x600 ขณะหน้าต่าง 1024x720
+
+### tools.11.73 — Engine IP rotation/WARP fixes
+- Backport upstream `plugin-v0.5.0` (`6cee8cb9`) เข้า `web/crates/infinite-core`:
+  - ไม่ burn IP เดิมที่ยังใช้ได้, เพิ่ม egress epoch, เพิ่มแหล่ง proxy (proxifly/vakhov/Geonode) + multi-probe, WARP register-before-teardown/429 guards, ตรวจ limit จาก `session.execution.failed`, `check_ip` retry, split-CONNECT gate, session-idle cleanup wait, watchdog 5s/60s หลัง rotate
+- 11.72: backport `plugin-v0.4.0` engine fixes (limit-hit session rotation, stale status clearing, forever mode attempt count)
+
+### สถาปัตยกรรม Live Browser (ไฟล์สำคัญ)
+
+- `android/app/src/main/assets/chrome-devtools-plugin/mcp/bin/live-browser-mcp.mjs` — MCP server over stdio, custom CDP WebSocket ไป `127.0.0.1:9222`, tools โมเดล/แผง, `STEALTH_JS`, trigger
+- `android/app/src/main/assets/chrome-devtools-plugin/mcp/bin/ensure-chromium.sh` — เปิด Chromium headless stealth
+- `android/app/src/main/assets/chrome-devtools-plugin/mcp/ui/live-browser.html` — UI ในแผง (poll `live_browser_frame` ทุก 1.5s, touch map → `live_browser_input`)
+- `android/app/src/main/assets/browser-tab.js` — ปุ่ม/แท็บ Live Browser ใน web UI, `window.ocBrowserTab {launch, autoOpen, recover, clear, minimize}`, postMessage `OCBrowserSlot` ไป native
+- `android/app/src/main/java/ai/opencode/infinite/BrowserPane.kt` — native overlay Compose + WebView, `LiveBrowserClient` (JSON-RPC stdio ชื่อ client `opencode-android-live-browser` versions 1.0), `serveBrowserLauncher()` (`vision/browser-launcher.socket`), `bindBrowserSlot` (รับ `OCBrowserSlot` origin = server page)
+- `android/app/src/main/java/ai/opencode/infinite/ui/LiveBrowser.kt` — `VERSION`, `install()` คัดลอก asset, `configure()` ใส่ MCP env, `triggerFile()`, `npx()`, settings
+- `android/app/src/main/java/ai/opencode/infinite/MainActivity.kt` — inject `browser-tab.js` ตอน `onPageFinished`, watcher `show.trigger` → `autoOpen()`, render `BrowserTab` overlay, `bindBrowserSlot`
+- `android/app/src/main/assets/vision.py` — vision MCP (show_image/video/audio + screen/control) **ไม่มี browser tools แล้ว**
+- แผงเป็น WebView แสดง JPEG จาก CDP ทุก ~1.5 วิ; browser headless รันแยกใน background (pid/port 9222 เปลี่ยนได้)
+
+### Tests ที่ควรรัน / วิธีทดสอบ
+
+- `node --check` กับ `live-browser-mcp.mjs` และ `browser-tab.js`
+- `python3 -m py_compile android/app/src/main/assets/vision.py` (ลบ `__pycache__` ก่อน commit)
+- `python3 -B android/tests/browser-sessions.py` (ผ่านในเครื่อง)
+- `node --check` กับ `browser-*.js`; `browser-tab.html` และ `browser-touch.mjs` ต้องใช้ `google-chrome` (มีใน CI เท่านั้น; เครื่องนี้ไม่มี)
+- MCP end-to-end ทดสอบกับ Chrome 9222 ในเครื่องได้ผ่าน JSON-RPC stdio (initialize → tools/list → open/read/fill/click/scroll/wait/frame); อย่าลืมคืนหน้าเป็น `https://example.com/`
+- ดู log แอป: `/data/user/0/com.oc.inf/files/data/opencode/log/opencode.log`; diagnostics crash: `$P/diagnostics/last-crash.txt`
+
+## Automation รายวัน
+
+- Automation id: `aut_2a5b78df4001nRvSrpsFsDVpld`
+- ชื่อ: `OpenCode Android: เช็ค upstream + build/release รายวัน 09:00`
+- cron `0 9 * * *` tz `Asia/Bangkok`, active; เก็บใน app DB → ติดตั้งทับด้วยคีย์เดิมแล้วยังอยู่
+- หน้าที่: เช็ค upstream, build/release ถ้ามี perubahan (run 2026-12-24 พบ upstream ไม่เปลี่ยน)
+- **UI limitation**: server รองรับ `/automation` command แต่ bundled web UI รุ่นเก่าที่ build ไว้ไม่มีหน้า Automations/titlebar button; source UI ใหม่ใน repo มี `/automations` แต่ native `libopencode.so` ยังปัก `v2.64.0-android.17` ไม่ได้ rebuild — อย่าเพิ่งไปแก้ native pin ถ้าไม่จำเป็น
+
+## Deep research: stealth browser ที่ใช้กับ OpenCode ได้ (สรุป 2026-12-24)
+
+- **Official OpenCode**:
+  - `browser` Code Mode namespace (`@opencode/plugin-browser`, desktop app): tabs/navigate/click/fill/screenshot/network ฯลฯ — ไม่ใช่ stealth และไม่มีใน native Android ที่ปักไว้
+  - **OpenCode Browse** (`anomalyco/browse`): MCP + Chrome/Firefox extension ใช้ browser/profile จริง, human-like input, isolated world/ไม่เปิด CDP domain ที่หน้าเว็บจับได้; README บอก "hard to spot, not impossible" — ไม่ bypass CAPTCHA, binary desktop, Chromium ในแอปเรา `--disable-extensions`
+- **Third-party ที่ "ใช้กับ OpenCode ได้" แต่ยังรันบน Android APK นี้ตรง ๆ ไม่ได้**:
+  - `opencode-cloak-fetch` (npm plugin เปลี่ยน `webfetch` เป็น CloakBrowser) / `s-geissler/opencode-plugins` `cloakbrowser.ts` — ต้อง CloakBrowser binary (glibc arm64 ~200MB + free key), ไม่มี glibc-runner ในเครื่อง
+  - CloakBrowser (`CloakHQ/CloakBrowser`): stealth Chromium 159 + C++ patches 108 จุด; arm64 build เป็น glibc
+  - Camoufox MCP (`mcp-camoufox` 135 tools, `camoufox-mcp`, `camofox-mcp`, Storkseek cloud) — Firefox fork fingerprint ดีมาก แต่ headless อ่อนกว่า headed, ต้องมี Firefox (ไม่มีในเครื่อง)
+  - `mcp-patchright` / Patchright — patched Playwright
+  - `mcp-stealth-chrome` (`RobithYusuf`, 170 tools, nodriver + TLS), `stealth-chrome-devtools-mcp` (AGPL, Python 3.11+) — ต้องตั้ง Chrome/Chromium path/CDP, ยังไม่มีใครทดสอบ Android
+  - `ultrastealth` (Python + rebrowser-playwright + Xvfb, headed Chrome), `obscura-plugin` (Rust headless, glibc), `browserless` cloud (paid/ToS)
+- **ข้อสรุป**: ใช้ Live Browser stealth ที่อยู่ใน APK ต่อ; ถ้าจะอัปเกรดให้ลอกแนว Browse (persistent profile, human-like input, ซ่อน CDP domain) หรือทดลอง CloakBrowser glibc/PRoot sidecar; ใช้กับเว็บที่ได้รับอนุญาต/ตาม ToS เท่านั้น
+
+## สิ่งที่ควรเช็คต่อ / งานค้าง
+
+- รอผู้ใช้ยืนยันติดตั้ง **11.75** แล้วทดสอบ: AI เรียก browser → แผงลอยเด้ง, แตะ/พิมพ์ในแผงได้, AI อ่าน DOM ได้โดยไม่ส่งภาพ
+- ถ้าแผงไม่เด้ง: ตรวจว่า `browser-tab.js` ถูก inject (ต้องมี `window.OCBrowserSlot`), `show.trigger` ถูกเขียน, `MainActivity` watcher ทำงาน, และดู log
+- `chrome-devtools` MCP ยังใช้ไม่ได้ถ้าไม่มี `npx` (ปิดอัตโนมัติแล้ว); ถ้าต้องการต้องติดตั้ง/เพิ่ม npx ก่อน
+- ข้อจำกัด stealth: screen 800x600 vs window 1024x720, CAPTCHA หนัก ๆ ยังไม่การันตี; polling ภาพ 1.5s อาจอัปเกรดเป็น CDP screencast ได้ในอนาคต
+- MiniSkydive ยังไม่แตะ: repo `/storage/emulated/0/Documents/Codex/MiniSkydive`, HEAD `f108821`, release `v0.2.8-gemini-live` (id `494052210`, artifact `17629651991`) — อย่าไปแก้/ลบ
+- Device: Chrome 9222 = Live Browser, Chrome 9333 = FatalEdge capture (pid 2044) — **ห้ามฆ่า 9333**; app UID `u0_a978`, prefix `/data/user/0/com.oc.inf/files`
