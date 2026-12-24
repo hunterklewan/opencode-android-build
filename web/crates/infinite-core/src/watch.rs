@@ -546,6 +546,8 @@ pub fn start_background_watch(
     let sidecar_clone = Arc::clone(&sidecar_url);
     let restart_clone = Arc::clone(&restart_sidecar);
     let update_clone = Arc::clone(&on_update);
+    // Clone before `trigger_rotate` moves `command_cli` into its closure.
+    let cmd_quota = Arc::clone(&command_cli);
 
     let trigger_rotate = Arc::new(move |why: String, session_id: String, from_stream: bool| {
         let rt = runtime();
@@ -637,7 +639,6 @@ pub fn start_background_watch(
     // chat has to fail first. Transport failures ("failed"/"retry") stay with the IP watchdog.
     let sc_quota = Arc::clone(&sidecar_url);
     let upd_quota = Arc::clone(&on_update);
-    let cmd_quota = Arc::clone(&command_cli);
     rt.spawn(async move {
         loop {
             tokio::time::sleep(Duration::from_secs(60)).await;
