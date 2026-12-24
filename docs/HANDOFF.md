@@ -5,19 +5,18 @@
 ## สรุปสั้น
 
 - โปรเจกต์หลัก: `/storage/emulated/0/Documents/Codex/opencode-android-build` (branch `main`)
-- โค้ด 11.75 ล่าสุด: `55cc86bd` — แก้เทสต์ `vision.py` หลังลบ tools เก่า (commit เอกสาร handoff ตามหลัง)
-- Release ล่าสุด: **`tools-51499560651` = tools.11.75**
-  - Release id: `495571573`
-  - Workflow run: `51499560651` (success)
+- โค้ด 11.76 ล่าสุด: `76fa6a3a` + follow-up `20fce5c7` — แก้ auto-rotate/รีลิมิต (Auto ไม่เอา Tor, UI ไม่เขียวปลอม, แตะ Auto-rotate ตอน Direct จะ reconnect)
+- Release ล่าสุด: **`tools-51586732234` = tools.11.76**
+  - Release id: `496104197`
+  - Workflow run: `51586732234` (success)
   - APK: `OpenCode-Infinite-Tools-arm64.apk` — 187,872,707 bytes
-  - SHA-256: `4f1fe79379da456ea403048a7eb52de43e6325fe069c9a8acee16f7fcc8444ec`
-  - URL: https://github.com/hunterklewan/opencode-android-build/releases/download/tools-51499560651/OpenCode-Infinite-Tools-arm64.apk
-  - `versionCode=2640103`, `versionName=2.64.0-android.17-tools.11.75`
-  - `LiveBrowser.VERSION=2.0.0-android-4`
-- บนเครื่องผู้ใช้ ณ ตรวจล่าสุด (ก่อนส่ง 11.75): ยังเป็น **tools.11.72 (`versionCode=2640100`)** — ไฟล์ 11.74/11.75 ต้องกดติดตั้งทับเอง (ยังไม่มีการยืนยันว่าติดตั้ง 11.75 แล้ว)
+  - SHA-256: `96de754f7d458006e89785e2c26743a3e4a580506e191092f93cf007e02d9352`
+  - URL: https://github.com/hunterklewan/opencode-android-build/releases/download/tools-51586732234/OpenCode-Infinite-Tools-arm64.apk
+  - `versionCode=2640104`, `versionName=2.64.0-android.17-tools.11.76`
+  - `LiveBrowser.VERSION=2.0.0-android-4` (ไม่แก้ของ 11.75)
+- บนเครื่องผู้ใช้ ณ ตรวจล่าสุด: ติดตั้ง **tools.11.75 แล้ว** (2026-12-24 18:16, base.apk 187,872,707 bytes) — **11.76 ต้องกดติดตั้งทับเอง**; หลังติดตั้งถ้าสถานะยัง Direct/ไม่รี ให้แตะ **AUTO หนึ่งครั้ง** (หรือแตะ Auto-rotate) เพื่อ reconnect
 - ลายเซ็น APK: `cc2614511732ff9b464e75b90459bbd539eaaefdfc9f848e9d2e63a101506f79` (คีย์เดิม ติดตั้งทับได้ ไม่ต้องถอน; ข้อมูล/automation ยังอยู่)
-- Release ที่ต้องเก็บไว้ตลอด: `tools-51499560651` และ `blender-runtime` (release id `485125608`) — ลบ release/tag/artifact เก่าของ `tools-*` แล้วเหลือชุดล่าสุดชุดเดียว
-- Artifacts ที่เหลือของ run 51499560651: `OpenCode-Infinite-Tools-arm64` (`17732593599`), `tor-check-arm64` (`17732038282`)
+- Release ที่ต้องเก็บไว้ตลอด: `tools-51586732234` และ `blender-runtime` (release id `485125608`) — ลบ release/tag/artifact เก่าของ `tools-*` แล้วเหลือชุดล่าสุดชุดเดียว (ลบแล้ว: tools-51499560651, tools-51586362733)
 
 ## วิธีทำงาน (สำคัญ)
 
@@ -55,6 +54,22 @@
 - Upstream OpenCode ใหม่เป็น desktop/plugin-focused และไม่มี Android APK pipeline: คง native libs `v2.64.0-android.17` แล้วพอร์ตเฉพาะ engine fixes ที่ปลอดภัย (ดู 11.73/11.72)
 
 ## สรุปการเปลี่ยนแปลงล่าสุด
+
+### tools.11.76 — รีลิมิต/ออโต้หมุน IP ไม่รี + เขียวปลอม
+- **คำร้องเรียน**: "มันไม่ค่อยรีเลย ... ตอนแรกยังรีออโต้อยู่เลย ถึงขึ้นเขียวเหมือนมันขึ้นหลอกพอผมส่งมันก็รีใหม่" (เพื่อนก็เจอ: ไม่รี + ป้ายบัง)
+- **สาเหตุที่ 1 (เขียวปลอม)**: `auto_connect()` วน `connection_order()` ซึ่งบน Android มี **TOR** fallback → WARP/PSIPHON/LANTERN ไม่ผ่านแล้วต่อ Tor ได้ → `set_auto_route(true)` + mode=TOR → StatusPill "Connected" เขียว แต่ `AUTO_ORDER=["WARP","PSIPHON","LANTERN"]` ไม่รวม Tor (comment ใน `mod.rs`: live test ธ.ค. 2026 exit Tor/URnetwork/free-proxy ทุกตัวตอบ "limit") → watch เห็น route_available (mode != NONE) แล้วหมุน Tor circuits เปล่า ๆ ลิมิตไม่เคยรี
+- **สาเหตุที่ 2 (mode NONE)**: `cut_to_none()` มี caller เดียวคือ JNI `cutToNone` ← Kotlin `selectMode("NONE")` (ชิป NONE ข้าง AUTO ใน `ModeGroup` default มีแค่ 2 ปุ่ม, อนุญาตกดตอน busy) → บันทึก `mode=NONE, autoRoute=false` → `route_available_for(auto,mode)` false → watch ไม่หมุนเลย แต่ statusOk จาก checkIp ตรง → เขียว "Direct" + Auto-rotate เขียว (auto= true อยู่) — evidence: warp-direct.log จบ `Sending handshake initiation` 12:14:28Z แล้ว infinite.json mtime 12:14:29Z (โดน cut ตอน handshake)
+- **แก้ในโค้ด**:
+  - `web/crates/infinite-core/src/engine/mod.rs` `connection_order()`: เอา TOR กับ WARP_PLUS ออก (ค้างไว้ใน comment ว่าต้องไม่เป็น Auto route), เหลือ WARP + PSIPHON (ถ้ามี) + LANTERN (ถ้ามี)
+  - `InfiniteController.kt` `boot()`: ถ้า `mode==NONE && !autoRoute && auto` → `saveOptions({auto:false})` (migrate configค้าง), `selected = if(autoRoute && mode!="NONE") "AUTO" else mode`
+  - `refreshStatus()`: `selected = if(auto && mode!="NONE") "AUTO" else mode`
+  - `selectMode()`: ตอน ok + choice==NONE → `saveOptions({auto:false})` + publish autoRotate=false
+  - `toggleAutoRotate()`: ถ้าเปิด (before=false→true) แต่ mode==NONE → ไม่แค่บันทึก แต่เรียก `selectMode("AUTO")` ทันที (busy → ข้อความ "Connecting a rotating route…"); ถ้า busy ตอนปุ่มเปิดอยู่ → return
+  - `fixConnection()`: อัปเดต `selected`/`autoRoute`/`autoRotate`/`options` จากผล autoConnect (เดิมค้างค่าเก่า)
+  - `InfiniteUi.kt`: เพิ่ม `rotatingRoute(ui)`/`autoNeedsRoute(ui)`; `statusColor` เมื่อ autoNeedsRoute → **สีเหลืองเตือน** แทนเขียว; `AutoRotateButton` dot: ปิด=เทา, เปิดแต่ไม่มีเส้นทาง=เหลียว, พร้อม=เขียว; `StatusLine` เพิ่ม "ยังไม่มีเส้นทางหมุน IP — แตะ Auto-rotate เพื่อเชื่อมต่อ"
+- **build**: run `51586732234` success; commit `76fa6a3a` + `20fce5c7`; release `tools-51586732234` id `496104197`
+- **ทดสอบ**: หลังผู้ใช้ติดตั้ง 11.76 ให้แตะ AUTO หนึ่งครั้ง แล้วดูว่าเขียว "Connected" ที่มี route จริง (ไม่ใช่ Direct/Tor) และส่งข้อความจนชนลิมิต แล้วดูว่า watch หมุน IP จริง — ยังไม่ได้ทดสอบบนเครื่องผู้ใช้ (รอติดตั้ง)
+- **รู้เพิ่ม**: Tor log บนเครื่องเป็นเวลา LOCAL; ไม่มี engine log ลงดิสก์ (Diagnostics in-memory 240 events); `opencode.log` มี free-limit error 1383 ครั้ง ล่าสุด 12:14:26Z; wireproxy (libwireproxy.so 11.3MB ใน APK) handshake ถูก cut ก่อนครบ ~8s
 
 ### tools.11.75 — Live Browser auto-open + AI DOM tools
 - **สาเหตุที่ Live Browser "ใช้ไม่ได้"**: `vision.py` ยังลงทะเบียน tools `browser_*` เก่า (~45 tools) ที่ชี้ Unix socket ซึ่งถูกลบตั้งแต่ 11.67 ทำให้ AI เรียก `browser_open` แล้วค้าง/error; และ `open_live_browser` ไม่ได้เปิดแผงรีโมทบน Android; ส่วน `chrome-devtools` MCP fail exit 127 เพราะไม่มี `npx`
