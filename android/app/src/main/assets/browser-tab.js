@@ -39,6 +39,7 @@
   const current=()=>(location.protocol==="file:" ? location.hash : location.pathname).match(/\/session\/(ses_[a-zA-Z0-9_-]{1,80})(?:\/|$)/)?.[1] || ""
   let session=current(), owner, body, previous="", frame=0
   const saved=new Map()
+  const dismissed=new Set()
   const save=(mode)=>{if(session) saved.set(session,mode)}
   const resume=document.createElement("button")
   resume.type="button"
@@ -111,6 +112,7 @@
     launch:id=>{
       switchSession()
       if(!session || session!==id)return false
+      dismissed.delete(id)
       if(saved.get(id)==="floating" || (owner?.isConnected && owner.getAttribute("aria-selected")==="true" && body?.isConnected)){
         previous=""
         queue()
@@ -124,13 +126,37 @@
       queue()
       return true
     },
+    autoOpen:()=>{
+      switchSession()
+      if(!session || dismissed.has(session))return false
+      const mode=saved.get(session)
+      if(mode==="minimized")return false
+      if(mode==="floating"){
+        previous=""
+        queue()
+        return true
+      }
+      if(mode==="open" && owner?.isConnected && owner.getAttribute("aria-selected")==="true" && body?.isConnected){
+        previous=""
+        queue()
+        return true
+      }
+      // Floating mode has no DOM/new-tab dependency, so an AI action can always
+      // bring up the remote panel even while the user is in another tab.
+      detach()
+      save("floating")
+      park(false)
+      previous=""
+      queue()
+      return true
+    },
     recover:ids=>{
       for(const id of ids)if(!saved.has(id))saved.set(id,"minimized")
       previous=""
       park(saved.has(session) && !owner)
       queue()
     },
-    clear:id=>{if(!id||id===session)release(false);else saved.delete(id)},
+    clear:id=>{const target=id||session;if(target)dismissed.add(target);if(!id||id===session)release(false);else saved.delete(id)},
     minimize:id=>{if(!id||id===session)release(true);else saved.set(id,"minimized")}
   }
   function install(pane,tab,panel) {
@@ -150,6 +176,7 @@
         button.querySelector("[data-oc-web-title]").textContent="เริ่มแชทก่อนเปิดเบราว์เซอร์"
         return
       }
+      if(session)dismissed.delete(session)
       const target=pane.querySelector('[role=tab][aria-selected=true]')
       if(!target) return
       if(owner && owner!==target) { owner.click(); return }

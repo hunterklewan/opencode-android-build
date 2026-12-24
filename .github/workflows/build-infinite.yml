@@ -279,6 +279,14 @@ jobs:
 
           ---
 
+          ## tools.11.75
+          - **Live Browser เปิดแผงรีโมทอัตโนมัติเมื่อ AI เรียกใช้ browser**: MCP เขียน trigger เมื่อ AI เรียก `open_live_browser` / `*_navigate` (และ DOM tools) แอปเฝ้าไฟล์แล้วสั่ง `window.ocBrowserTab.autoOpen()` ให้แผงลอยเด้งขึ้นมาทันที ผู้ใช้แตะ/พิมพ์ช่วยเองได้ ถ้าปิดแผงไว้จะไม่เด้งซ้ำจนกว่า AI จะเรียกใหม่
+          - **AI ใช้ DOM แทนภาพหน้าจอ**: เพิ่ม `live_browser_read` (อ่านข้อความ/ลิสต์ elements), `live_browser_click` (คลิกตาม id/text/selector), `live_browser_fill` (กรอกช่อง; ปฏิเสธช่องรหัสผ่าน), `live_browser_scroll`, `live_browser_wait` — ไม่ส่ง `frameBase64` ให้โมเดล จึงไม่เปลือง context และ AI ไม่แตะหน้าจอเรา; ภาพ预览มีแค่แผงรีโมทที่ผู้ใช้เห็น
+          - โมเดลเห็น 7 tools ไม่เห็น `live_browser_frame`/`live_browser_input` (app-only); แผงรีโมทเห็น 4 tools เหมือนเดิม; กัน tool app-only ถูกเรียกจากโมเดล
+          - ลบ tools `browser_*` เก่าออกจาก `vision.py` ที่ชี้ socket ไม่มีแล้ว (เดิมทำให้ AI เรียก `browser_open` แล้วค้าง/error "Browser still starting")
+          - ปิด MCP `chrome-devtools` โดยอัตโนมัติเมื่อเครื่องไม่มี `npx` (เดิม error exit 127 ทุก session); ตั้ง default ปิดไว้ เปิดได้เมื่อมี `npx`
+          - bump `LiveBrowser.VERSION` เป็น `2.0.0-android-4` ให้คัดลอก plugin ใหม่ทับอัตโนมัติ
+
           ## tools.11.74
           - รวม **Live Browser stealth** เข้าใน APK แล้ว: Chrome เปิดด้วย UA ปกติ (ไม่ใช่ HeadlessChrome), ภาษา `th-TH`, timezone `Asia/Bangkok`, ปิด flag `AutomationControlled`, ลด background throttling
           - ฉีดสคริปต์ stealth ก่อนโหลดทุกหน้า: ซ่อน `navigator.webdriver`, เพิ่ม `window.chrome.runtime`, ตั้ง languages `th-TH,th,en-US,en`, platform `Linux x86_64`, WebGL เป็น `Google Inc. (Intel)` / `ANGLE (Intel UHD Graphics 630)`, notification permission เป็น `prompt`, เปิด `pdfViewerEnabled` (รวมแท็บใหม่ที่เปิดผ่าน `new_tab`)
@@ -513,7 +521,7 @@ jobs:
           EOF
           apk_url="https://github.com/$GITHUB_REPOSITORY/releases/download/tools-$GITHUB_RUN_ID/OpenCode-Infinite-Tools-arm64.apk"
           sed -i "s|@APK_URL@|$apk_url|g" "$notes"
-          gh release create "tools-$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest --title "OpenCode Infinite tools.11.74 · Live Browser stealth included" --notes-file "$notes" OpenCode-Infinite-Tools-arm64.apk OpenCode-Infinite-Tools-arm64.apk.sha256
+          gh release create "tools-$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest --title "OpenCode Infinite tools.11.75 · Live Browser auto-open + DOM tools" --notes-file "$notes" OpenCode-Infinite-Tools-arm64.apk OpenCode-Infinite-Tools-arm64.apk.sha256
   blender:
     if: inputs.blender
     runs-on: ubuntu-latest

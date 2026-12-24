@@ -692,6 +692,24 @@ private fun App(controller: InfiniteController) {
     }
 
     LaunchedEffect(view) { view.serveBrowserLauncher() }
+    // The AI's live-browser tools touch show.trigger. Bring up the native remote-control
+    // panel automatically unless the user closed or minimized it for this session.
+    LaunchedEffect(view, server.running) {
+        if (!server.running) return@LaunchedEffect
+        val trigger = ai.opencode.infinite.ui.LiveBrowser.triggerFile(context)
+        var seen = trigger.lastModified()
+        var seenLen = trigger.length()
+        while (true) {
+            delay(450)
+            val modified = trigger.lastModified()
+            val length = trigger.length()
+            if (modified == 0L || (modified == seen && length == seenLen)) continue
+            seen = modified
+            seenLen = length
+            if (!viewAlive.get() || !WebRoutes.isServerPage(view.url.orEmpty(), ServerManager.currentPort())) continue
+            view.evaluateJavascript("window.ocBrowserTab?.autoOpen()", null)
+        }
+    }
     DisposableEffect(view) {
         viewRef.set(view)
         onDispose {

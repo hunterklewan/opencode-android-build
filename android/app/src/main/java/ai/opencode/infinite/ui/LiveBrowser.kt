@@ -22,7 +22,7 @@ import org.json.JSONObject
  * ($HOME/.gemini/antigravity-app/plugin_data/chrome-devtools-plugin/profile).
  */
 internal object LiveBrowser {
-    const val VERSION = "2.0.0-android-3"
+    const val VERSION = "2.0.0-android-4"
     const val ASSET = "chrome-devtools-plugin"
     const val PROFILE_NOTE = "คุกกี้ แคช และโปรไฟล์เว็บถูกเก็บถาวรในเครื่อง"
 
@@ -31,8 +31,12 @@ internal object LiveBrowser {
     fun prefix(ctx: Context) = File(ctx.filesDir, "usr")
     fun pluginDir(ctx: Context) = File(home(ctx), ".gemini/config/plugins/chrome-devtools-plugin")
     fun profileDir(ctx: Context) = File(home(ctx), ".gemini/antigravity-app/plugin_data/chrome-devtools-plugin/profile")
+    fun triggerFile(ctx: Context) = File(home(ctx), ".gemini/antigravity-app/plugin_data/chrome-devtools-plugin/show.trigger")
     fun script(ctx: Context) = File(pluginDir(ctx), "mcp/bin/start-live-browser.sh")
     fun node(ctx: Context) = File(prefix(ctx), "bin/node")
+    fun npx(ctx: Context): File? =
+        listOf(File(prefix(ctx), "bin/npx"), File(home(ctx), "runtime/bin/npx"))
+            .firstOrNull { it.isFile }
     fun chromium(ctx: Context): File? =
         listOf("chromium", "chromium-browser", "google-chrome")
             .map { File(prefix(ctx), "bin/$it") }
@@ -87,7 +91,9 @@ internal object LiveBrowser {
             val config = JSONObject(env["OPENCODE_CONFIG_CONTENT"] ?: "{}")
             val mcp = config.optJSONObject("mcp") ?: JSONObject()
             val liveOn = p.getBoolean("browser", true)
-            val devtoolsOn = p.getBoolean("devtools", true)
+            val devtoolsWanted = p.getBoolean("devtools", false)
+            val hasNpx = npx(ctx) != null
+            val devtoolsOn = devtoolsWanted && hasNpx
             if (liveOn && script(ctx).isFile) {
                 val args = JSONArray().put("/system/bin/sh").put(script(ctx).absolutePath)
                 mcp.put("live-browser", JSONObject().put("type", "local").put("command", args)
@@ -99,12 +105,12 @@ internal object LiveBrowser {
                 val args = JSONArray().put("/system/bin/sh").put(File(folder, "mcp/bin/start-mcp.sh").absolutePath)
                 mcp.put("chrome-devtools", JSONObject().put("type", "local").put("command", args)
                     .put("enabled", true).put("timeout", 120000))
-            } else if (!devtoolsOn) {
+            } else {
                 mcp.remove("chrome-devtools")
             }
             config.put("mcp", mcp)
             env["OPENCODE_CONFIG_CONTENT"] = config.toString()
-            Diagnostics.log("browser", "MCP configured: live=${mcp.has("live-browser")} devtools=${mcp.has("chrome-devtools")} node=${node(ctx).canExecute()} chromium=${chromium(ctx) != null}")
+            Diagnostics.log("browser", "MCP configured: live=${mcp.has("live-browser")} devtools=${mcp.has("chrome-devtools")} npx=$hasNpx node=${node(ctx).canExecute()} chromium=${chromium(ctx) != null}")
         }.onFailure { Diagnostics.log("browser", "Setup failed: ${it.javaClass.simpleName}") }
     }
 
@@ -138,25 +144,27 @@ internal fun LiveBrowserSettings(visible: Boolean) {
     val ctx = LocalContext.current
     val prefs = LiveBrowser.prefs(ctx)
     var browser by remember { mutableStateOf(prefs.getBoolean("browser", true)) }
-    var devtools by remember { mutableStateOf(prefs.getBoolean("devtools", true)) }
+    var devtools by remember { mutableStateOf(prefs.getBoolean("devtools", false)) }
     var status by remember { mutableStateOf("") }
     var cleared by remember { mutableStateOf(false) }
     if (!visible) return
     LaunchedEffect(browser, devtools, cleared) {
         val node = LiveBrowser.node(ctx).canExecute()
         val chromium = LiveBrowser.chromium(ctx)
+        val npx = LiveBrowser.npx(ctx) != null
         status = when {
-            node && chromium != null -> "พร้อมใช้งาน • Node.js และ ${chromium.name} ติดตั้งแล้ว"
-            node -> "มี Node.js แล้ว • ยังไม่มี Chromium: pkg update && pkg install chromium"
-            else -> "ต้องติดตั้งก่อน: pkg update && pkg install nodejs chromium"
+            !node -> "ต้องติดตั้งก่อน: pkg update && pkg install nodejs chromium"
+            chromium == null -> "มี Node.js แล้ว • ยังไม่มี Chromium: pkg update && pkg install chromium"
+            !npx -> "Live Browser พร้อมใช้งาน • Chrome DevTools MCP ต้องติดตั้ง npx เพิ่ม"
+            else -> "พร้อมใช้งาน • Node.js, npx และ ${chromium.name} ติดตั้งแล้ว"
         }
     }
     Spacer(Modifier.height(16.dp))
     Text("เบราว์เซอร์ Live · Chrome DevTools MCP", color = Pal.text)
     ToggleRow("Live Browser (Chromium headless + CDP)", browser) { browser = it }
-    ToggleRow("Chrome DevTools MCP (ตรวจ DOM, เครือข่าย, LCP)", devtools) { devtools = it }
+    ToggleRow("Chrome DevTools MCP (ต้องมี npx)", devtools) { devtools = it }
     Text(status, color = Pal.muted)
-    Text("คุกกี้ แคช และเซสชันเว็บถูกเก็บไว้ในโปรไฟล์ถาวรของ Chromium ใช้คำสั่งติดตั้งด้านบนใน Tools เมื่อยังไม่มี Chromium", color = Pal.muted)
+    Text("AI อ่าน/คลิก/กรอกผ่าน DOM โดยไม่แคปหน้าจอ ส่วนคุณแตะและพิมพ์เองได้ในแผง Live Browser ที่เปิดขึ้นมาอัตโนมัติ คุกกี้และเซสชันเว็บถูกเก็บในโปรไฟล์ถาวรของ Chromium", color = Pal.muted)
     if (cleared) Text("ล้างคุกกี้และแคชของเบราว์เซอร์แล้ว", color = Pal.muted)
     ActionButton("ล้างคุกกี้และแคช") {
         cleared = LiveBrowser.clearProfile(ctx)
