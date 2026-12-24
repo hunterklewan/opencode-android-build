@@ -5,10 +5,11 @@
 
 use crate::engine::{
     RecoveryGuard, StatusEvent, auto_status, check_ip, cleanup_probe_sessions, decide, get_mode,
-    get_options, hunt_ip, known_ip, leave_mode, limit_retry_event, limit_session_event, sse_event, lock,
-    pending_contains, pending_insert, pending_is_empty, pending_take_all, prepare_mode, proxy_env,
-    resume_session, rotate_cancel_token, rotate_only, rotate_until_answer, rotate_until_answer_from,
-    rotation_cancelled, service_env, session_model, set_sidecar, set_status_hook, unlock_epoch,
+    get_options, hunt_ip, known_ip, leave_mode, limit_retry_event, limit_session_event, probe_ip,
+    sse_event, lock, pending_contains, pending_insert, pending_is_empty, pending_take_all,
+    prepare_mode, proxy_env, resume_session, rotate_cancel_token, rotate_only, rotate_until_answer,
+    rotate_until_answer_from, rotation_cancelled, service_env, session_model, set_sidecar,
+    set_status_hook, unlock_epoch,
 };
 use crate::host;
 use serde_json::Value;
@@ -401,6 +402,119 @@ async fn wait_for_other_sessions(
     }
 }
 
+/// Background "free limit → change the IP" rotation shared by the SSE listener and the proactive
+/// quota probe. One at a time via `LIMIT_SWAP_WAITING`; waits out other chats, then rotates until
+/// the free model really answers on a fresh exit.
+fn spawn_limit_swap(
+    sc: Arc<dyn Fn() -> Option<(String, Option<String>)> + Send + Sync>,
+    upd: OnStatusFn,
+    message: String,
+) {
+    let should_spawn = {
+        let now = now_ms();
+        let g = wst_lock();
+        let locked = super::engine::lock_holder(Some(now))
+            .ok()
+            .and_then(|v| v.as_str().map(|s| !s.is_empty()))
+            .unwrap_or(false);
+        let opts_ok = get_options().ok();
+        let auto = opts_ok.as_ref().is_some_and(|v| {
+            v["auto"].as_bool() == Some(true) && v["retryRounds"].as_bool() != Some(true)
+        });
+        let mode = get_mode()
+            .ok()
+            .and_then(|v| v.as_str().map(ToOwned::to_owned))
+            .unwrap_or_default();
+        route_available_for(auto, &mode)
+            && !locked
+            && now - g.swapped_at >= 3_000.0
+            && LIMIT_SWAP_WAITING
+                .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+                .is_ok()
+    };
+    if !should_spawn {
+        return;
+    }
+    runtime().spawn(async move {
+        let _waiting = ResetBool(&LIMIT_SWAP_WAITING);
+        let rec_guard = RecoveryGuard::enter();
+        let epoch = loop {
+            if !wait_for_other_sessions(&sc, &upd, rotate_cancel_token(), false).await {
+                rec_guard.finish();
+                upd(StatusEvent {
+                    rotating: false,
+                    recovering: Some(false),
+                    ..Default::default()
+                });
+                return;
+            }
+            let Some(epoch) = lock(Some("limit swap".into()), Some(now_ms()))
+                .ok()
+                .and_then(|v| v.as_f64())
+            else {
+                rec_guard.finish();
+                upd(StatusEvent {
+                    rotating: false,
+                    recovering: Some(false),
+                    attempt: None,
+                    budget: None,
+                    forever: false,
+                    message: String::new(),
+                    ip: None,
+                });
+                return;
+            };
+            if current_blocking_sessions(sc.as_ref()).await.is_empty() {
+                break epoch;
+            }
+            let _ = unlock_epoch(epoch);
+        };
+        wst_lock().swapped_at = now_ms();
+        let init_msg = message;
+        let _ = auto_status(init_msg.clone(), None, None);
+        let forever = get_options()
+            .ok()
+            .and_then(|v| v["rotateForever"].as_bool())
+            .unwrap_or(false);
+        upd(StatusEvent {
+            rotating: true,
+            recovering: Some(true),
+            attempt: Some(1),
+            budget: None,
+            forever,
+            message: init_msg,
+            ip: None,
+        });
+        let budget = get_options()
+            .ok()
+            .and_then(|v| v["attempts"].as_i64())
+            .unwrap_or(15);
+        let base = wst_lock().attempt_base;
+        let r = rotate_until_answer_from(budget, base)
+            .await
+            .unwrap_or(Value::Null);
+        let next_base = if r["ok"].as_bool() == Some(true) {
+            0
+        } else {
+            r["tries"].as_i64().unwrap_or(base).max(base)
+        };
+        // Only "rotate until it works" counts across retries; a
+        // fixed budget restarts with its own 1..N on each call.
+        wst_lock().attempt_base = if forever { next_base } else { 0 };
+        let _ = unlock_epoch(epoch);
+        rec_guard.finish();
+        upd(StatusEvent {
+            rotating: false,
+            recovering: Some(false),
+            attempt: r["tries"].as_u64(),
+            budget: None,
+            forever: false,
+            message: r["message"].as_str().unwrap_or("").into(),
+            ip: r["ip"].as_str().map(ToOwned::to_owned),
+        });
+    });
+}
+
 /// Spawns background SSE + 15s IP watchdog loops inside the shared Tokio runtime.
 pub fn start_background_watch(
     sidecar_url: Arc<dyn Fn() -> Option<(String, Option<String>)> + Send + Sync>,
@@ -517,6 +631,51 @@ pub fn start_background_watch(
         }
     });
 
+    // Proactive quota check: the exit can still answer HTTP while its free quota is already spent,
+    // so the shell watchdog stays green until the user types. Probe the current exit every 60 s
+    // while Auto-rotate is on and rotate the moment the free model reports the limit — before a
+    // chat has to fail first. Transport failures ("failed"/"retry") stay with the IP watchdog.
+    let sc_quota = Arc::clone(&sidecar_url);
+    let upd_quota = Arc::clone(&on_update);
+    let cmd_quota = Arc::clone(&command_cli);
+    rt.spawn(async move {
+        loop {
+            tokio::time::sleep(Duration::from_secs(60)).await;
+            if let Some((url, pass)) = sc_quota() {
+                let _ = set_sidecar(Some(url), pass);
+            }
+            let mode = get_mode()
+                .ok()
+                .and_then(|v| v.as_str().map(ToOwned::to_owned))
+                .unwrap_or_default();
+            let opts = get_options().unwrap_or(Value::Null);
+            let auto = opts["auto"].as_bool().unwrap_or(true);
+            if !route_available_for(auto, &mode)
+                || opts["retryRounds"].as_bool() == Some(true)
+                || super::engine::is_rotating()
+                || super::engine::is_recovering()
+            {
+                continue;
+            }
+            let locked = super::engine::lock_holder(Some(now_ms()))
+                .ok()
+                .and_then(|v| v.as_str().map(|s| !s.is_empty()))
+                .unwrap_or(false);
+            // Do not re-probe right after a rotation or while another recovery holds the lock.
+            if locked || now_ms() - wst_lock().swapped_at < 3_000.0 {
+                continue;
+            }
+            let state = probe_ip(cmd_quota(), None).await.unwrap_or_default();
+            if state == "limit" {
+                spawn_limit_swap(
+                    Arc::clone(&sc_quota),
+                    Arc::clone(&upd_quota),
+                    "Quota check: this IP is spent, changing the IP…".into(),
+                );
+            }
+        }
+    });
+
     // Persistent SSE /api/event listener for limit detection + live token accumulation
     let trig_sse = Arc::clone(&trigger_rotate);
     let sc_sse = Arc::clone(&sidecar_url);
@@ -595,107 +754,11 @@ pub fn start_background_watch(
                                 }
                                 // Background swap on free-limit retry: spawned off the SSE reader so
                                 // completion events for parallel sessions keep arriving while we wait.
-                                let should_spawn = {
-                                    let now = now_ms();
-                                    let g = wst_lock();
-                                    let locked = super::engine::lock_holder(Some(now))
-                                        .ok()
-                                        .and_then(|v| v.as_str().map(|s| !s.is_empty()))
-                                        .unwrap_or(false);
-                                    let opts_ok = get_options().ok();
-                                    let auto = opts_ok.as_ref().is_some_and(|v|
-                                        v["auto"].as_bool() == Some(true) && v["retryRounds"].as_bool() != Some(true));
-                                    let mode = get_mode()
-                                        .ok()
-                                        .and_then(|v| v.as_str().map(ToOwned::to_owned))
-                                        .unwrap_or_default();
-                                    route_available_for(auto, &mode)
-                                        && !locked
-                                        && now - g.swapped_at >= 3_000.0
-                                        && LIMIT_SWAP_WAITING
-                                            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
-                                            .is_ok()
-                                };
-                                if should_spawn {
-                                    let sc_swap = Arc::clone(&sc_sse);
-                                    let upd_swap = Arc::clone(&upd_sse);
-                                    let cancel_at = rotate_cancel_token();
-                                    runtime().spawn(async move {
-                                        let _waiting = ResetBool(&LIMIT_SWAP_WAITING);
-                                        let rec_guard = RecoveryGuard::enter();
-                                        let epoch = loop {
-                                            if !wait_for_other_sessions(&sc_swap, &upd_swap, cancel_at, false).await {
-                                                rec_guard.finish();
-                                                upd_swap(StatusEvent {
-                                                    rotating: false,
-                                                    recovering: Some(false),
-                                                    ..Default::default()
-                                                });
-                                                return;
-                                            }
-                                            let Some(epoch) = lock(Some("limit swap".into()), Some(now_ms()))
-                                                .ok()
-                                                .and_then(|v| v.as_f64())
-                                            else {
-                                                rec_guard.finish();
-                                                upd_swap(StatusEvent {
-                                                    rotating: false,
-                                                    recovering: Some(false),
-                                                    attempt: None,
-                                                    budget: None,
-                                                    forever: false,
-                                                    message: String::new(),
-                                                    ip: None,
-                                                });
-                                                return;
-                                            };
-                                            if current_blocking_sessions(sc_swap.as_ref()).await.is_empty() {
-                                                break epoch;
-                                            }
-                                            let _ = unlock_epoch(epoch);
-                                        };
-                                        wst_lock().swapped_at = now_ms();
-                                        let init_msg = "Free limit reached, changing the IP while the chat waits…".to_string();
-                                        let _ = auto_status(init_msg.clone(), None, None);
-                                        let forever = get_options().ok().and_then(|v| v["rotateForever"].as_bool()).unwrap_or(false);
-                                        upd_swap(StatusEvent {
-                                            rotating: true,
-                                            recovering: Some(true),
-                                            attempt: Some(1),
-                                            budget: None,
-                                            forever,
-                                            message: init_msg,
-                                            ip: None,
-                                        });
-                                        let budget = get_options()
-                                            .ok()
-                                            .and_then(|v| v["attempts"].as_i64())
-                                            .unwrap_or(15);
-                                        let base = wst_lock().attempt_base;
-                                        let r = rotate_until_answer_from(budget, base)
-                                            .await
-                                            .unwrap_or(Value::Null);
-                                        let next_base = if r["ok"].as_bool() == Some(true) {
-                                            0
-                                        } else {
-                                            r["tries"].as_i64().unwrap_or(base).max(base)
-                                        };
-                                        // Only "rotate until it works" counts across retries; a
-                                        // fixed budget restarts with its own 1..N on each call.
-                                        wst_lock().attempt_base = if forever { next_base } else { 0 };
-                                        let _ = unlock_epoch(epoch);
-                                        rec_guard.finish();
-                                        upd_swap(StatusEvent {
-                                            rotating: false,
-                                            recovering: Some(false),
-                                            attempt: r["tries"].as_u64(),
-                                            budget: None,
-                                            forever: false,
-                                            message: r["message"].as_str().unwrap_or("").into(),
-                                            ip: r["ip"].as_str().map(ToOwned::to_owned),
-                                        });
-                                    });
-                                }
+                                spawn_limit_swap(
+                                    Arc::clone(&sc_sse),
+                                    Arc::clone(&upd_sse),
+                                    "Free limit reached, changing the IP while the chat waits…".into(),
+                                );
                             }
                             if let Ok(parsed) = infinite_tokens::parse_sse_usage(block)
                                 && let Some(sid) = parsed["sessionID"].as_str().filter(|s| !s.is_empty())
