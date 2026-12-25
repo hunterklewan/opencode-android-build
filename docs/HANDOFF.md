@@ -5,18 +5,18 @@
 ## สรุปสั้น
 
 - โปรเจกต์หลัก: `/storage/emulated/0/Documents/Codex/opencode-android-build` (branch `main`)
-- โค้ด 11.77 ล่าสุด: `d49f7773` + fix `e036bf42` — proactive quota check ทุก 60 วิ (watchdog ยัง shell เท่านั้น)
-- Release ล่าสุด: **`tools-51638370220` = tools.11.77**
-  - Release id: `496448461`
-  - Workflow run: `51638370220` (success)
-  - APK: `OpenCode-Infinite-Tools-arm64.apk` — 187,876,803 bytes
-  - SHA-256: `101bca579d6c03031877c4ac69da1200cc6a80ea168c72384b8a1c4794d68acf`
-  - URL: https://github.com/hunterklewan/opencode-android-build/releases/download/tools-51638370220/OpenCode-Infinite-Tools-arm64.apk
-  - `versionCode=2640106`, `versionName=2.64.0-android.17-tools.11.77`
+- โค้ด 11.76 ล่าสุด: `76fa6a3a` + follow-up `20fce5c7` — แก้ auto-rotate/รีลิมิต (Auto ไม่เอา Tor, UI ไม่เขียวปลอม, แตะ Auto-rotate ตอน Direct จะ reconnect)
+- Release ล่าสุด: **`tools-51586732234` = tools.11.76**
+  - Release id: `496104197`
+  - Workflow run: `51586732234` (success)
+  - APK: `OpenCode-Infinite-Tools-arm64.apk` — 187,872,707 bytes
+  - SHA-256: `96de754f7d458006e89785e2c26743a3e4a580506e191092f93cf007e02d9352`
+  - URL: https://github.com/hunterklewan/opencode-android-build/releases/download/tools-51586732234/OpenCode-Infinite-Tools-arm64.apk
+  - `versionCode=2640104`, `versionName=2.64.0-android.17-tools.11.76`
   - `LiveBrowser.VERSION=2.0.0-android-4` (ไม่แก้ของ 11.75)
-- บนเครื่องผู้ใช้ ณ ตรวจล่าสุด: ติดตั้ง 11.76 แล้ว (2026-12-24 21:15); **11.77 ต้องกดติดตั้งทับเอง**; หลังติดตั้งแตะ **AUTO หนึ่งครั้ง** ถ้ายังไม่ reconnect
+- บนเครื่องผู้ใช้ ณ ตรวจล่าสุด: ติดตั้ง **tools.11.75 แล้ว** (2026-12-24 18:16, base.apk 187,872,707 bytes) — **11.76 ต้องกดติดตั้งทับเอง**; หลังติดตั้งถ้าสถานะยัง Direct/ไม่รี ให้แตะ **AUTO หนึ่งครั้ง** (หรือแตะ Auto-rotate) เพื่อ reconnect
 - ลายเซ็น APK: `cc2614511732ff9b464e75b90459bbd539eaaefdfc9f848e9d2e63a101506f79` (คีย์เดิม ติดตั้งทับได้ ไม่ต้องถอน; ข้อมูล/automation ยังอยู่)
-- Release ที่ต้องเก็บไว้ตลอด (ผู้ใช้สั่ง **ห้ามลบเวอร์ชั่น**): `tools-51638370220` (11.77), `tools-51628124540` (11.73.1), และ `blender-runtime` (release id `485125608`)
+- Release ที่ต้องเก็บไว้ตลอด: `tools-51586732234` และ `blender-runtime` (release id `485125608`) — ลบ release/tag/artifact เก่าของ `tools-*` แล้วเหลือชุดล่าสุดชุดเดียว (ลบแล้ว: tools-51499560651, tools-51586362733)
 
 ## วิธีทำงาน (สำคัญ)
 
@@ -26,7 +26,7 @@
 4. ตรวจ syntax/test ในเครื่องเท่าที่ทำได้ (ดูหัวข้อ Tests)
 5. commit แล้ว push `main` ขึ้น GitHub (รายละเอียดด้านล่าง — ห้ามพิมพ์ PAT)
 6. dispatch workflow `.github/workflows/build-infinite.yml` ด้วย `publish=true`, `blender=false`
-7. รอ run สำเร็จ → ตรวจ release tag `tools-<run_id>` ว่ามี APK + sha256 → **ห้ามลบ release** (ผู้ใช้สั่งเก็บทุกเวอร์ชั่น; เก็บ `blender-runtime` ไว้)
+7. รอ run สำเร็จ → ตรวจ release tag `tools-<run_id>` ว่ามี APK + sha256 → ลบ release/tag/artifact `tools-*` ชุดก่อนหน้า (เก็บ `blender-runtime` ไว้)
 8. ส่งลิงก์ APK + sha256 ให้ผู้ใช้ **กดติดตั้งทับเอง** (ไม่มี local Gradle/SDK/Rust จึง build ในเครื่องไม่ได้)
 
 ### Push ขึ้น GitHub
@@ -54,17 +54,6 @@
 - Upstream OpenCode ใหม่เป็น desktop/plugin-focused และไม่มี Android APK pipeline: คง native libs `v2.64.0-android.17` แล้วพอร์ตเฉพาะ engine fixes ที่ปลอดภัย (ดู 11.73/11.72)
 
 ## สรุปการเปลี่ยนแปลงล่าสุด
-
-### tools.11.77 — Proactive quota check (หมุน IP ก่อนผู้ใช้พิมพ์)
-
-- **ปัญหา**: ไม่มีเวอร์ชันไหน (70–76) มี proactive quota check — watch หมุนเฉพาะตอน chat fail `provider.free-limit` (ต้องพิมพ์ก่อน); watchdog เช็คแค่ shell/IP → เขียว Connected ทั้งที่โควต้าหมดแล้ว
-- **แก้แล้ว**: loop ใหม่ใน `watch.rs::start_background_watch` ทุก **60 วิ** (แยกจาก watchdog ที่ยัง shell เท่านั้น): `probe_ip` → ถ้า `limit` → `spawn_limit_swap` (path เดียวกับ SSE limit-swap; `LIMIT_SWAP_WAITING` กันซ้อน; รอ active sessions ว่าง แล้ว `rotate_until_answer_from`)
-- Guards ต่อ tick: `route_available_for` (auto && mode≠NONE), `retryRounds!=true`, ไม่ `is_rotating`/`is_recovering`, ไม่ lock, ห่างจาก `swapped_at` ≥3s
-- ดึง logic limit-swap ออกเป็น `spawn_limit_swap(sc, upd, message)` ใช้ร่วม SSE + quota loop
-- Transport fail (`failed`/`retry`) ไม่หมุน — ให้ watchdog จัดการ
-- **build**: run `51638370220` success; commits `d49f7773` + `e036bf42`; release `tools-51638370220` id `496448461`
-- **หมายเหตุ build แรก fail**: E0382 `command_cli` โดน move เข้า `trigger_rotate` ก่อน clone ให้ quota loop → fix clone ก่อน closure
-- **ทดสอบ**: ติดตั้งทับ → แตะ AUTO → รอ ~1–2 นาที ถ้า exit โดน limit ควรขึ้น "Quota check: this IP is spent, changing the IP…" เองโดยไม่ต้องพิมพ์
 
 ### tools.11.76 — รีลิมิต/ออโต้หมุน IP ไม่รี + เขียวปลอม
 - **คำร้องเรียน**: "มันไม่ค่อยรีเลย ... ตอนแรกยังรีออโต้อยู่เลย ถึงขึ้นเขียวเหมือนมันขึ้นหลอกพอผมส่งมันก็รีใหม่" (เพื่อนก็เจอ: ไม่รี + ป้ายบัง)
