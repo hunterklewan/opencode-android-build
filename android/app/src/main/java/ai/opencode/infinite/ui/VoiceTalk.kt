@@ -35,6 +35,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -51,6 +52,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -108,6 +110,17 @@ private sealed interface AsrOutcome {
     data class Fatal(val message: String) : AsrOutcome
 }
 
+/** Common surface for the Android TTS/ASR backend and the Gemini Live backend. */
+interface VoiceTalkSession {
+    val state: StateFlow<TalkUi>
+    fun start()
+    fun onForeground(active: Boolean)
+    fun pauseByUser()
+    fun resumeByUser()
+    fun retry()
+    fun close()
+}
+
 /**
  * Voice conversation loop: reads the newest assistant answer aloud with Android TTS, then opens the
  * microphone only after TTS finished, recognizes Thai speech, inserts the text into the composer and
@@ -117,11 +130,11 @@ private class TalkController(
     private val appContext: Context,
     private val view: WebView,
     private val viewAlive: AtomicBoolean,
-) {
+) : VoiceTalkSession {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val mainHandler = Handler(Looper.getMainLooper())
     private val _state = MutableStateFlow(TalkUi())
-    val state: StateFlow<TalkUi> = _state.asStateFlow()
+    override val state: StateFlow<TalkUi> = _state.asStateFlow()
 
     private var loopJob: Job? = null
     private var activeRecognizer: SpeechRecognizer? = null
@@ -184,13 +197,13 @@ private class TalkController(
         }
     }
 
-    fun start() {
+    override fun start() {
         if (closed || started) return
         started = true
         ensureRunning()
     }
 
-    fun onForeground(active: Boolean) {
+    override fun onForeground(active: Boolean) {
         if (closed) return
         foreground = active
         if (!active) {
@@ -200,14 +213,14 @@ private class TalkController(
         }
     }
 
-    fun pauseByUser() {
+    override fun pauseByUser() {
         if (closed) return
         if (_state.value.phase == TalkPhase.Error) return
         userPaused = true
         pauseNow()
     }
 
-    fun resumeByUser() {
+    override fun resumeByUser() {
         if (closed) return
         if (_state.value.phase == TalkPhase.Error) {
             userPaused = false
@@ -218,7 +231,7 @@ private class TalkController(
         ensureRunning()
     }
 
-    fun retry() {
+    override fun retry() {
         if (closed) return
         userPaused = false
         _state.value = TalkUi(phase = TalkPhase.Preparing, status = "กำลังลองใหม่…")
@@ -269,7 +282,7 @@ private class TalkController(
         }
     }
 
-    fun close() {
+    override fun close() {
         if (closed) return
         closed = true
         loopJob?.cancel()
@@ -808,6 +821,7 @@ private class TalkController(
 @Composable
 fun TalkPanel(view: WebView, viewAlive: AtomicBoolean, onClose: () -> Unit) {
     val context = LocalContext.current
+    val appContext = context.applicationContext
     val lifecycleOwner = LocalLifecycleOwner.current
     var micGranted by remember {
         mutableStateOf(
@@ -821,11 +835,44 @@ fun TalkPanel(view: WebView, viewAlive: AtomicBoolean, onClose: () -> Unit) {
         if (!micGranted) permissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
     }
 
-    val controller = remember(view, micGranted) {
-        if (micGranted) TalkController(context.applicationContext, view, viewAlive) else null
+    var backend by remember { mutableStateOf(GeminiLivePrefs.backend(appContext)) }
+    var apiKey by remember { mutableStateOf(GeminiLivePrefs.apiKey(appContext)) }
+    var model by remember { mutableStateOf(GeminiLivePrefs.model(appContext)) }
+    var keyDraft by remember { mutableStateOf(apiKey) }
+    var modelDraft by remember { mutableStateOf(model) }
+    var editingKey by remember { mutableStateOf(apiKey.isBlank()) }
+
+    fun saveGeminiSettings() {
+        val cleanKey = keyDraft.trim()
+        if (cleanKey.isEmpty()) return
+        val cleanModel = modelDraft.trim().removePrefix("models/")
+            .ifBlank { GeminiLivePrefs.DEFAULT_MODEL }
+        GeminiLivePrefs.setApiKey(appContext, cleanKey)
+        GeminiLivePrefs.setModel(appContext, cleanModel)
+        apiKey = cleanKey
+        model = cleanModel
+        keyDraft = cleanKey
+        modelDraft = cleanModel
+        editingKey = false
     }
-    val fallbackFlow = remember {
-        MutableStateFlow(TalkUi(phase = TalkPhase.Preparing, status = "ต้องอนุญาตไมโครโฟนก่อนใช้โหมดพูดคุย"))
+
+    val controller: VoiceTalkSession? = remember(view, micGranted, backend, apiKey, model) {
+        if (!micGranted) {
+            null
+        } else if (backend == GeminiLivePrefs.BACKEND_GEMINI) {
+            if (apiKey.isNotBlank()) GeminiLiveController(appContext, apiKey, model) else null
+        } else {
+            TalkController(appContext, view, viewAlive)
+        }
+    }
+    val fallbackMessage = when {
+        !micGranted -> "ต้องอนุญาตไมโครโฟนก่อนใช้โหมดพูดคุย"
+        backend == GeminiLivePrefs.BACKEND_GEMINI && apiKey.isBlank() ->
+            "ใส่ Gemini API Key เพื่อเริ่มคุยกับ Gemini Live"
+        else -> "กำลังเตรียมโหมดพูดคุย…"
+    }
+    val fallbackFlow = remember(fallbackMessage) {
+        MutableStateFlow(TalkUi(phase = TalkPhase.Preparing, status = fallbackMessage))
     }
     val stateFlow = controller?.state ?: fallbackFlow
     val ui by stateFlow.collectAsState()
@@ -879,6 +926,51 @@ fun TalkPanel(view: WebView, viewAlive: AtomicBoolean, onClose: () -> Unit) {
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
+                        TextButton(onClick = {
+                            if (backend != GeminiLivePrefs.BACKEND_ANDROID) {
+                                backend = GeminiLivePrefs.BACKEND_ANDROID
+                                GeminiLivePrefs.setBackend(appContext, GeminiLivePrefs.BACKEND_ANDROID)
+                                editingKey = false
+                            }
+                        }) {
+                            Text(
+                                "Android ฟรี",
+                                color = if (backend == GeminiLivePrefs.BACKEND_ANDROID) Pal.accent else Pal.muted,
+                                fontSize = 11.sp,
+                                fontWeight = if (backend == GeminiLivePrefs.BACKEND_ANDROID) FontWeight.Bold else FontWeight.Normal,
+                            )
+                        }
+                        TextButton(onClick = {
+                            if (backend != GeminiLivePrefs.BACKEND_GEMINI) {
+                                backend = GeminiLivePrefs.BACKEND_GEMINI
+                                GeminiLivePrefs.setBackend(appContext, GeminiLivePrefs.BACKEND_GEMINI)
+                                keyDraft = apiKey
+                                modelDraft = model
+                                editingKey = apiKey.isBlank()
+                            }
+                        }) {
+                            Text(
+                                "Gemini 4 Live",
+                                color = if (backend == GeminiLivePrefs.BACKEND_GEMINI) Pal.accent else Pal.muted,
+                                fontSize = 11.sp,
+                                fontWeight = if (backend == GeminiLivePrefs.BACKEND_GEMINI) FontWeight.Bold else FontWeight.Normal,
+                            )
+                        }
+                        Spacer(Modifier.weight(1f))
+                        if (backend == GeminiLivePrefs.BACKEND_GEMINI && apiKey.isNotBlank() && !editingKey) {
+                            TextButton(onClick = {
+                                keyDraft = apiKey
+                                modelDraft = model
+                                editingKey = true
+                            }) {
+                                Text("⚙ คีย์/รุ่น", color = Pal.muted, fontSize = 10.sp)
+                            }
+                        }
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
                         Text("🎙 พูดคุยกับ AI", color = Pal.text, fontSize = 15.sp, fontWeight = FontWeight.Bold)
                         Spacer(Modifier.width(8.dp))
                         Text(
@@ -894,23 +986,51 @@ fun TalkPanel(view: WebView, viewAlive: AtomicBoolean, onClose: () -> Unit) {
 
                     if (controller == null) {
                         Spacer(Modifier.height(6.dp))
-                        Text(
-                            if (micGranted) "กำลังเตรียมโหมดพูดคุย…" else "ต้องอนุญาตไมโครโฟนก่อน ระบบจึงจะฟังเสียงคุณได้",
-                            color = Pal.text,
-                            fontSize = 13.sp,
-                        )
-                        Spacer(Modifier.height(10.dp))
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Button(
-                                onClick = { permissionLauncher.launch(Manifest.permission.RECORD_AUDIO) },
-                                colors = ButtonDefaults.buttonColors(containerColor = Pal.accent, contentColor = Color(0xFF0A0A0A)),
-                            ) {
-                                Text("ขออนุญาตไมโครโฟน", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                        if (micGranted && backend == GeminiLivePrefs.BACKEND_GEMINI) {
+                            GeminiKeyForm(
+                                keyDraft = keyDraft,
+                                modelDraft = modelDraft,
+                                onKeyChange = { keyDraft = it },
+                                onModelChange = { modelDraft = it },
+                                onSave = { saveGeminiSettings() },
+                                onCancel = null,
+                            )
+                        } else {
+                            Text(
+                                if (micGranted) "กำลังเตรียมโหมดพูดคุย…" else "ต้องอนุญาตไมโครโฟนก่อน ระบบจึงจะฟังเสียงคุณได้",
+                                color = Pal.text,
+                                fontSize = 13.sp,
+                            )
+                            Spacer(Modifier.height(10.dp))
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Button(
+                                    onClick = { permissionLauncher.launch(Manifest.permission.RECORD_AUDIO) },
+                                    colors = ButtonDefaults.buttonColors(containerColor = Pal.accent, contentColor = Color(0xFF0A0A0A)),
+                                ) {
+                                    Text("ขออนุญาตไมโครโฟน", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                }
+                                TextButton(onClick = onClose) { Text("ปิด", color = Pal.muted) }
                             }
-                            TextButton(onClick = onClose) { Text("ปิด", color = Pal.muted) }
                         }
                     } else {
                         Spacer(Modifier.height(6.dp))
+                        if (backend == GeminiLivePrefs.BACKEND_GEMINI && editingKey) {
+                            GeminiKeyForm(
+                                keyDraft = keyDraft,
+                                modelDraft = modelDraft,
+                                onKeyChange = { keyDraft = it },
+                                onModelChange = { modelDraft = it },
+                                onSave = { saveGeminiSettings() },
+                                onCancel = if (apiKey.isNotBlank()) {
+                                    {
+                                        keyDraft = apiKey
+                                        modelDraft = model
+                                        editingKey = false
+                                    }
+                                } else null,
+                            )
+                            Spacer(Modifier.height(8.dp))
+                        }
                         Text(ui.status, color = phaseColor(ui.phase, true), fontSize = 12.sp)
                         if (ui.error.isNotBlank()) {
                             Spacer(Modifier.height(8.dp))
@@ -1003,7 +1123,11 @@ fun TalkPanel(view: WebView, viewAlive: AtomicBoolean, onClose: () -> Unit) {
                         }
                         Spacer(Modifier.height(4.dp))
                         Text(
-                            "อ่านคำตอบด้วยเสียงไทย แล้วค่อยเปิดไมค์ฟังหลังอ่านจบ (ไม่ฟังเสียงตัวเอง) · ระบบถอดเสียงของ Android ไม่สามารถแยกเจ้าของเสียงจากคนอื่นได้ จึงฟังเฉพาะช่วงที่คุณพูดคนเดียว",
+                            if (backend == GeminiLivePrefs.BACKEND_GEMINI) {
+                                "Gemini Live คุยเสียงสองทางกับ Gemini โดยตรง (ไม่ผ่านเอเจนต์/บริบทแชตของ OpenCode) · ใช้ไมค์และลำโพงพร้อมตัดเสียงสะท้อน และเก็บคีย์ไว้ในเครื่องเท่านั้น"
+                            } else {
+                                "อ่านคำตอบด้วยเสียงไทย แล้วค่อยเปิดไมค์ฟังหลังอ่านจบ (ไม่ฟังเสียงตัวเอง) · ระบบถอดเสียงของ Android ไม่สามารถแยกเจ้าของเสียงจากคนอื่นได้ จึงฟังเฉพาะช่วงที่คุณพูดคนเดียว"
+                            },
                             color = Pal.faint,
                             fontSize = 10.sp,
                         )
@@ -1012,6 +1136,62 @@ fun TalkPanel(view: WebView, viewAlive: AtomicBoolean, onClose: () -> Unit) {
             }
         }
     }
+}
+
+@Composable
+private fun GeminiKeyForm(
+    keyDraft: String,
+    modelDraft: String,
+    onKeyChange: (String) -> Unit,
+    onModelChange: (String) -> Unit,
+    onSave: () -> Unit,
+    onCancel: (() -> Unit)?,
+) {
+    Text(
+        "ใช้ Gemini API Key ของคุณกับ Gemini Live โดยตรง — คีย์เก็บใน private storage ของแอป",
+        color = Pal.text,
+        fontSize = 12.sp,
+    )
+    Spacer(Modifier.height(8.dp))
+    OutlinedTextField(
+        value = keyDraft,
+        onValueChange = onKeyChange,
+        label = { Text("Gemini API Key", fontSize = 11.sp) },
+        singleLine = true,
+        visualTransformation = PasswordVisualTransformation(),
+        modifier = Modifier.fillMaxWidth(),
+    )
+    Spacer(Modifier.height(6.dp))
+    OutlinedTextField(
+        value = modelDraft,
+        onValueChange = onModelChange,
+        label = { Text("โมเดล (ค่าเริ่มต้น ${GeminiLivePrefs.DEFAULT_MODEL})", fontSize = 11.sp) },
+        singleLine = true,
+        modifier = Modifier.fillMaxWidth(),
+    )
+    Spacer(Modifier.height(8.dp))
+    Row(
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Button(
+            onClick = onSave,
+            enabled = keyDraft.trim().isNotEmpty(),
+            colors = ButtonDefaults.buttonColors(containerColor = Pal.accent, contentColor = Color(0xFF0A0A0A)),
+        ) {
+            Text("บันทึกแล้วเชื่อมต่อ", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+        }
+        val cancel = onCancel
+        if (cancel != null) {
+            TextButton(onClick = cancel) { Text("ยกเลิก", color = Pal.muted, fontSize = 12.sp) }
+        }
+    }
+    Spacer(Modifier.height(4.dp))
+    Text(
+        "คีย์ถูกส่งตรงไปยัง Google Generative Language API ผ่าน WSS เท่านั้น ไม่ถูกพิมพ์ในบันทึกระบบ",
+        color = Pal.faint,
+        fontSize = 10.sp,
+    )
 }
 
 private fun phaseLabel(phase: TalkPhase, micGranted: Boolean): String {

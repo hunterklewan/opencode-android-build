@@ -281,6 +281,14 @@ jobs:
 
           ---
 
+          ## tools.11.80
+          - **Voice Chat เพิ่มแบ็กเอนด์ Gemini 4 Live**: สลับแท็บในแผง “พูดคุยกับ AI” ระหว่าง `Android ฟรี` (TTS + SpeechRecognizer เดิม) และ `Gemini 4 Live` ที่คุยเสียงสองทางผ่าน WebSocket BidiGenerateContent โดยตรง
+          - **ตั้งคีย์ในแผงพูดคุย**: ใส่/แก้ Gemini API Key (ซ่อนเป็นรหัส) และชื่อรุ่น ค่าเริ่มต้น `gemini-4-live`; เก็บคีย์ใน SharedPreferences ส่วนตัวของแอป ไม่พิมพ์คีย์ลง log; ถ้ารุ่นที่ตั้งไว้ใช้ไม่ได้จะลองรุ่นสำรองอัตโนมัติ (`gemini-4-live`, `gemini-live-1`, `gemini-3.8-live`, `gemini-2.5-flash-native-audio-preview-*`)
+          - **เสียงสองทางจริง**: ส่งไมค์ PCM 16 kHz mono 16-bit เป็น `realtimeInput.audio`, รับเสียงตอบ PCM 24 kHz mono 16-bit ผ่าน `AudioTrack` แบบคิวสตรีม, ใช้ AcousticEchoCanceler + NoiseSuppressor, รองรับ interruption/barge-in และสถานะ กำลังเชื่อมต่อ/ฟัง/กำลังตอบ/หยุดชั่วคราว/ผิดพลาด
+          - **ถอดข้อความจาก Gemini Live**: เปิด inputAudioTranscription + outputAudioTranscription แสดง “เสียงที่ได้ยิน” และ “คำตอบล่าสุด” ในแผง; รองรับหยุดชั่วคราว/เล่นต่อ/ลองใหม่ และหยุดเมื่อแอปอยู่เบื้องหลังหรือปิดแผง; เปลี่ยนคีย์/รุ่นแล้วเชื่อมต่อใหม่ทันที
+          - เพิ่ม dependency `com.squareup.okhttp3:okhttp:4.12.0` (มีอยู่แล้วใน repo cache/CI resolve ผ่าน mavenCentral)
+          - หมายเหตุ: โหมด Gemini Live พูดกับ Gemini โดยตรง ไม่ได้ส่งบริบทแชต/เอเจนต์ OpenCode และต้องใช้อินเทอร์เน็ต/โควตาคีย์ของผู้ใช้
+
           ## tools.11.79
           - **เพิ่มโหมด "พูดคุยกับ AI · Voice Chat"** ในเมนู Options: อ่านคำตอบของ AI เป็นเสียงไทยด้วย TTS แล้วเปิดไมค์ฟังเสียงผู้ใช้ ถอดเสียงเป็นข้อความและส่งเข้าแชทให้อัตโนมัติ แล้วฟังคำตอบถัดไปวนต่อเนื่อง
           - **Half-duplex ไม่ฟังเสียงตัวเอง**: ปิด/ทำลาย SpeechRecognizer ระหว่างกำลังอ่านคำตอบหรือ AI กำลังคิด และจะเปิดไมค์ฟังใหม่หลังอ่านจบเท่านั้น; รองรับเลือกถอดเสียงในเครื่องตามการตั้งค่า "ไมค์ · ถอดเสียงในเครื่อง"
@@ -551,7 +559,7 @@ jobs:
           EOF
           apk_url="https://github.com/$GITHUB_REPOSITORY/releases/download/tools-$GITHUB_RUN_ID/OpenCode-Infinite-Tools-arm64.apk"
           sed -i "s|@APK_URL@|$apk_url|g" "$notes"
-          gh release create "tools-$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest --title "OpenCode Infinite tools.11.79 · Voice Chat โหมดพูดคุยเสียงไทย อ่านคำตอบ + ส่งต่ออัตโนมัติ" --notes-file "$notes" OpenCode-Infinite-Tools-arm64.apk OpenCode-Infinite-Tools-arm64.apk.sha256
+          gh release create "tools-$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest --title "OpenCode Infinite tools.11.80 · Voice Chat + Gemini 4 Live สองทางเสียงจริง" --notes-file "$notes" OpenCode-Infinite-Tools-arm64.apk OpenCode-Infinite-Tools-arm64.apk.sha256
   blender:
     if: inputs.blender
     runs-on: ubuntu-latest

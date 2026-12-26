@@ -209,7 +209,7 @@ private fun MoreMenu(ui: InfiniteUi, controller: InfiniteController, onReloadUi:
                 text = {
                     Column {
                         Text("พูดคุยกับ AI · Voice Chat", color = Pal.accent, fontSize = 13.sp)
-                        Text("อ่านคำตอบด้วยเสียง + ฟังเสียงคุณแล้วส่งต่ออัตโนมัติ", color = Pal.muted, fontSize = 10.sp)
+                        Text("Android TTS/ไมค์ ฟรี หรือเลือก Gemini 4 Live ที่ใช้คีย์ของคุณ", color = Pal.muted, fontSize = 10.sp)
                     }
                 },
                 onClick = {
