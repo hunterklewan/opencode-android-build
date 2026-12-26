@@ -5,18 +5,18 @@
 ## สรุปสั้น
 
 - โปรเจกต์หลัก: `/storage/emulated/0/Documents/Codex/opencode-android-build` (branch `main`)
-- โค้ด 11.79 ล่าสุด: `1d35526e` — เพิ่มโหมด **พูดคุยกับ AI · Voice Chat** (TTS อ่านคำตอบเสียงไทย + SpeechRecognizer ฟังและส่งต่ออัตโนมัติ, half-duplex, มีแผงควบคุม/หยุดชั่วคราว/ลองใหม่)
-- Release ล่าสุด: **`tools-51907515217` = tools.11.79**
-  - Release id: `498109558`
-  - Workflow run: `51907515217` (success)
-  - APK: `OpenCode-Infinite-Tools-arm64.apk` — 187,938,308 bytes
-  - SHA-256: `94c0ca699d4b4d08bed1b98f5e016bde2811d398316c076d90e71e081952eb15`
-  - URL: https://github.com/hunterklewan/opencode-android-build/releases/download/tools-51907515217/OpenCode-Infinite-Tools-arm64.apk
-  - `versionCode=2640108`, `versionName=2.64.0-android.17-tools.11.79`
+- โค้ด 11.80 ล่าสุด: `1997b34f` — Voice Chat เพิ่ม **Gemini 4 Live** เป็นแบ็กเอนด์เสียงสองทางจริง (WebSocket BidiGenerateContent, PCM 16k ไมค์ + PCM 24k เล่นผ่าน AudioTrack, AEC/NS, ถอดข้อความ input/output, สลับกับ Android TTS/SpeechRecognizer เดิมได้ในแผง “พูดคุยกับ AI”)
+- Release ล่าสุด: **`tools-51928306507` = tools.11.80**
+  - Release id: `498250860`
+  - Workflow run: `51928306507` (success)
+  - APK: `OpenCode-Infinite-Tools-arm64.apk` — 188,126,899 bytes
+  - SHA-256: `28453917f2a7f0db605f22644512ffbe5e0a29c4c4b8e29967250a0ffc13574c`
+  - URL: https://github.com/hunterklewan/opencode-android-build/releases/download/tools-51928306507/OpenCode-Infinite-Tools-arm64.apk
+  - `versionCode=2640109`, `versionName=2.64.0-android.17-tools.11.80`
   - `LiveBrowser.VERSION=2.0.0-android-4` (ไม่แก้ของ 11.75)
-- บนเครื่องผู้ใช้ ณ ตรวจล่าสุด: ยังไม่ยืนยันติดตั้ง 11.79 — **ต้องกดติดตั้งทับเอง** (คีย์เดิม)
+- บนเครื่องผู้ใช้ ณ ตรวจล่าสุด: ยังไม่ยืนยันติดตั้ง 11.80 — **ต้องกดติดตั้งทับเอง** (คีย์เดิม)
 - ลายเซ็น APK: `cc2614511732ff9b464e75b90459bbd539eaaefdfc9f848e9d2e63a101506f79` (คีย์เดิม ติดตั้งทับได้ ไม่ต้องถอน; ข้อมูล/automation ยังอยู่)
-- Release ที่ต้องเก็บไว้ตลอด: `tools-51907515217` และ `blender-runtime` (release id `485125608`) — ลบ release/tag `tools-*` เก่าทั้งหมดแล้ว (`tools-51882166285`, `tools-51638370220`, `tools-51628124540`) เหลือชุดล่าสุดชุดเดียว + blender-runtime
+- Release ที่ต้องเก็บไว้ตลอด: `tools-51928306507` และ `blender-runtime` (release id `485125608`) — ลบ release/tag `tools-*` เก่าทั้งหมดแล้ว (`tools-51907515217`, `tools-51882166285`, `tools-51638370220`, `tools-51628124540`) เหลือชุดล่าสุดชุดเดียว + blender-runtime
 
 ## วิธีทำงาน (สำคัญ)
 
@@ -54,6 +54,16 @@
 - Upstream OpenCode ใหม่เป็น desktop/plugin-focused และไม่มี Android APK pipeline: คง native libs `v2.64.0-android.17` แล้วพอร์ตเฉพาะ engine fixes ที่ปลอดภัย (ดู 11.73/11.72)
 
 ## สรุปการเปลี่ยนแปลงล่าสุด
+
+### tools.11.80 — Voice Chat + Gemini 4 Live สองทางเสียงจริง
+- **เพิ่มตัวเลือกแบ็กเอนด์ในแผง “พูดคุยกับ AI”**: แท็บ `Android ฟรี` (TTS + SpeechRecognizer เดิม) กับ `Gemini 4 Live` (คีย์ผู้ใช้) พร้อมฟอร์มกรอก/แก้ Gemini API Key (ซ่อนรหัส) และชื่อรุ่น ค่าเริ่มต้น `gemini-4-live`; บันทึกใน SharedPreferences ส่วนตัว `voice_talk`, เปลี่ยนค่าแล้วสร้าง controller ใหม่ทันที
+- **ไคลเอนต์ `GeminiLiveVoice.kt`** (ใหม่ ~857 บรรทัด): OkHttp WebSocket ต่อไป `generativelanguage.googleapis.com/ws/...BidiGenerateContent?key=...`, ส่ง setup JSON (`AUDIO`, `th-TH`, voice `Aoede`, input/output transcription), วนลองรุ่นสำรอง `gemini-4-live` → `gemini-live-1` → `gemini-3.8-live` → `gemini-2.5-flash-native-audio-preview-12-2025` → `...-09-2025` เมื่อรุ่นที่ตั้งใช้ไม่ได้ก่อน setup สำเร็จ, จำแนก error 401/403 เป็นข้อความคีย์ผิด, หลุดหลังเชื่อมต่อแล้วแจ้ง error/กดลองใหม่
+- **เสียงสองทาง**: `AudioRecord` 16 kHz mono PCM16 (VOICE_COMMUNICATION/MIC + AcousticEchoCanceler + NoiseSuppressor) ส่ง `realtimeInput.audio` base64; รับ `serverContent.modelTurn.parts[].inlineData` audio/pcm 24 kHz mono PCM16 เล่นคิวผ่าน `AudioTrack` (`PcmPlayer` คิว + ประมาณเวลาเล่นจบ), รองรับ `interrupted` ล้างคิว, `turnComplete`, ถอดข้อความ input/output มาแสดงใน `TalkUi.heard/answer`; หยุด/เล่นต่อ/ปิด/เบื้องหลัง lifecycle เดิมของ `VoiceTalkSession`
+- **`VoiceTalk.kt`**: เพิ่ม interface `VoiceTalkSession`, `GeminiLivePrefs`, ฟอร์ม `GeminiKeyForm`, แท็บเลือกแบ็กเอนด์ และข้อความส่วนท้ายแยกโหมด Android กับ Gemini (Gemini คุยตรงกับ Gemini ไม่มีบริบทแชต OpenCode)
+- **Dependency**: เพิ่ม `com.squareup.okhttp3:okhttp:4.12.0` ใน `android/app/build.gradle.kts`; bump `android/version.properties` เป็น `2640109` / `2.64.0-android.17-tools.11.80`; อัปเดต release title/notes (`## tools.11.80`) และคำอธิบายเมนู Voice Chat
+- **build**: run `51928306507` success; commit `1997b34f`; release `tools-51928306507` id `498250860`; APK 188,126,899 bytes, sha256 `28453917f2a7f0db605f22644512ffbe5e0a29c4c4b8e29967250a0ffc13574c` (ดาวน์โหลดตรวจแล้วตรงกับ `.sha256`, zip 174 entries ปกติ)
+- **cleanup**: ลบ release/tag `tools-51907515217` (id 498109558) และ artifact เก่า run `51907515217` (`17896855605`, `17896735059`); เหลือ `tools-51928306507` + `blender-runtime` (id 485125608)
+- **ข้อจำกัด**: Gemini Live ต้องใช้คีย์/internet ของผู้ใช้และโควตาตามบัญชี; ยังไม่ทดสอบเสียงจริงบนเครื่องผู้ใช้ (รอติดตั้ง 11.80); คีย์เก็บ plaintext ใน SharedPreferences ส่วนตัวแอป (ยังไม่เข้ารหัส Keystore)
 
 ### tools.11.79 — Voice Chat โหมดพูดคุยเสียงไทย
 - **เพิ่มเมนู**: MoreMenu → "พูดคุยกับ AI · Voice Chat" เปิดแผง `TalkPanel` (Compose Dialog) ครบมีสถานะ, ข้อความที่ได้ยิน, คำตอบล่าสุด, ปุ่มหยุดชั่วคราว/เล่นต่อ/ลองใหม่/ปิด; ขอสิทธิ์ไมค์เมื่อเปิดแผงครั้งแรก
