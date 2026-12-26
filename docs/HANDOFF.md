@@ -5,18 +5,18 @@
 ## สรุปสั้น
 
 - โปรเจกต์หลัก: `/storage/emulated/0/Documents/Codex/opencode-android-build` (branch `main`)
-- โค้ด 11.78 ล่าสุด: `27a16c41` — พอร์ต upstream 0.6.1: Stop purge/stale-recovery gate (`f69e8ce7`), source audit hardening (`4532b47c`), auto-compact เมื่อ resume ชน free-limit ทันที (`41b3427b`)
-- Release ล่าสุด: **`tools-51882166285` = tools.11.78**
-  - Release id: `497950954`
-  - Workflow run: `51882166285` (success)
-  - APK: `OpenCode-Infinite-Tools-arm64.apk` — 187,913,667 bytes
-  - SHA-256: `83d5800fb829aac2256a36eb92f65b8addeb726102eddbc621bd23285884b8ff`
-  - URL: https://github.com/hunterklewan/opencode-android-build/releases/download/tools-51882166285/OpenCode-Infinite-Tools-arm64.apk
-  - `versionCode=2640107`, `versionName=2.64.0-android.17-tools.11.78`
+- โค้ด 11.79 ล่าสุด: `1d35526e` — เพิ่มโหมด **พูดคุยกับ AI · Voice Chat** (TTS อ่านคำตอบเสียงไทย + SpeechRecognizer ฟังและส่งต่ออัตโนมัติ, half-duplex, มีแผงควบคุม/หยุดชั่วคราว/ลองใหม่)
+- Release ล่าสุด: **`tools-51907515217` = tools.11.79**
+  - Release id: `498109558`
+  - Workflow run: `51907515217` (success)
+  - APK: `OpenCode-Infinite-Tools-arm64.apk` — 187,938,308 bytes
+  - SHA-256: `94c0ca699d4b4d08bed1b98f5e016bde2811d398316c076d90e71e081952eb15`
+  - URL: https://github.com/hunterklewan/opencode-android-build/releases/download/tools-51907515217/OpenCode-Infinite-Tools-arm64.apk
+  - `versionCode=2640108`, `versionName=2.64.0-android.17-tools.11.79`
   - `LiveBrowser.VERSION=2.0.0-android-4` (ไม่แก้ของ 11.75)
-- บนเครื่องผู้ใช้ ณ ตรวจล่าสุด: ยังไม่ยืนยันติดตั้ง 11.78 — **ต้องกดติดตั้งทับเอง** (คีย์เดิม)
+- บนเครื่องผู้ใช้ ณ ตรวจล่าสุด: ยังไม่ยืนยันติดตั้ง 11.79 — **ต้องกดติดตั้งทับเอง** (คีย์เดิม)
 - ลายเซ็น APK: `cc2614511732ff9b464e75b90459bbd539eaaefdfc9f848e9d2e63a101506f79` (คีย์เดิม ติดตั้งทับได้ ไม่ต้องถอน; ข้อมูล/automation ยังอยู่)
-- Release ที่ต้องเก็บไว้ตลอด: `tools-51882166285` และ `blender-runtime` (release id `485125608`) — ลบ release/tag `tools-*` เก่าแล้ว (`tools-51638370220`, `tools-51628124540`) เหลือชุดล่าสุดชุดเดียว + blender-runtime
+- Release ที่ต้องเก็บไว้ตลอด: `tools-51907515217` และ `blender-runtime` (release id `485125608`) — ลบ release/tag `tools-*` เก่าทั้งหมดแล้ว (`tools-51882166285`, `tools-51638370220`, `tools-51628124540`) เหลือชุดล่าสุดชุดเดียว + blender-runtime
 
 ## วิธีทำงาน (สำคัญ)
 
@@ -54,6 +54,16 @@
 - Upstream OpenCode ใหม่เป็น desktop/plugin-focused และไม่มี Android APK pipeline: คง native libs `v2.64.0-android.17` แล้วพอร์ตเฉพาะ engine fixes ที่ปลอดภัย (ดู 11.73/11.72)
 
 ## สรุปการเปลี่ยนแปลงล่าสุด
+
+### tools.11.79 — Voice Chat โหมดพูดคุยเสียงไทย
+- **เพิ่มเมนู**: MoreMenu → "พูดคุยกับ AI · Voice Chat" เปิดแผง `TalkPanel` (Compose Dialog) ครบมีสถานะ, ข้อความที่ได้ยิน, คำตอบล่าสุด, ปุ่มหยุดชั่วคราว/เล่นต่อ/ลองใหม่/ปิด; ขอสิทธิ์ไมค์เมื่อเปิดแผงครั้งแรก
+- **อ่านคำตอบเสียงไทย (TTS)**: ใช้ Android `TextToSpeech` ภาษา th-TH (fallback default), rate 1.02, แบ่งคำตอบเป็นท่อน ≤3400 ตัวอักษร, อ่านเฉพาะคำตอบผู้ช่วยล่าสุดผ่าน `window.ocTalkState()`, ล้าง markdown/code fence ก่อนอ่าน, กันอ่านซ้ำด้วย key `partId:length:hash`
+- **ฟังและส่งต่ออัตโนมัติ**: `SpeechRecognizer` th-TH ทีละเทิร์น (on-device ถ้าเปิด `localVoice` และ API31+), half-duplex ทำลาย recognizer ระหว่าง TTS/AI กำลังตอบ, เมื่อได้ข้อความ ▶ `window.ocTalkSend(text)` ใส่ช่อง composer แล้วคลิกปุ่มส่ง, รอคำตอบใหม่จน busy=false นิ่ง 4 รอบ (สูงสุด 300 วิ) แล้ววนอ่านต่อ
+- **JS asset ใหม่ `chat-talk.js`**: `ocTalkState()` ดึงข้อความ assistant จาก `[data-timeline-row="AssistantPart"] [data-component="text-part"]` (fallback) และตรวจ busy จาก `session-working`/aria-busy/stop icon; `ocTalkSend()` ใช้ execCommand insertText + คลิก submit; workflow ตรวจ `unzip cmp` + `node --check`
+- **Manifest**: เพิ่ม `<queries>` intent `android.intent.action.TTS_SERVICE`
+- **ข้อจำกัด**: Android SpeechRecognizer ระบุตัวตนเจ้าของเสียงไม่ได้ จึงกันเสียงตัวเองด้วย half-duplex (ปิดไมค์ตอนอ่าน/คิด) ไม่ได้แยกเสียงคนอื่นในห้อง
+- **build**: run `51907515217` success; commit `1d35526e`; release `tools-51907515217` id `498109558`; APK 187,938,308 bytes, sha256 `94c0ca699d4b4d08bed1b98f5e016bde2811d398316c076d90e71e081952eb15`
+- **cleanup**: ลบ release/tag/artifact `tools-51882166285` หลังตรวจ release ใหม่แล้ว; เหลือ `tools-51907515217` + `blender-runtime` (id 485125608)
 
 ### tools.11.78 — upstream 0.6.1 engine hardening + auto-compact
 - **อัปเดตจาก upstream**: fetch `jekooo/opencode-infinite` ถึง `2d43de90` (baseline เดิม `f7f1fa09` plugin v0.5.0); พอร์ตเฉพาะ 3 คอมมิตที่เกี่ยวกับ engine แบบ Android-safe: `f69e8ce7` (purge pending work on Stop / gate stale recovery), `4532b47c` (source audit hardening), `41b3427b` (auto-compact หลัง resume ชน free-limit ทันที)
