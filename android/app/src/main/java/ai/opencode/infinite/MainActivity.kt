@@ -76,6 +76,8 @@ import ai.opencode.infinite.runtime.ServerService
 import ai.opencode.infinite.ui.InfiniteBar
 import ai.opencode.infinite.ui.InfiniteSheet
 import ai.opencode.infinite.ui.Pal
+import ai.opencode.infinite.ui.TalkPanel
+import ai.opencode.infinite.ui.TalkState
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -496,6 +498,7 @@ private fun App(controller: InfiniteController) {
                         val liveTabs = org.json.JSONArray(browserSlots.keys.toList())
                         view.evaluateJavascript("window.ocBrowserTab?.recover($liveTabs)", null)
                         view.evaluateJavascript(context.assets.open("chat-voice.js").bufferedReader().use { it.readText() }, null)
+                        view.evaluateJavascript(context.assets.open("chat-talk.js").bufferedReader().use { it.readText() }, null)
                         view.evaluateJavascript(context.assets.open("winter.js").bufferedReader().use { it.readText() },null)
                         view.evaluateJavascript(context.assets.open("theme-studio.js").bufferedReader().use { it.readText() },null)
                         val theme=ai.opencode.infinite.runtime.Designer.saved(context)
@@ -717,6 +720,7 @@ private fun App(controller: InfiniteController) {
             viewAlive.set(false)
             localRecording = false
             voiceRequest.set(null)
+            TalkState.open = false
             if (viewRef.compareAndSet(view, null)) {
                 downloadBridge.close()
             }
@@ -905,6 +909,7 @@ private fun App(controller: InfiniteController) {
                 }
             }
         }) { insertVoice(it) }
+        if (TalkState.open) TalkPanel(view, viewAlive) { TalkState.open = false }
         if (!barHidden || !server.running) InfiniteBar(ui, controller, reloadUi, resetLimit) { showBar(false) }
     }
     InfiniteSheet(ui, controller, requestStorage)

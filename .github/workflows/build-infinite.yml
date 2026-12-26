@@ -243,11 +243,13 @@ jobs:
           unzip -p "$out" assets/designer.js | cmp - android/app/src/main/assets/designer.js
           unzip -p "$out" assets/activity-hide.js | cmp - android/app/src/main/assets/activity-hide.js
           unzip -p "$out" assets/chat-voice.js | cmp - android/app/src/main/assets/chat-voice.js
+          unzip -p "$out" assets/chat-talk.js | cmp - android/app/src/main/assets/chat-talk.js
           node --check android/app/src/main/assets/winter.js
           node --check android/app/src/main/assets/theme-studio.js
           node --check android/app/src/main/assets/designer.js
           node --check android/app/src/main/assets/activity-hide.js
           node --check android/app/src/main/assets/chat-voice.js
+          node --check android/app/src/main/assets/chat-talk.js
           sha256sum "$out" > "$out.sha256"
       - uses: actions/upload-artifact@v4
         with:
@@ -278,6 +280,14 @@ jobs:
           ติดตั้งทับแอปเดิมได้เลย **ไม่ต้องถอน** เพราะเซ็นด้วยคีย์เดิม
 
           ---
+
+          ## tools.11.79
+          - **เพิ่มโหมด "พูดคุยกับ AI · Voice Chat"** ในเมนู Options: อ่านคำตอบของ AI เป็นเสียงไทยด้วย TTS แล้วเปิดไมค์ฟังเสียงผู้ใช้ ถอดเสียงเป็นข้อความและส่งเข้าแชทให้อัตโนมัติ แล้วฟังคำตอบถัดไปวนต่อเนื่อง
+          - **Half-duplex ไม่ฟังเสียงตัวเอง**: ปิด/ทำลาย SpeechRecognizer ระหว่างกำลังอ่านคำตอบหรือ AI กำลังคิด และจะเปิดไมค์ฟังใหม่หลังอ่านจบเท่านั้น; รองรับเลือกถอดเสียงในเครื่องตามการตั้งค่า "ไมค์ · ถอดเสียงในเครื่อง"
+          - **แผงควบคุมโหมดพูดคุย**: แสดงสถานะ กำลังเตรียม/อ่าน/ฟัง/คิด, ข้อความที่ได้ยินล่าสุด, คำตอบล่าสุด, ปุ่มหยุดชั่วคราว/เล่นต่อ/ลองใหม่ และหยุดอัตโนมัติเมื่อแอปอยู่เบื้องหลังหรือหน้าจอเปลี่ยน/WebView ถูกทำลาย
+          - **อ่านข้อความยาวแบบแบ่งท่อน**: ตัดเป็นท่อนละไม่เกิน 3,400 ตัวอักษรและอ่านต่อเนื่องเป็นคิว, ล้าง markdown/โค้ดบล็อกให้อ่านลื่นขึ้น, เก็บสถานะและคำตอบล่าสุดบนแผงควบคุม
+          - ข้อจำกัดที่ตั้งใจ: Android SpeechRecognizer ระบุตัวตนเจ้าของเสียงไม่ได้ จึงฟังเฉพาะช่วงที่ผู้ใช้พูดคนเดียวหลังเสียงอ่านจบ (ไม่เปิดไมค์แทรกระหว่าง AI พูด)
+          - เพิ่ม `<queries>` TTS_SERVICE ใน AndroidManifest และตรวจ `chat-talk.js` ใน workflow (`cmp` + `node --check`)
 
           ## tools.11.78
           - **อัปเดตเอนจินจาก upstream `plugin-v0.5.0 → v0.6.1` (เฉพาะส่วนที่ปลอดภัยกับ Android)**: รวมงาน Stop / stale recovery, source audit hardening และ auto-compact หลังรีลิมิตทันที
@@ -541,7 +551,7 @@ jobs:
           EOF
           apk_url="https://github.com/$GITHUB_REPOSITORY/releases/download/tools-$GITHUB_RUN_ID/OpenCode-Infinite-Tools-arm64.apk"
           sed -i "s|@APK_URL@|$apk_url|g" "$notes"
-          gh release create "tools-$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest --title "OpenCode Infinite tools.11.78 · upstream 0.6.1 engine hardening + auto-compact on limit" --notes-file "$notes" OpenCode-Infinite-Tools-arm64.apk OpenCode-Infinite-Tools-arm64.apk.sha256
+          gh release create "tools-$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest --title "OpenCode Infinite tools.11.79 · Voice Chat โหมดพูดคุยเสียงไทย อ่านคำตอบ + ส่งต่ออัตโนมัติ" --notes-file "$notes" OpenCode-Infinite-Tools-arm64.apk OpenCode-Infinite-Tools-arm64.apk.sha256
   blender:
     if: inputs.blender
     runs-on: ubuntu-latest

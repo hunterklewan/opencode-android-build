@@ -208,6 +208,18 @@ private fun MoreMenu(ui: InfiniteUi, controller: InfiniteController, onReloadUi:
             DropdownMenuItem(
                 text = {
                     Column {
+                        Text("พูดคุยกับ AI · Voice Chat", color = Pal.accent, fontSize = 13.sp)
+                        Text("อ่านคำตอบด้วยเสียง + ฟังเสียงคุณแล้วส่งต่ออัตโนมัติ", color = Pal.muted, fontSize = 10.sp)
+                    }
+                },
+                onClick = {
+                    open = false
+                    TalkState.open = true
+                },
+            )
+            DropdownMenuItem(
+                text = {
+                    Column {
                         Text("ซ่อนแถบรีลิมิต", color = Pal.text, fontSize = 13.sp)
                         Text("แตะปุ่ม « ที่ขอบซ้ายเพื่อแสดงอีกครั้ง", color = Pal.muted, fontSize = 11.sp)
                     }
