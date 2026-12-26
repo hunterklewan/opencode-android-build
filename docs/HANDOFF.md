@@ -1,22 +1,22 @@
 # OpenCode Infinite Android — Handoff / สถานะล่าสุด
 
-อัปเดต: 2026-12-24 (Asia/Bangkok)
+อัปเดต: 2026-12-26 (Asia/Bangkok)
 
 ## สรุปสั้น
 
 - โปรเจกต์หลัก: `/storage/emulated/0/Documents/Codex/opencode-android-build` (branch `main`)
-- โค้ด 11.76 ล่าสุด: `76fa6a3a` + follow-up `20fce5c7` — แก้ auto-rotate/รีลิมิต (Auto ไม่เอา Tor, UI ไม่เขียวปลอม, แตะ Auto-rotate ตอน Direct จะ reconnect)
-- Release ล่าสุด: **`tools-51586732234` = tools.11.76**
-  - Release id: `496104197`
-  - Workflow run: `51586732234` (success)
-  - APK: `OpenCode-Infinite-Tools-arm64.apk` — 187,872,707 bytes
-  - SHA-256: `96de754f7d458006e89785e2c26743a3e4a580506e191092f93cf007e02d9352`
-  - URL: https://github.com/hunterklewan/opencode-android-build/releases/download/tools-51586732234/OpenCode-Infinite-Tools-arm64.apk
-  - `versionCode=2640104`, `versionName=2.64.0-android.17-tools.11.76`
+- โค้ด 11.78 ล่าสุด: `27a16c41` — พอร์ต upstream 0.6.1: Stop purge/stale-recovery gate (`f69e8ce7`), source audit hardening (`4532b47c`), auto-compact เมื่อ resume ชน free-limit ทันที (`41b3427b`)
+- Release ล่าสุด: **`tools-51882166285` = tools.11.78**
+  - Release id: `497950954`
+  - Workflow run: `51882166285` (success)
+  - APK: `OpenCode-Infinite-Tools-arm64.apk` — 187,913,667 bytes
+  - SHA-256: `83d5800fb829aac2256a36eb92f65b8addeb726102eddbc621bd23285884b8ff`
+  - URL: https://github.com/hunterklewan/opencode-android-build/releases/download/tools-51882166285/OpenCode-Infinite-Tools-arm64.apk
+  - `versionCode=2640107`, `versionName=2.64.0-android.17-tools.11.78`
   - `LiveBrowser.VERSION=2.0.0-android-4` (ไม่แก้ของ 11.75)
-- บนเครื่องผู้ใช้ ณ ตรวจล่าสุด: ติดตั้ง **tools.11.75 แล้ว** (2026-12-24 18:16, base.apk 187,872,707 bytes) — **11.76 ต้องกดติดตั้งทับเอง**; หลังติดตั้งถ้าสถานะยัง Direct/ไม่รี ให้แตะ **AUTO หนึ่งครั้ง** (หรือแตะ Auto-rotate) เพื่อ reconnect
+- บนเครื่องผู้ใช้ ณ ตรวจล่าสุด: ยังไม่ยืนยันติดตั้ง 11.78 — **ต้องกดติดตั้งทับเอง** (คีย์เดิม)
 - ลายเซ็น APK: `cc2614511732ff9b464e75b90459bbd539eaaefdfc9f848e9d2e63a101506f79` (คีย์เดิม ติดตั้งทับได้ ไม่ต้องถอน; ข้อมูล/automation ยังอยู่)
-- Release ที่ต้องเก็บไว้ตลอด: `tools-51586732234` และ `blender-runtime` (release id `485125608`) — ลบ release/tag/artifact เก่าของ `tools-*` แล้วเหลือชุดล่าสุดชุดเดียว (ลบแล้ว: tools-51499560651, tools-51586362733)
+- Release ที่ต้องเก็บไว้ตลอด: `tools-51882166285` และ `blender-runtime` (release id `485125608`) — ลบ release/tag `tools-*` เก่าแล้ว (`tools-51638370220`, `tools-51628124540`) เหลือชุดล่าสุดชุดเดียว + blender-runtime
 
 ## วิธีทำงาน (สำคัญ)
 
@@ -54,6 +54,16 @@
 - Upstream OpenCode ใหม่เป็น desktop/plugin-focused และไม่มี Android APK pipeline: คง native libs `v2.64.0-android.17` แล้วพอร์ตเฉพาะ engine fixes ที่ปลอดภัย (ดู 11.73/11.72)
 
 ## สรุปการเปลี่ยนแปลงล่าสุด
+
+### tools.11.78 — upstream 0.6.1 engine hardening + auto-compact
+- **อัปเดตจาก upstream**: fetch `jekooo/opencode-infinite` ถึง `2d43de90` (baseline เดิม `f7f1fa09` plugin v0.5.0); พอร์ตเฉพาะ 3 คอมมิตที่เกี่ยวกับ engine แบบ Android-safe: `f69e8ce7` (purge pending work on Stop / gate stale recovery), `4532b47c` (source audit hardening), `41b3427b` (auto-compact หลัง resume ชน free-limit ทันที)
+- **ไม่พอร์ต**: wallpaper/Kitty + plugin v0.6.2 (upstream revert ไปแล้ว), desktop/plugin TS/GUI, telemetry/control API, `infinite-tokens` hardening (เสี่ยงและ local เป็นเวอร์ชัน custom)
+- **ไฟล์ที่แก้**: `web/crates/infinite-core/src/engine/{mod.rs,net.rs,probe.rs}` และ `web/crates/infinite-core/src/watch.rs`; bump `android/version.properties` เป็น `2640107` / `tools.11.78`; อัปเดต workflow release title + notes
+- **Stop purge/stale gate**: latch `STOPPED` + `STOP_GENERATION`, `reset_for_stop()` เคลียร์ watch state/pending/limit waiters/status, ตรวจ stop/cancel ก่อนและหลัง await ใน rotate/auto/new_ip/probe/resume/SSE/watch; add unit test stale stop generation
+- **Audit hardening**: `run_clean`/`probe_cli` อ่าน pipe แบบ capped 2 MiB (กัน deadlock/memory blowup), `fetch_list` จำกัด `MAX_LIST_BYTES`, `normalize_proxy` กัน UTF-8 slice panic, `mode_live(URNETWORK)` probe exit IP จริง, `tunnels_listening` รวม `LANTERN_SOCKS`
+- **Auto-compact**: `session_needs_compact` + `maybe_compact_before_resume` (`OPENCODE_INFINITE_COMPACT_TOKENS`, default AnyNonEmpty, `0` ปิด, เลข = min tokens; cooldown 5 นาที) เรียกหลัง `clean_trailing_retries` ถ้า `reverted && burned_after_resume`
+- **build**: run `51882166285` success; commit `27a16c41`; release `tools-51882166285` id `497950954`; APK 187,913,667 bytes, sha256 `83d5800fb829aac2256a36eb92f65b8addeb726102eddbc621bd23285884b8ff`
+- **cleanup**: ลบ release/tag เก่า `tools-51638370220` (id 496448461) และ `tools-51628124540` (id 496380214); เหลือ `tools-51882166285` + `blender-runtime` (id 485125608) เท่านั้น
 
 ### tools.11.76 — รีลิมิต/ออโต้หมุน IP ไม่รี + เขียวปลอม
 - **คำร้องเรียน**: "มันไม่ค่อยรีเลย ... ตอนแรกยังรีออโต้อยู่เลย ถึงขึ้นเขียวเหมือนมันขึ้นหลอกพอผมส่งมันก็รีใหม่" (เพื่อนก็เจอ: ไม่รี + ป้ายบัง)
