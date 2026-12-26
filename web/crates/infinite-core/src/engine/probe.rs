@@ -15,6 +15,7 @@ use serde_json::Value;
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::process::Stdio;
+use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 
 fn is_probe_limit(msg: &str) -> bool {
@@ -127,7 +128,9 @@ pub(super) async fn probe_ip_impl(
         return probe_cli(command, m, cancel_at).await;
     };
 
-    let client = sidecar_client(15)?;
+    let stop_gen = super::stop_generation();
+    let client = sidecar_client(5)?;
+    let probe_deadline = tokio::time::Instant::now() + Duration::from_secs(45);
     let auth = pass.map(|p| format!("Basic {}", STANDARD.encode(format!("opencode:{p}"))));
     let mut parts = m.splitn(2, '/');
     let model_obj = match (parts.next(), parts.next()) {
@@ -136,6 +139,9 @@ pub(super) async fn probe_ip_impl(
         }
         _ => Value::Null,
     };
+    if is_cancelled(cancel_at) || super::stop_changed(stop_gen) {
+        return Ok("stopped".into());
+    }
 
     let mut create_req = client
         .post(format!("{base}/api/session"))
@@ -162,6 +168,9 @@ pub(super) async fn probe_ip_impl(
     let enc_id = percent_encode_component(&id);
 
     let outcome: String = async {
+        if is_cancelled(cancel_at) || super::stop_changed(stop_gen) {
+            return "stopped".to_string();
+        }
         let mut sent_req = client
             .post(format!("{base}/api/session/{enc_id}/prompt"))
             .json(&serde_json::json!({ "text": "Reply with exactly the word: pong" }));
@@ -174,9 +183,14 @@ pub(super) async fn probe_ip_impl(
         if !sent_res.status().is_success() {
             return "failed".to_string();
         }
-        for _ in 0..80 {
-            if cancellable_sleep(Duration::from_millis(500), cancel_at).await {
+        while tokio::time::Instant::now() < probe_deadline {
+            if cancellable_sleep(Duration::from_millis(500), cancel_at).await
+                || super::stop_changed(stop_gen)
+            {
                 return "stopped".to_string();
+            }
+            if tokio::time::Instant::now() >= probe_deadline {
+                break;
             }
             let mut msg_req = client.get(format!("{base}/api/session/{enc_id}/message"));
             if let Some(a) = &auth {
@@ -185,6 +199,9 @@ pub(super) async fn probe_ip_impl(
             let Ok(msg_res) = msg_req.send().await else {
                 continue;
             };
+            if is_cancelled(cancel_at) || super::stop_changed(stop_gen) {
+                return "stopped".to_string();
+            }
             if !msg_res.status().is_success() {
                 continue;
             }
@@ -266,6 +283,9 @@ pub(super) async fn probe_ip_impl(
     }
     if let Ok(mut g) = st().lock() {
         g.probing.remove(&id);
+        if !del_ok {
+            g.probes_cleaned = false;
+        }
         // The prompt's own free-limit event can land after this point. Keep the id blocked for a
         // while so the watcher does not queue a session that is already gone for a resume.
         let done = now_ms();
@@ -333,12 +353,22 @@ async fn probe_cli(
         fn drain<R: std::io::Read + Send + 'static>(
             pipe: Option<R>,
         ) -> Option<std::thread::JoinHandle<String>> {
+            const MAX_BYTES: usize = 2 * 1024 * 1024;
             pipe.map(|mut p| {
                 std::thread::spawn(move || {
                     use std::io::Read as _;
-                    let mut buf = String::new();
-                    let _ = p.read_to_string(&mut buf);
-                    buf
+                    let mut kept = Vec::new();
+                    let mut chunk = [0u8; 8192];
+                    while let Ok(n) = p.read(&mut chunk) {
+                        if n == 0 {
+                            break;
+                        }
+                        let room = MAX_BYTES.saturating_sub(kept.len());
+                        if room > 0 {
+                            kept.extend_from_slice(&chunk[..n.min(room)]);
+                        }
+                    }
+                    String::from_utf8_lossy(&kept).into_owned()
                 })
             })
         }
@@ -390,6 +420,10 @@ async fn probe_cli(
 }
 
 pub(super) async fn cleanup_probe_sessions_impl() -> Result<f64, String> {
+    let stop_gen = super::stop_generation();
+    if super::stop_changed(stop_gen) {
+        return Ok(0.0);
+    }
     let (cleaned, base, pass, probing) = {
         let g = st().lock().map_err(|e| e.to_string())?;
         (
@@ -420,6 +454,9 @@ pub(super) async fn cleanup_probe_sessions_impl() -> Result<f64, String> {
     }
     let mut seen = HashMap::<String, Value>::new();
     while let Some(res_opt) = list_futs.next().await {
+        if super::stop_changed(stop_gen) {
+            return Ok(0.0);
+        }
         if let Some(r) = res_opt
             && r.status().is_success()
             && let Ok(body) = r.json::<Value>().await
@@ -435,10 +472,16 @@ pub(super) async fn cleanup_probe_sessions_impl() -> Result<f64, String> {
     let mut removed = 0.0;
     let mut failed = false;
     for (id, item) in seen {
+        if super::stop_changed(stop_gen) {
+            return Ok(removed);
+        }
         if is_probe_session(&id, item["title"].as_str()) && !probing.contains(&id) {
             let enc = percent_encode_component(&id);
             let mut gone = false;
             for attempt in 0..3 {
+                if super::stop_changed(stop_gen) {
+                    return Ok(removed);
+                }
                 if attempt > 0 {
                     tokio::time::sleep(Duration::from_millis(250)).await;
                 }
@@ -462,7 +505,7 @@ pub(super) async fn cleanup_probe_sessions_impl() -> Result<f64, String> {
         }
     }
     // A pass that left something behind is not "cleaned": the next one retries instead of skipping.
-    if !failed && let Ok(mut g) = st().lock() {
+    if !failed && !super::stop_changed(stop_gen) && let Ok(mut g) = st().lock() {
         g.probes_cleaned = true;
     }
     Ok(removed)
@@ -494,8 +537,12 @@ async fn wait_for_session_idle(
     session_id: &str,
     max_ms: u64,
 ) -> bool {
+    let stop_gen = super::stop_generation();
     let deadline = tokio::time::Instant::now() + Duration::from_millis(max_ms);
     loop {
+        if super::stop_changed(stop_gen) {
+            return false;
+        }
         let active = fetch_active_session_map(client, base, auth).await;
         if let Some(ref map) = active
             && map.get(session_id).is_none()
@@ -509,32 +556,81 @@ async fn wait_for_session_idle(
     }
     match fetch_active_session_map(client, base, auth).await {
         Some(map) => map.get(session_id).is_none(),
-        None => true,
+        None => false,
     }
 }
 
-pub(super) async fn clean_trailing_retries(session_id: &str) -> bool {
+pub(super) struct CleanTrailingResult {
+    pub(super) reverted: bool,
+    pub(super) burned_after_resume: bool,
+}
+
+fn error_is_free_limit(err: &Value) -> bool {
+    let err_ty = err["type"].as_str().unwrap_or("").to_ascii_lowercase();
+    if err_ty.contains("free-limit") {
+        return true;
+    }
+    let err_name = err["name"].as_str().unwrap_or("").to_ascii_lowercase();
+    if err_name.contains("freeusagelimit") {
+        return true;
+    }
+    let msg = err["message"].as_str().unwrap_or("");
+    let data_msg = err["data"]["message"].as_str().unwrap_or("");
+    is_probe_limit(msg) || is_probe_limit(data_msg)
+}
+
+/// True when the trailing barren auto-resume turn (`target_id`) actually ran and immediately
+/// hit a free/rate limit before producing any assistant output.
+pub(crate) fn barren_resume_hit_limit(msgs_asc: &[Value], target_id: &str) -> bool {
+    let Some(pos) = msgs_asc.iter().position(|raw| {
+        let m = raw.get("info").filter(|v| !v.is_null()).unwrap_or(raw);
+        m["id"].as_str() == Some(target_id)
+    }) else {
+        return false;
+    };
+    msgs_asc[pos + 1..].iter().any(|raw| {
+        let m = raw.get("info").filter(|v| !v.is_null()).unwrap_or(raw);
+        let ty = m["type"]
+            .as_str()
+            .or_else(|| m["role"].as_str())
+            .unwrap_or("");
+        matches!(ty, "assistant" | "idle") && error_is_free_limit(&m["error"])
+    })
+}
+
+pub(super) async fn clean_trailing_retries(session_id: &str) -> CleanTrailingResult {
+    let empty = CleanTrailingResult {
+        reverted: false,
+        burned_after_resume: false,
+    };
+    let stop_gen = super::stop_generation();
+    if super::stop_changed(stop_gen) || super::is_stopped() {
+        return empty;
+    }
     let (base, pass) = st()
         .lock()
         .map(|g| (g.sidecar_url.clone(), g.sidecar_password.clone()))
         .unwrap_or((None, None));
-    let Some(base) = base else { return false };
+    let Some(base) = base else { return empty };
     let Ok(client) = sidecar_client(15) else {
-        return false;
+        return empty;
     };
     let enc = percent_encode_component(session_id);
     let base_url = format!("{base}/api/session/{enc}");
     let auth = pass.map(|p| format!("Basic {}", STANDARD.encode(format!("opencode:{p}"))));
     let idle = wait_for_session_idle(&client, &base, &auth, session_id, 4_000).await;
+    if super::stop_changed(stop_gen) {
+        return empty;
+    }
     let mut req = client.get(format!("{base_url}/message?limit=100&order=desc"));
     if let Some(a) = &auth {
         req = req.header("Authorization", a);
     }
     let Ok(res) = req.send().await else {
-        return false;
+        return empty;
     };
     if !res.status().is_success() {
-        return false;
+        return empty;
     }
     let json: Value = res.json().await.unwrap_or(Value::Null);
     let mut raw_msgs = if let Some(arr) = json.as_array() {
@@ -542,21 +638,25 @@ pub(super) async fn clean_trailing_retries(session_id: &str) -> bool {
     } else if let Some(arr) = json["data"].as_array() {
         arr.clone()
     } else {
-        return false;
+        return empty;
     };
     if raw_msgs.is_empty() {
-        return false;
+        return empty;
     }
     raw_msgs.reverse();
-    let Ok(Some(target_id)) = find_trailing_barren_resume_id(raw_msgs) else {
-        return false;
+    let Ok(Some(target_id)) = find_trailing_barren_resume_id(raw_msgs.clone()) else {
+        return empty;
     };
+    let burned_after_resume = barren_resume_hit_limit(&raw_msgs, &target_id);
     if !idle {
         eprintln!("[infinite] skipped revert in {session_id}: session is still active");
-        return false;
+        return empty;
     }
     let mut staged = false;
     for attempt in 0..3 {
+        if super::stop_changed(stop_gen) {
+            return empty;
+        }
         let mut stage_req = client
             .post(format!("{base_url}/revert/stage"))
             .json(&serde_json::json!({ "messageID": target_id, "files": false }));
@@ -578,16 +678,19 @@ pub(super) async fn clean_trailing_retries(session_id: &str) -> bool {
                     "[infinite] revert/stage failed for {session_id} ({target_id}): HTTP {}",
                     r.status().as_u16()
                 );
-                return false;
+                return empty;
             }
             Err(e) => {
                 eprintln!("[infinite] revert/stage failed for {session_id} ({target_id}): {e}");
-                return false;
+                return empty;
             }
         }
     }
     if !staged {
-        return false;
+        return empty;
+    }
+    if super::stop_changed(stop_gen) || super::is_stopped() {
+        return empty;
     }
     let mut commit_req = client
         .post(format!("{base_url}/revert/commit"))
@@ -596,17 +699,20 @@ pub(super) async fn clean_trailing_retries(session_id: &str) -> bool {
         commit_req = commit_req.header("Authorization", a);
     }
     match commit_req.send().await {
-        Ok(r) if r.status().is_success() => true,
+        Ok(r) if r.status().is_success() => CleanTrailingResult {
+            reverted: true,
+            burned_after_resume,
+        },
         Ok(r) => {
             eprintln!(
                 "[infinite] revert/commit failed for {session_id}: HTTP {}",
                 r.status().as_u16()
             );
-            false
+            empty
         }
         Err(e) => {
             eprintln!("[infinite] revert/commit failed for {session_id}: {e}");
-            false
+            empty
         }
     }
 }
@@ -679,8 +785,168 @@ async fn is_goal_paused_by_free_limit(
     is_free_limit_goal_pause(goal)
 }
 
+const AUTO_COMPACT_COOLDOWN_MS: f64 = 5.0 * 60.0 * 1000.0;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum CompactPolicy {
+    Disabled,
+    AnyNonEmpty,
+    MinTokens(u64),
+}
+
+fn auto_compact_policy() -> CompactPolicy {
+    match std::env::var("OPENCODE_INFINITE_COMPACT_TOKENS") {
+        Ok(raw) => match raw.trim().parse::<u64>() {
+            Ok(0) => CompactPolicy::Disabled,
+            Ok(n) => CompactPolicy::MinTokens(n),
+            Err(_) => CompactPolicy::AnyNonEmpty,
+        },
+        Err(_) => CompactPolicy::AnyNonEmpty,
+    }
+}
+
+fn compact_history() -> &'static Mutex<HashMap<String, f64>> {
+    static MAP: OnceLock<Mutex<HashMap<String, f64>>> = OnceLock::new();
+    MAP.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn message_context_tokens(msg: &Value) -> u64 {
+    let tok = msg.get("tokens").unwrap_or(&Value::Null);
+    let input = tok["input"].as_u64().unwrap_or(0);
+    let cache_read = tok["cache"]["read"].as_u64().unwrap_or(0);
+    let cache_write = tok["cache"]["write"].as_u64().unwrap_or(0);
+    input.saturating_add(cache_read).saturating_add(cache_write)
+}
+
+/// Inspects newest-first session messages after a barren resume burned the new IP.
+/// Returns the context token count to compact when the session has real uncompacted context
+/// matching `policy`, or `None` when disabled / empty / already compacted.
+pub(crate) fn session_needs_compact(
+    messages_desc: &[Value],
+    policy: CompactPolicy,
+) -> Option<u64> {
+    let min_tokens = match policy {
+        CompactPolicy::Disabled => return None,
+        CompactPolicy::AnyNonEmpty => 1,
+        CompactPolicy::MinTokens(n) => n,
+    };
+    for msg in messages_desc {
+        let ty = msg["type"].as_str().unwrap_or("");
+        if matches!(ty, "idle" | "synthetic") {
+            continue;
+        }
+        if ty == "compaction" {
+            return None;
+        }
+        if ty == "assistant" {
+            let total = message_context_tokens(msg);
+            if total == 0 {
+                // Failed free-limit assistant rows carry empty token metadata; keep looking back.
+                continue;
+            }
+            return (total >= min_tokens).then_some(total);
+        }
+    }
+    None
+}
+
+async fn maybe_compact_before_resume(
+    client: &reqwest::Client,
+    base: &str,
+    auth: &Option<String>,
+    session_id: &str,
+    enc: &str,
+    stop_gen: u64,
+    cancel_at: Option<u64>,
+) -> bool {
+    let policy = auto_compact_policy();
+    if policy == CompactPolicy::Disabled
+        || super::is_cancelled(cancel_at)
+        || super::stop_changed(stop_gen)
+        || super::is_stopped()
+    {
+        return false;
+    }
+    let now = now_ms();
+    if let Ok(mut g) = compact_history().lock() {
+        g.retain(|_, at| now - *at < AUTO_COMPACT_COOLDOWN_MS);
+        if g.get(session_id).is_some_and(|at| now - *at < AUTO_COMPACT_COOLDOWN_MS) {
+            return false;
+        }
+    }
+    let mut req = client.get(format!("{base}/api/session/{enc}/message?limit=15&order=desc"));
+    if let Some(a) = auth {
+        req = req.header("Authorization", a);
+    }
+    let Ok(res) = req.send().await else {
+        return false;
+    };
+    if !res.status().is_success() {
+        return false;
+    }
+    let body: Value = res.json().await.unwrap_or(Value::Null);
+    let msgs = if let Some(arr) = body.as_array() {
+        arr
+    } else if let Some(arr) = body["data"].as_array() {
+        arr
+    } else {
+        return false;
+    };
+    let Some(tokens) = session_needs_compact(msgs, policy) else {
+        return false;
+    };
+    if super::is_cancelled(cancel_at) || super::stop_changed(stop_gen) || super::is_stopped() {
+        return false;
+    }
+    let k = (tokens + 500) / 1000;
+    let _ = auto_status(
+        format!("Resume hit limit right away (~{k}k tokens) — compacting after IP switch…"),
+        None,
+        None,
+    );
+    if let Ok(mut g) = compact_history().lock() {
+        g.insert(session_id.to_string(), now_ms());
+    }
+    let mut compact_req = client
+        .post(format!("{base}/api/session/{enc}/compact"))
+        .json(&serde_json::json!({}));
+    if let Some(a) = auth {
+        compact_req = compact_req.header("Authorization", a);
+    }
+    let Ok(resp) = compact_req.send().await else {
+        return false;
+    };
+    if !resp.status().is_success() {
+        eprintln!(
+            "[infinite] auto-compact failed for {session_id}: HTTP {}",
+            resp.status().as_u16()
+        );
+        return false;
+    }
+    // Give the server a beat to start the compaction turn, then wait for it to finish before resume.
+    if cancellable_sleep(Duration::from_millis(1_200), cancel_at).await {
+        return true;
+    }
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(60);
+    while tokio::time::Instant::now() < deadline {
+        if super::is_cancelled(cancel_at) || super::stop_changed(stop_gen) || super::is_stopped() {
+            return true;
+        }
+        if let Some(map) = fetch_active_session_map(client, base, auth).await
+            && map.get(session_id).is_none()
+        {
+            break;
+        }
+        if cancellable_sleep(Duration::from_millis(500), cancel_at).await {
+            return true;
+        }
+    }
+    true
+}
+
 pub(super) async fn resume_session_impl(session_id: String) -> Result<Value, String> {
-    if session_id.is_empty() {
+    let stop_gen = super::stop_generation();
+    if session_id.is_empty() || super::is_stopped() || super::stop_changed(stop_gen) {
         return Ok(Value::Bool(false));
     }
     if let Ok(mut g) = st().lock() {
@@ -689,13 +955,44 @@ pub(super) async fn resume_session_impl(session_id: String) -> Result<Value, Str
         let now = now_ms();
         g.resumed_at
             .retain(|_, at| now - *at < super::RENDERER_QUIET_MS);
+        if super::stop_changed(stop_gen) || super::is_stopped() {
+            return Ok(Value::Bool(false));
+        }
         g.resumed_at.insert(session_id.clone(), now);
     }
-    let _ = clean_trailing_retries(&session_id).await;
+    let cleaned = clean_trailing_retries(&session_id).await;
+    if super::stop_changed(stop_gen) || super::is_stopped() {
+        return Ok(Value::Bool(false));
+    }
     let client = sidecar_client(15)?;
     let enc = percent_encode_component(&session_id);
+    if cleaned.reverted
+        && cleaned.burned_after_resume
+        && let Some((base, pass)) = st()
+            .lock()
+            .ok()
+            .and_then(|g| g.sidecar_url.clone().map(|b| (b, g.sidecar_password.clone())))
+    {
+        let auth = pass.map(|p| format!("Basic {}", STANDARD.encode(format!("opencode:{p}"))));
+        let _ = maybe_compact_before_resume(
+            &client,
+            &base,
+            &auth,
+            &session_id,
+            &enc,
+            stop_gen,
+            None,
+        )
+        .await;
+        if super::stop_changed(stop_gen) || super::is_stopped() {
+            return Ok(Value::Bool(false));
+        }
+    }
     let mut try_goal_resume = super::load_saved().auto_resume_goal;
     for _ in 0..20 {
+        if super::stop_changed(stop_gen) {
+            return Ok(Value::Bool(false));
+        }
         let (base, pass) = st()
             .lock()
             .map(|g| (g.sidecar_url.clone(), g.sidecar_password.clone()))
@@ -704,6 +1001,9 @@ pub(super) async fn resume_session_impl(session_id: String) -> Result<Value, Str
             let auth = pass.map(|p| format!("Basic {}", STANDARD.encode(format!("opencode:{p}"))));
             if try_goal_resume {
                 if is_goal_paused_by_free_limit(&client, &base, &auth, &session_id, &enc).await {
+                    if super::stop_changed(stop_gen) {
+                        return Ok(Value::Bool(false));
+                    }
                     let mut cmd = client
                         .post(format!("{base}/api/session/{enc}/command"))
                         .json(&serde_json::json!({ "name": "goal", "text": "resume" }));
@@ -711,7 +1011,12 @@ pub(super) async fn resume_session_impl(session_id: String) -> Result<Value, Str
                         cmd = cmd.header("Authorization", a);
                     }
                     match cmd.send().await {
-                        Ok(r) if r.status().is_success() => return Ok(Value::Bool(true)),
+                        Ok(r) if r.status().is_success() => {
+                            if super::stop_changed(stop_gen) || super::is_stopped() {
+                                return Ok(Value::Bool(false));
+                            }
+                            return Ok(Value::Bool(true));
+                        }
                         Ok(r) if r.status().as_u16() < 500 => {
                             try_goal_resume = false;
                         }
@@ -724,6 +1029,9 @@ pub(super) async fn resume_session_impl(session_id: String) -> Result<Value, Str
                     try_goal_resume = false;
                 }
             }
+            if super::stop_changed(stop_gen) {
+                return Ok(Value::Bool(false));
+            }
             let mut req = client
                 .post(format!("{base}/api/session/{enc}/synthetic"))
                 .json(&serde_json::json!({ "text": super::AUTO_RESUME_TEXT, "metadata": { "autoResume": true } }));
@@ -731,6 +1039,9 @@ pub(super) async fn resume_session_impl(session_id: String) -> Result<Value, Str
                 req = req.header("Authorization", a);
             }
             if let Some(r) = req.send().await.ok() {
+                if super::stop_changed(stop_gen) || super::is_stopped() {
+                    return Ok(Value::Bool(false));
+                }
                 if r.status().is_success() {
                     return Ok(Value::Bool(true));
                 }
@@ -1175,5 +1486,81 @@ mod probe_session_tests {
             "status": "paused",
             "reason": "Reached the limit of 50 rounds"
         })));
+    }
+
+    #[test]
+    fn session_needs_compact_detects_uncompacted_context_and_respects_policy() {
+        use super::{CompactPolicy, session_needs_compact};
+        use serde_json::json;
+
+        let bloated = vec![
+            json!({ "type": "idle" }),
+            json!({ "type": "assistant", "error": { "type": "provider.free-limit" } }),
+            json!({ "type": "synthetic" }),
+            json!({
+                "type": "assistant",
+                "tokens": { "input": 16936, "cache": { "read": 128000, "write": 0 } }
+            }),
+        ];
+        assert_eq!(session_needs_compact(&bloated, CompactPolicy::AnyNonEmpty), Some(144_936));
+        assert_eq!(session_needs_compact(&bloated, CompactPolicy::MinTokens(40_000)), Some(144_936));
+        assert_eq!(session_needs_compact(&bloated, CompactPolicy::Disabled), None);
+
+        let small = vec![
+            json!({
+                "type": "assistant",
+                "tokens": { "input": 12319, "cache": { "read": 384, "write": 0 } }
+            }),
+        ];
+        assert_eq!(session_needs_compact(&small, CompactPolicy::AnyNonEmpty), Some(12_703));
+        assert_eq!(session_needs_compact(&small, CompactPolicy::MinTokens(40_000)), None);
+
+        let empty = vec![
+            json!({ "type": "user", "text": "hi" }),
+            json!({ "type": "assistant", "error": { "type": "provider.free-limit" } }),
+        ];
+        assert_eq!(session_needs_compact(&empty, CompactPolicy::AnyNonEmpty), None);
+
+        let already_compacted = vec![
+            json!({ "type": "idle" }),
+            json!({ "type": "compaction", "tokens": { "input": 143, "cache": { "read": 108800, "write": 0 } } }),
+            json!({
+                "type": "assistant",
+                "tokens": { "input": 16936, "cache": { "read": 128000, "write": 0 } }
+            }),
+        ];
+        assert_eq!(session_needs_compact(&already_compacted, CompactPolicy::AnyNonEmpty), None);
+    }
+
+    #[test]
+    fn barren_resume_hit_limit_only_matches_limit_after_resume() {
+        use super::barren_resume_hit_limit;
+        use serde_json::json;
+
+        let burned = vec![
+            json!({ "id": "m1", "type": "assistant", "tokens": { "input": 50000 } }),
+            json!({ "id": "m2", "type": "synthetic", "text": "continue" }),
+            json!({ "id": "m3", "type": "assistant", "error": { "type": "provider.free-limit" } }),
+            json!({ "id": "m4", "type": "idle", "outcome": "failed" }),
+        ];
+        assert!(barren_resume_hit_limit(&burned, "m2"));
+
+        let legacy_name = vec![
+            json!({ "id": "m2", "type": "synthetic", "text": "continue" }),
+            json!({ "id": "m3", "type": "assistant", "error": { "name": "FreeUsageLimitError" } }),
+        ];
+        assert!(barren_resume_hit_limit(&legacy_name, "m2"));
+
+        let transport_only = vec![
+            json!({ "id": "m2", "type": "synthetic", "text": "continue" }),
+            json!({ "id": "m3", "type": "assistant", "error": { "type": "provider.transport", "message": "ECONNRESET" } }),
+        ];
+        assert!(!barren_resume_hit_limit(&transport_only, "m2"));
+
+        let pending_only = vec![
+            json!({ "id": "m1", "type": "assistant", "tokens": { "input": 50000 } }),
+            json!({ "id": "m2", "type": "synthetic", "text": "continue" }),
+        ];
+        assert!(!barren_resume_hit_limit(&pending_only, "m2"));
     }
 }

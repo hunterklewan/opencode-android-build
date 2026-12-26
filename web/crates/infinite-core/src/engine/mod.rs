@@ -34,7 +34,7 @@ use std::collections::{HashMap, HashSet};
 use std::net::TcpStream;
 use std::path::{Path, PathBuf};
 use std::process::Child;
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 use tor_proxy::{
@@ -217,6 +217,25 @@ pub fn pending_insert(session_id: &str) {
     {
         g.insert(session_id.to_string());
     }
+}
+
+/// Inserts only while no Stop has happened since `generation` was captured. The check runs under
+/// the pending-set lock, the same lock Stop takes in `pending_take_all`, so a racing Stop either
+/// clears this entry or makes the insert fail; no queued session outlives the Stop press.
+pub(crate) fn pending_insert_for(session_id: &str, generation: u64) -> bool {
+    if session_id.is_empty() {
+        return false;
+    }
+    let Ok(mut g) = pending_set().lock() else {
+        return false;
+    };
+    if STOPPED.load(Ordering::SeqCst)
+        || stop_generation_epoch().load(Ordering::SeqCst) != generation
+    {
+        return false;
+    }
+    g.insert(session_id.to_string());
+    true
 }
 
 pub fn pending_contains(session_id: &str) -> bool {
@@ -498,7 +517,7 @@ fn normalize_proxy(value: &str) -> Option<String> {
     {
         return None;
     }
-    let full = if text.len() >= 7 && text[..7].eq_ignore_ascii_case("http://") {
+    let full = if text.get(..7).is_some_and(|p| p.eq_ignore_ascii_case("http://")) {
         text
     } else {
         format!("http://{text}")
@@ -608,6 +627,9 @@ pub(crate) fn bump_egress_epoch() {
 }
 
 pub(self) fn remember_result(res: Value) -> Value {
+    if is_stopped() {
+        return res;
+    }
     let mode = load_saved().mode;
     if res["ok"].as_bool() == Some(true)
         && let Some(ip) = res["ip"].as_str().filter(|s| !s.is_empty())
@@ -793,21 +815,36 @@ pub async fn fetch_list(url_str: String) -> Result<Value, String> {
         .timeout(Duration::from_secs(10))
         .redirect(reqwest::redirect::Policy::none());
     if literal_ip.is_none() {
-        for addr in &pinned {
-            builder = builder.resolve(&host, *addr);
-        }
+        builder = builder.resolve_to_addrs(&host, &pinned);
     }
     let client = builder.build().map_err(|e| e.to_string())?;
+    const MAX_LIST_BYTES: usize = 2_000_000;
     let text = match client.get(parsed).send().await {
-        Ok(r) if r.status().is_success() => {
-            if r.content_length().is_some_and(|n| n > 2_000_000) {
+        Ok(mut r) if r.status().is_success() => {
+            if r.content_length().is_some_and(|n| n > MAX_LIST_BYTES as u64) {
                 return Ok(serde_json::json!({ "ok": false, "text": "" }));
             }
-            r.text().await.unwrap_or_default()
+            let mut buf = Vec::new();
+            loop {
+                match r.chunk().await {
+                    Ok(Some(chunk)) => {
+                        if buf.len().saturating_add(chunk.len()) > MAX_LIST_BYTES {
+                            return Ok(serde_json::json!({ "ok": false, "text": "" }));
+                        }
+                        buf.extend_from_slice(&chunk);
+                    }
+                    Ok(None) => break,
+                    Err(_) => return Ok(serde_json::json!({ "ok": false, "text": "" })),
+                }
+            }
+            match String::from_utf8(buf) {
+                Ok(s) => s,
+                Err(_) => return Ok(serde_json::json!({ "ok": false, "text": "" })),
+            }
         }
         _ => String::new(),
     };
-    if !text.is_empty() && text.len() <= 2_000_000 {
+    if !text.is_empty() && text.len() <= MAX_LIST_BYTES {
         Ok(serde_json::json!({ "ok": true, "text": text }))
     } else {
         Ok(serde_json::json!({ "ok": false, "text": "" }))
@@ -883,7 +920,14 @@ pub async fn set_options(next: Value) -> Result<Value, String> {
     write_saved(&s)?;
     if old_policy != (s.auto, s.rotate_forever, s.retry_rounds) {
         cancel_rotation();
-        if !s.auto { pending_take_all(); }
+        if turning_auto_off
+            || (old_policy.1 && !s.rotate_forever)
+            || (old_policy.2 && !s.retry_rounds)
+        {
+            crate::watch::reset_watch_state();
+        } else if !s.auto {
+            pending_take_all();
+        }
         if s.retry_rounds && s.auto && !pending_is_empty() {
             crate::watch::runtime().spawn(recovery_rounds::run("", false));
         }
@@ -1136,11 +1180,15 @@ pub async fn prepare_mode() -> Result<Value, String> {
 
 /// Port of `rotate` (`infinite.ts:1134`).
 pub async fn rotate(m: String) -> Result<Value, String> {
+    clear_stop();
     rotate_cancellable(m, None).await
 }
 
 pub(crate) async fn rotate_cancellable(m: String, cancel_at: Option<u64>) -> Result<Value, String> {
-    match m.as_str() {
+    if is_cancelled(cancel_at) {
+        return Ok(stopped_value(m));
+    }
+    let res = match m.as_str() {
         "WARP" => Ok(warp::rotate_warp_cancellable(cancel_at).await),
         "WARP_PLUS" => Ok(warp_plus::connect().await),
         "TOR" => Ok(rotate_tor().await),
@@ -1150,12 +1198,18 @@ pub(crate) async fn rotate_cancellable(m: String, cancel_at: Option<u64>) -> Res
         "PSIPHON" => Ok(rotate_psiphon().await),
         "LANTERN" => Ok(rotate_lantern().await),
         "URNETWORK" => Ok(rotate_urnetwork().await),
-        _ => Ok(serde_json::json!({ "ok": true, "message": "No proxy (NONE)." })),
+        "NONE" => Ok(serde_json::json!({ "ok": false, "message": "No proxy (NONE)." })),
+        _ => Ok(serde_json::json!({ "ok": false, "message": format!("Unknown mode: {m}") })),
+    };
+    if is_cancelled(cancel_at) || is_stopped() {
+        return Ok(stopped_value(m));
     }
+    res
 }
 
 /// Port of `applyMode` (`infinite.ts:1146`).
 pub async fn apply_mode(next: String) -> Result<Value, String> {
+    clear_stop();
     set_mode(next.clone()).await?;
     ensure_proxy_gate_for_mode(&next);
     let res = match next.as_str() {
@@ -1213,6 +1267,7 @@ async fn tunnels_listening() -> bool {
             || local_listening(WARP_DIRECT_PORT)
             || local_listening(PSIPHON_HTTP)
             || local_listening(LANTERN_HTTP)
+            || local_listening(LANTERN_SOCKS)
     })
     .await
     .unwrap_or(false)
@@ -1314,9 +1369,13 @@ fn local_listening(port: u16) -> bool {
 
 async fn mode_live(mode: &str) -> bool {
     // URnetwork's route lives in the settings as a remote proxy URL, so there is no local port to
-    // probe. A stored proxy is the honest answer; `apply_mode` re-checks it before reusing it.
+    // probe. A stored proxy must exit-probe before reuse; `apply_mode` re-checks it either way.
     if mode == "URNETWORK" {
-        return !load_saved().urn_proxy.is_empty();
+        let proxy = load_saved().urn_proxy;
+        if proxy.is_empty() {
+            return false;
+        }
+        return net::exit_ip(Some(proxy.as_str()), "10", 5_000).await.is_some();
     }
     match mode_port(mode) {
         Some(port) => tokio::task::spawn_blocking(move || local_listening(port))
@@ -1329,9 +1388,38 @@ async fn mode_live(mode: &str) -> bool {
 static SWITCH_LOCK: OnceLock<tokio::sync::Mutex<()>> = OnceLock::new();
 static SWITCH_EPOCH: OnceLock<AtomicU64> = OnceLock::new();
 static ROTATE_CANCEL: OnceLock<AtomicU64> = OnceLock::new();
+static STOP_GENERATION: OnceLock<AtomicU64> = OnceLock::new();
+static STOPPED: AtomicBool = AtomicBool::new(false);
 
 fn rotate_cancel_epoch() -> &'static AtomicU64 {
     ROTATE_CANCEL.get_or_init(|| AtomicU64::new(0))
+}
+
+fn stop_generation_epoch() -> &'static AtomicU64 {
+    STOP_GENERATION.get_or_init(|| AtomicU64::new(0))
+}
+
+/// Monotonic marker bumped by every Stop press. Tasks capture it when they start, so work started
+/// before Stop stays invalid even if a later explicit action clears the stopped latch.
+pub fn stop_generation() -> u64 {
+    stop_generation_epoch().load(Ordering::SeqCst)
+}
+
+/// Whether an explicit Stop is active. Automatic limit recovery, watch retries and resume stay
+/// off until the user starts an explicit rotation/route change.
+pub fn is_stopped() -> bool {
+    STOPPED.load(Ordering::SeqCst)
+}
+
+/// Clears the Stop latch for an explicit user action (new IP, rotate, mode pick, auto-connect).
+/// The generation stays where it is; anything spawned before Stop keeps its older generation.
+pub fn clear_stop() {
+    STOPPED.store(false, Ordering::SeqCst);
+}
+
+pub(crate) fn stop_changed(generation: u64) -> bool {
+    STOPPED.load(Ordering::SeqCst)
+        || stop_generation_epoch().load(Ordering::SeqCst) != generation
 }
 
 pub(crate) fn rotate_cancel_token() -> u64 {
@@ -1398,16 +1486,25 @@ pub fn is_recovering() -> bool {
 /// Clears the stored rotation status so a stale wait message cannot survive a cancel or mode
 /// switch. Leaves the recent-status history alone.
 pub fn clear_status() {
-    emit_status_event(StatusEvent {
+    // An explicit Stop clears the slot through this path while `is_stopped()` is already true;
+    // the clearing event must still reach the hook so no stale wait message survives.
+    emit_status_event_unchecked(StatusEvent {
         rotating: false,
         recovering: Some(false),
         ..Default::default()
     });
 }
 
-pub(crate) fn emit_status_event(mut ev: StatusEvent) {
+pub(crate) fn emit_status_event(ev: StatusEvent) {
+    if is_stopped() {
+        return;
+    }
+    emit_status_event_unchecked(ev);
+}
+
+fn emit_status_event_unchecked(mut ev: StatusEvent) {
     if !ev.message.is_empty() {
-        let _ = auto_status(ev.message.clone(), None, None);
+        let _ = auto_status_unchecked(ev.message.clone(), None, None);
     }
     if ev.recovering.is_none() && is_recovering() {
         ev.recovering = Some(true);
@@ -1847,17 +1944,28 @@ pub fn force_unlock(now: Option<f64>) -> Result<Value, String> {
     Ok(Value::String(holder))
 }
 
-/// Interrupts any active IP rotation loop immediately, frees the lock, clears pending resumes,
-/// and turns the `rotateForever` option off.
-pub fn stop_rotate_forever() -> Result<Value, String> {
+/// Shared Stop reset: latch the stopped state, bump the stop generation and cancel token, purge
+/// every watch queue/retry/limit-swap marker and pending resume, and clear the status slot.
+/// In-flight tasks captured an older generation or cancel token and abort on their next check.
+pub fn reset_for_stop() {
+    STOPPED.store(true, Ordering::SeqCst);
+    stop_generation_epoch().fetch_add(1, Ordering::SeqCst);
     cancel_rotation();
+    crate::watch::reset_watch_state();
+    pending_take_all();
+    clear_status();
+}
+
+/// Interrupts any active IP rotation loop immediately, frees the lock, clears pending resumes,
+/// resets all watch/retry/limit-swap state, and turns the `rotateForever` option off.
+pub fn stop_rotate_forever() -> Result<Value, String> {
+    reset_for_stop();
     let mut s = load_saved();
     s.rotate_forever = false;
     s.retry_rounds = false;
     save_saved(&s);
-    pending_take_all();
     let holder = force_unlock(None).unwrap_or_else(|_| Value::String(String::new()));
-    let _ = auto_status("auto-rotate stopped and option turned off.".into(), Some(true), None);
+    let _ = auto_status_unchecked("auto-rotate stopped and option turned off.".into(), Some(true), None);
     clear_status();
     let msg = holder
         .as_str()
@@ -1882,8 +1990,17 @@ pub fn lock_holder(now: Option<f64>) -> Result<Value, String> {
 
 /// Port of `rotateOnly` (`infinite.ts:1290`).
 pub async fn rotate_only() -> Result<Value, String> {
+    rotate_only_cancellable(None).await
+}
+
+/// `rotate_only` for the watchdog path: a rotation that was started before Stop must not apply
+/// its result or status once the cancel token or stop latch moved, even if Stop was cleared.
+pub(crate) async fn rotate_only_cancellable(cancel_at: Option<u64>) -> Result<Value, String> {
     let mode = load_saved().mode;
-    let res = rotate(mode).await?;
+    let res = rotate_cancellable(mode, cancel_at).await?;
+    if is_cancelled(cancel_at) || is_stopped() || res["stopped"].as_bool() == Some(true) {
+        return Ok(stopped_value(load_saved().mode));
+    }
     Ok(remember_result(res))
 }
 
@@ -1986,7 +2103,7 @@ pub(crate) async fn rotate_until_answer_from(max_tries: i64, base: i64) -> Resul
             "message": "None is a direct connection: it has no IP to change. Pick a route first."
         }));
     }
-    if rotation_cancelled(cancel_at) {
+    if rotation_cancelled(cancel_at) || is_stopped() {
         return Ok(stopped_value(before));
     }
     touch_lock();
@@ -2271,6 +2388,7 @@ fn connection_order() -> Vec<&'static str> {
 }
 
 pub async fn auto_connect() -> Result<Value, String> {
+    clear_stop();
     let start = switch_ticket();
     for mode in connection_order() {
         // A WARP that is still coming up often fails its first connect.
@@ -2351,14 +2469,27 @@ pub(super) async fn auto_next(command: &[String]) -> Option<Value> {
 /// use, tests the new address, and keeps rotating while the free model still answers "limit", so
 /// the button reports a working address or says plainly that the route has none left.
 pub async fn new_ip() -> Result<Value, String> {
+    clear_stop();
     // A press honours the attempts set in Settings, like the background path.
     let mut out = rotate_until_answer(load_saved().attempts).await?;
+    if out["stopped"].as_bool() == Some(true) || is_stopped() {
+        return Ok(if out["stopped"].as_bool() == Some(true) {
+            out
+        } else {
+            stopped_value(load_saved().mode)
+        });
+    }
     if out["ok"].as_bool() == Some(true)
         && let Ok(checked) = check_ip().await
-        && checked["ok"].as_bool() == Some(true)
-        && let Some(ip) = checked["ip"].as_str().filter(|s| !s.is_empty())
     {
-        out["ip"] = Value::String(ip.to_string());
+        if is_stopped() {
+            return Ok(stopped_value(load_saved().mode));
+        }
+        if checked["ok"].as_bool() == Some(true)
+            && let Some(ip) = checked["ip"].as_str().filter(|s| !s.is_empty())
+        {
+            out["ip"] = Value::String(ip.to_string());
+        }
     }
     let mode = out["mode"].as_str().map(ToOwned::to_owned).unwrap_or_else(|| load_saved().mode);
     note_result(&mode, &out);
@@ -2387,6 +2518,19 @@ pub async fn hunt_ip(
 
 /// Port of `autoStatus` (`infinite.ts:1443`).
 pub fn auto_status(
+    text: String,
+    done: Option<bool>,
+    time_str: Option<String>,
+) -> Result<Value, String> {
+    // Stale rotation/probe/retry tasks that outlive a Stop press must not rewrite the status note
+    // after the stop; only the stop path itself records its own final note via the unchecked form.
+    if is_stopped() {
+        return Ok(js::undefined());
+    }
+    auto_status_unchecked(text, done, time_str)
+}
+
+fn auto_status_unchecked(
     text: String,
     done: Option<bool>,
     time_str: Option<String>,
@@ -2709,7 +2853,7 @@ pub fn known_ip() -> Result<Value, String> {
 
 /// Reverts trailing barren resume/"continue" attempts before sending another resume.
 pub async fn clean_trailing_retries(session_id: String) -> Result<Value, String> {
-    Ok(Value::Bool(clean_trailing_retries_impl(&session_id).await))
+    Ok(Value::Bool(clean_trailing_retries_impl(&session_id).await.reverted))
 }
 
 #[cfg(test)]
@@ -2971,5 +3115,13 @@ mod tests {
         assert_eq!(last.attempt, Some(3));
         assert_eq!(last.budget, Some(15));
         assert_eq!(last.recovering, Some(true));
+    }
+
+    #[test]
+    fn pending_insert_for_rejects_a_stale_stop_generation() {
+        let sid = "ses_pending_stale_gate_test";
+        let stale = super::stop_generation() ^ 1;
+        assert!(!super::pending_insert_for(sid, stale));
+        assert!(!super::pending_contains(sid));
     }
 }

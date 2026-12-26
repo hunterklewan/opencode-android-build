@@ -63,6 +63,29 @@ pub(super) fn run_clean(file: &str, args: &[&str], timeout_ms: u64) -> (bool, St
     if file == "curl" {
         CURL_MISSING.store(false, Ordering::Relaxed);
     }
+    fn drain_capped<R: Read + Send + 'static>(
+        pipe: Option<R>,
+    ) -> Option<std::thread::JoinHandle<String>> {
+        const MAX_BYTES: usize = 2 * 1024 * 1024;
+        pipe.map(|mut p| {
+            std::thread::spawn(move || {
+                let mut kept = Vec::new();
+                let mut chunk = [0u8; 8192];
+                while let Ok(n) = p.read(&mut chunk) {
+                    if n == 0 {
+                        break;
+                    }
+                    let room = MAX_BYTES.saturating_sub(kept.len());
+                    if room > 0 {
+                        kept.extend_from_slice(&chunk[..n.min(room)]);
+                    }
+                }
+                String::from_utf8_lossy(&kept).into_owned()
+            })
+        })
+    }
+    let out_reader = drain_capped(child.stdout.take());
+    let err_reader = drain_capped(child.stderr.take());
     let deadline = Instant::now() + Duration::from_millis(timeout_ms);
     let ok = loop {
         match child.try_wait() {
@@ -77,12 +100,9 @@ pub(super) fn run_clean(file: &str, args: &[&str], timeout_ms: u64) -> (bool, St
             }
         }
     };
-    let mut out = String::new();
-    if let Some(mut s) = child.stdout.take() {
-        let _ = s.read_to_string(&mut out);
-    }
-    if let Some(mut s) = child.stderr.take() {
-        let _ = s.read_to_string(&mut out);
+    let mut out = out_reader.and_then(|h| h.join().ok()).unwrap_or_default();
+    if let Some(err) = err_reader.and_then(|h| h.join().ok()) {
+        out.push_str(&err);
     }
     (ok, out)
 }

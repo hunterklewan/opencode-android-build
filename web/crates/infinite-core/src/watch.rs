@@ -13,7 +13,7 @@ use crate::engine::{
 use crate::host;
 use serde_json::Value;
 use std::collections::HashSet;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -188,6 +188,45 @@ fn wst_lock() -> std::sync::MutexGuard<'static, WatchState> {
     wst().lock().unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
+fn reset_watch_fields(g: &mut WatchState) {
+    g.last = 0.0;
+    g.streak = 0;
+    g.swapped_at = 0.0;
+    g.retries = 0;
+    g.attempt_base = 0;
+}
+
+/// Clears every watcher queue, cooldown and limit-wait record. Called by the shared Stop path in
+/// `engine::reset_for_stop` and when automatic rotation options turn off.
+pub fn reset_watch_state() {
+    reset_watch_fields(&mut wst_lock());
+    limit_retry_sessions()
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .clear();
+    LIMIT_SWAP_TOKEN.store(0, Ordering::Release);
+    let _ = pending_take_all();
+    active_changed().notify_waiters();
+}
+
+const MAX_SSE_BUFFER_BYTES: usize = 4 * 1024 * 1024;
+
+/// Takes the next `\n\n`-terminated block out of `buffer` as text, advancing `search_from` so
+/// scanning stays O(n) over large streams instead of re-scanning from byte 0 on every chunk.
+fn take_block(buffer: &mut Vec<u8>, search_from: &mut usize) -> Option<String> {
+    let start = (*search_from).min(buffer.len()).saturating_sub(1);
+    let rel = buffer[start..].windows(2).position(|w| w == b"\n\n");
+    let Some(rel_idx) = rel else {
+        *search_from = buffer.len();
+        return None;
+    };
+    let idx = start + rel_idx;
+    let block = String::from_utf8_lossy(&buffer[..idx]).into_owned();
+    buffer.drain(..idx + 2);
+    *search_from = 0;
+    Some(block)
+}
+
 static ACTIVE_CHANGED: OnceLock<tokio::sync::Notify> = OnceLock::new();
 fn active_changed() -> &'static tokio::sync::Notify {
     ACTIVE_CHANGED.get_or_init(tokio::sync::Notify::new)
@@ -198,11 +237,14 @@ fn limit_retry_sessions() -> &'static Mutex<HashSet<String>> {
     LIMIT_RETRY_SESSIONS.get_or_init(|| Mutex::new(HashSet::new()))
 }
 
-static LIMIT_SWAP_WAITING: AtomicBool = AtomicBool::new(false);
-struct ResetBool(&'static AtomicBool);
-impl Drop for ResetBool {
+/// Monotonic token naming the one live limit-swap task. A bool let an older task's drop clobber
+/// the claim of a newer swap started after Stop reset the flag; the token only clears its own.
+static LIMIT_SWAP_TOKEN: AtomicU64 = AtomicU64::new(0);
+static SWAP_SEQ: AtomicU64 = AtomicU64::new(0);
+struct SwapClaim(u64);
+impl Drop for SwapClaim {
     fn drop(&mut self) {
-        self.0.store(false, Ordering::Release);
+        let _ = LIMIT_SWAP_TOKEN.compare_exchange(self.0, 0, Ordering::AcqRel, Ordering::Acquire);
     }
 }
 
@@ -323,10 +365,10 @@ fn active_client() -> Option<&'static reqwest::Client> {
 
 async fn fetch_active_sessions(
     sidecar_url: &(dyn Fn() -> Option<(String, Option<String>)> + Send + Sync),
-) -> Vec<String> {
+) -> Option<Vec<String>> {
     use base64::{Engine, engine::general_purpose::STANDARD};
     let (Some(client), Some((base, pass))) = (active_client(), sidecar_url()) else {
-        return Vec::new();
+        return None;
     };
     let url = format!("{}/api/session/active", base.trim_end_matches('/'));
     let mut req = client.get(&url);
@@ -336,25 +378,22 @@ async fn fetch_active_sessions(
             format!("Basic {}", STANDARD.encode(format!("opencode:{p}"))),
         );
     }
-    let Ok(resp) = req.send().await else {
-        return Vec::new();
-    };
+    let resp = req.send().await.ok()?;
     if !resp.status().is_success() {
-        return Vec::new();
+        return None;
     }
     resp.json::<Value>()
         .await
         .ok()
         .map(|b| parse_active_session_ids(&b))
-        .unwrap_or_default()
 }
 
 async fn current_blocking_sessions(
     sidecar_url: &(dyn Fn() -> Option<(String, Option<String>)> + Send + Sync),
-) -> Vec<String> {
-    let active = fetch_active_sessions(sidecar_url).await;
+) -> Option<Vec<String>> {
+    let active = fetch_active_sessions(sidecar_url).await?;
     let retrying = snapshot_limit_retry_sessions();
-    blocking_active_sessions(&active, pending_contains, &retrying)
+    Some(blocking_active_sessions(&active, pending_contains, &retrying))
 }
 
 /// Waits until all other active (non-probe, non-free-limit-waiting) sessions finish their turn
@@ -366,9 +405,9 @@ async fn wait_for_other_sessions(
     cancel_at: u64,
     abort_if_pending_empty: bool,
 ) -> bool {
-    let mut last_count: Option<usize> = None;
+    let mut last_count: Option<Option<usize>> = None;
     loop {
-        if rotation_cancelled(cancel_at) || !rotation_route_available() {
+        if rotation_cancelled(cancel_at) || super::engine::is_stopped() || !rotation_route_available() {
             return false;
         }
         if abort_if_pending_empty && pending_is_empty() {
@@ -378,12 +417,33 @@ async fn wait_for_other_sessions(
             return false;
         }
         let blocking = current_blocking_sessions(sidecar_url.as_ref()).await;
+        if rotation_cancelled(cancel_at) || super::engine::is_stopped() {
+            return false;
+        }
+        let Some(blocking) = blocking else {
+            // Fail closed on transient active-session lookup errors: never rotate blind while
+            // another chat may still be streaming.
+            if last_count != Some(None) {
+                last_count = Some(None);
+                let msg = "Free limit reached; waiting to confirm active sessions finished before changing IP…".to_string();
+                let _ = auto_status(msg.clone(), None, None);
+                on_update(StatusEvent {
+                    rotating: false,
+                    recovering: Some(true),
+                    message: msg,
+                    ..Default::default()
+                });
+            }
+            let notified = active_changed().notified();
+            let _ = tokio::time::timeout(Duration::from_millis(1_000), notified).await;
+            continue;
+        };
         if blocking.is_empty() {
             return true;
         }
         let count = blocking.len();
-        if last_count != Some(count) {
-            last_count = Some(count);
+        if last_count != Some(Some(count)) {
+            last_count = Some(Some(count));
             let word = if count == 1 { "session" } else { "sessions" };
             let msg = format!(
                 "Free limit reached; waiting for {count} active {word} to finish before changing IP…"
@@ -544,12 +604,15 @@ pub fn start_background_watch(
                     {
                         flush_tokens();
                     }
-                    let mut buffer = String::new();
+                    let mut buffer: Vec<u8> = Vec::new();
+                    let mut search_from: usize = 0;
                     while let Ok(Some(chunk)) = resp.chunk().await {
-                        buffer.push_str(&String::from_utf8_lossy(&chunk));
-                        while let Some(idx) = buffer.find("\n\n") {
-                            let block = buffer[..idx].to_string();
-                            buffer.drain(..idx + 2);
+                        if buffer.len().saturating_add(chunk.len()) > MAX_SSE_BUFFER_BYTES {
+                            eprintln!("[infinite] SSE buffer exceeded {MAX_SSE_BUFFER_BYTES} bytes; reconnecting");
+                            break;
+                        }
+                        buffer.extend_from_slice(&chunk);
+                        while let Some(block) = take_block(&mut buffer, &mut search_from) {
                             let meta = sse_event_meta(&block);
                             if let Some((ref ty, Some(ref ev_sid))) = meta {
                                 if matches!(
@@ -595,6 +658,7 @@ pub fn start_background_watch(
                                 }
                                 // Background swap on free-limit retry: spawned off the SSE reader so
                                 // completion events for parallel sessions keep arriving while we wait.
+                                let swap_token = SWAP_SEQ.fetch_add(1, Ordering::Relaxed) + 1;
                                 let should_spawn = {
                                     let now = now_ms();
                                     let g = wst_lock();
@@ -610,10 +674,11 @@ pub fn start_background_watch(
                                         .and_then(|v| v.as_str().map(ToOwned::to_owned))
                                         .unwrap_or_default();
                                     route_available_for(auto, &mode)
+                                        && !super::engine::is_stopped()
                                         && !locked
                                         && now - g.swapped_at >= 3_000.0
-                                        && LIMIT_SWAP_WAITING
-                                            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+                                        && LIMIT_SWAP_TOKEN
+                                            .compare_exchange(0, swap_token, Ordering::AcqRel, Ordering::Acquire)
                                             .is_ok()
                                 };
                                 if should_spawn {
@@ -621,7 +686,7 @@ pub fn start_background_watch(
                                     let upd_swap = Arc::clone(&upd_sse);
                                     let cancel_at = rotate_cancel_token();
                                     runtime().spawn(async move {
-                                        let _waiting = ResetBool(&LIMIT_SWAP_WAITING);
+                                        let _waiting = SwapClaim(swap_token);
                                         let rec_guard = RecoveryGuard::enter();
                                         let epoch = loop {
                                             if !wait_for_other_sessions(&sc_swap, &upd_swap, cancel_at, false).await {
@@ -649,7 +714,7 @@ pub fn start_background_watch(
                                                 });
                                                 return;
                                             };
-                                            if current_blocking_sessions(sc_swap.as_ref()).await.is_empty() {
+                                            if matches!(current_blocking_sessions(sc_swap.as_ref()).await, Some(ref b) if b.is_empty()) {
                                                 break epoch;
                                             }
                                             let _ = unlock_epoch(epoch);
@@ -955,7 +1020,9 @@ async fn trigger_rotate_async(
             }
             return;
         };
-        if !is_limit_reason(&why) || current_blocking_sessions(sidecar_url.as_ref()).await.is_empty() {
+        if !is_limit_reason(&why)
+            || matches!(current_blocking_sessions(sidecar_url.as_ref()).await, Some(ref b) if b.is_empty())
+        {
             break epoch;
         }
         let _ = unlock_epoch(epoch);
@@ -1204,5 +1271,50 @@ mod tests {
             super::sse_event_meta(prop_block),
             Some(("session.execution.succeeded".to_string(), Some("ses_y".to_string())))
         );
+    }
+
+    #[test]
+    fn stop_reset_fields_zero_every_watch_value() {
+        let mut g = super::WatchState {
+            last: 123.5,
+            streak: 4,
+            swapped_at: 456.0,
+            retries: 2,
+            attempt_base: 5,
+        };
+        super::reset_watch_fields(&mut g);
+        assert_eq!(g.last, 0.0);
+        assert_eq!(g.streak, 0);
+        assert_eq!(g.swapped_at, 0.0);
+        assert_eq!(g.retries, 0);
+        assert_eq!(g.attempt_base, 0);
+    }
+
+    #[test]
+    fn swap_claim_only_releases_its_own_token() {
+        use std::sync::atomic::Ordering;
+        super::LIMIT_SWAP_TOKEN.store(9002, Ordering::Release);
+        {
+            let _claim = super::SwapClaim(9001);
+        }
+        assert_eq!(super::LIMIT_SWAP_TOKEN.load(Ordering::Acquire), 9002);
+        {
+            let _claim = super::SwapClaim(9002);
+        }
+        assert_eq!(super::LIMIT_SWAP_TOKEN.load(Ordering::Acquire), 0);
+    }
+
+    #[test]
+    fn a_chunk_split_inside_a_character_keeps_the_event() {
+        let event = "data: {\"t\":\"ñ\"}\n\n".as_bytes();
+        let split = event.iter().position(|b| *b == 0xC3).expect("ñ is there") + 1;
+        let mut buffer = Vec::new();
+        let mut search_from = 0usize;
+        buffer.extend_from_slice(&event[..split]);
+        assert!(super::take_block(&mut buffer, &mut search_from).is_none(), "no terminator yet");
+        buffer.extend_from_slice(&event[split..]);
+        let block = super::take_block(&mut buffer, &mut search_from).expect("the block is complete now");
+        assert_eq!(block, "data: {\"t\":\"ñ\"}");
+        assert!(super::take_block(&mut buffer, &mut search_from).is_none(), "buffer drained");
     }
 }

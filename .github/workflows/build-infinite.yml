@@ -279,6 +279,18 @@ jobs:
 
           ---
 
+          ## tools.11.78
+          - **อัปเดตเอนจินจาก upstream `plugin-v0.5.0 → v0.6.1` (เฉพาะส่วนที่ปลอดภัยกับ Android)**: รวมงาน Stop / stale recovery, source audit hardening และ auto-compact หลังรีลิมิตทันที
+          - **Stop ล้างงานค้างทั้งหมด**: กดหยุดแล้วล้าง pending session, limit-wait/retry queue, limit-swap marker และสถานะค้าง พร้อม bump generation/latch กันงานเก่าที่วิ่งอยู่กลับมาเขียนสถานะหรือจัดคิวใหม่; `pending_insert_for` กันคิวที่แข่งกับ Stop หลุดรอด; swap token แทน bool กัน task เก่าไปล้าง claim ของ task ใหม่
+          - **กันค้าง/กินแรมตอนอ่าน output ของ curl/probe**: อ่าน stdout/stderr แบบคุมขนาดสูงสุด 2 MB ระหว่างรอ process (เดิมรอจบก่อนแล้วค่อยอ่าน ทำให้ pipe เต็มแล้วค้าง/ถูก kill เพราะ timeout)
+          - **`fetch_list` กัน SSRF รัดกุมขึ้น**: pin หลาย address ด้วย `resolve_to_addrs` และอ่าน response แบบ stream จำกัด 2 MB สูงสุด; parse proxy กัน panic กับข้อความ Unicode
+          - **ตรวจ active sessions แบบ fail-closed ก่อนหมุน IP**: ถ้าเรียก `/api/session/active` ไม่ได้/ไม่สำเร็จ จะรอตรวจซ้ำ ไม่หมุนข้ามขณะอาจมีแชทกำลังทำงาน; กัน wait message ค้าง
+          - **SSE อ่านทีละ block แบบ UTF-8 ปลอดภัย**: ไม่ตัดตัวอักษรหลาย byte ข้าม chunk แล้วเสีย event limit และจำกัด buffer 4 MB กันหน่วยความจำบวมจาก stream ยาว
+          - **URnetwork**: `mode_live` ตรวจ exit IP จริงก่อนถือว่าพร้อมใช้งาน; รวม `LANTERN_SOCKS` ในการตรวจ tunnel ค้าง; `rotate_cancellable` เช็ค cancel ก่อน/หลังและตอบ `ok:false` กับ mode NONE/unknown
+          - **Probe/recovery**: timeout ฝั่ง probe client 5 วิ + deadline 45 วิ, หยุดตาม Stop, `probes_cleaned=false` เมื่อลบ probe session ไม่สำเร็จ, `wait_for_session_idle` ตอบ false เมื่อเช็คสถานะไม่ได้
+          - **Auto-compact หลังรีลิมิตทันที**: ถ้า resume แล้วติด free limit ซ้ำทันที (barren resume) จะตรวจ context tokens และสั่ง compact ก่อน resume ครั้งถัดไป (cooldown 5 นาที; ตั้ง `OPENCODE_INFINITE_COMPACT_TOKENS=0` เพื่อปิด หรือใส่ตัวเลขขั้นต่ำ tokens)
+          - ไม่พอร์ตส่วน desktop-only (plugin GUI/telemetry/control API) และไม่ได้แก้ `infinite-tokens` เพื่อลดความเสี่ยงบิลด์
+
           ## tools.11.76
           - **Auto ไม่รับ TOR/WARP+ เป็นเส้นทาง Auto อีกต่อไป**: ก่อนหน้านี้ถ้า WARP/PSIPHON/LANTERN ต่อไม่ได้ `auto_connect` จะรับ TOR (หรือ WARP+) ทำให้ขึ้นเขียว Connected แต่ทุก exit ยังติด free limit เหมือนเดิม — ตอนนี้ Auto จะลองเฉพาะ WARP → PSIPHON → LANTERN และถ้าไม่มีเส้นทางที่ใช้ได้จะรายงานตรงๆ ว่าไม่มีเส้นทาง (ไม่ฟ้องสำเร็จเท็จ)
           - **สถานะซื่อตรง**: จุดสถานะ/ป้าย Auto-rotate เป็นสีเหลือง (ไม่ใช่เขียว) เมื่อเปิด Auto-rotate แต่ยังไม่มีเส้นทางหมุน IP (เช่น Direct หรือ TOR ค้างจากค่าเก่า) พร้อมข้อความ `ยังไม่มีเส้นทางหมุน IP — แตะ Auto-rotate เพื่อเชื่อมต่อ`
@@ -529,7 +541,7 @@ jobs:
           EOF
           apk_url="https://github.com/$GITHUB_REPOSITORY/releases/download/tools-$GITHUB_RUN_ID/OpenCode-Infinite-Tools-arm64.apk"
           sed -i "s|@APK_URL@|$apk_url|g" "$notes"
-          gh release create "tools-$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest --title "OpenCode Infinite tools.11.76 · honest auto-rotate status + Auto no longer adopts Tor" --notes-file "$notes" OpenCode-Infinite-Tools-arm64.apk OpenCode-Infinite-Tools-arm64.apk.sha256
+          gh release create "tools-$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest --title "OpenCode Infinite tools.11.78 · upstream 0.6.1 engine hardening + auto-compact on limit" --notes-file "$notes" OpenCode-Infinite-Tools-arm64.apk OpenCode-Infinite-Tools-arm64.apk.sha256
   blender:
     if: inputs.blender
     runs-on: ubuntu-latest
